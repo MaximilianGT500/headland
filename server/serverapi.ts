@@ -1,0 +1,532 @@
+import { Readable } from 'node:stream'
+import { Hono, type MiddlewareHandler } from 'hono'
+import { MANAGED } from '../shared/properties.ts'
+import { SOFTWARE_INFO } from '../shared/software.ts'
+import { may } from '../shared/rights.ts'
+import { inner, m } from '../shared/speech.ts'
+import type { BackupsState, Report } from '../shared/types.ts'
+import { missing, Refusal } from './errors.ts'
+import * as input from './input.ts'
+import type { Env, Kit } from './kit.ts'
+import type { Panel } from './panel.ts'
+import { readProperties, writeProperties } from './properties.ts'
+import { isUp } from './servers.ts'
+
+export const ACTS = {
+  kick: m`Rausgeworfen`,
+  ban: m`Gesperrt`,
+  unban: m`Entsperrt`,
+  op: m`Zum Operator gemacht`,
+  deop: m`Operatorrechte entzogen`,
+  allow: m`Auf die Whitelist gesetzt`,
+  disallow: m`Von der Whitelist genommen`,
+  banIp: m`IP-Adresse gesperrt`,
+  unbanIp: m`IP-Adresse entsperrt`,
+} as const
+
+export function serverRoutes(panel: Panel, kit: Kit) {
+  const { auth, servers, jobs, live } = panel
+  const { beforeOf, body, download, idOf, need, needAdmin, needPerson, needRight, note, noted, picture, started, titleOf } = kit
+  const one = new Hono<Env>()
+  const needDrop: MiddlewareHandler<Env> = async (c, next) => {
+    const access = auth.accessOf(c.get('who'), idOf(c))!
+    if (!access.owner && !(access.level === 'manage' && auth.mayPanel(c.get('who'), 'create')))
+      throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    await next()
+  }
+  one.put('/lock', need(), needRight('nodes'), async (c) => {
+    const { on } = await body(c, input.switchInput)
+    await servers.lock(idOf(c), on)
+    noted(c, on ? m`Server gesperrt` : m`Server entsperrt`)
+    live.changed('servers', `servers/${idOf(c)}`)
+    return c.json({ ok: true })
+  })
+  one.get('/', need(), (c) =>
+    c.json({
+      ...servers.detail(servers.need(idOf(c)), auth.accessOf(c.get('who'), idOf(c))!),
+      address: panel.db.readSetting<string>('address') ?? '',
+    }),
+  )
+  one.get('/plan', need(), async (c) => c.json(await panel.templates.planOf(idOf(c))))
+  one.put('/', need('settings'), async (c) => {
+    const wish = await body(c, input.settingsInput)
+    const unit = servers.need(idOf(c))
+    const { stored } = unit
+    if (servers.portTaken(wish.port, 'tcp', stored.id))
+      throw new Refusal(409, m`Den Port benutzt schon ein anderer Server`, { port: m`Schon vergeben` })
+    for (const [index, entry] of wish.extraPorts.entries())
+      if (servers.portTaken(entry.port, entry.protocol, stored.id) || (entry.protocol === 'tcp' && entry.port === wish.port))
+        throw new Refusal(409, m`Port ${String(entry.port)} ist schon vergeben`, { [`extraPorts.${index}.port`]: m`Schon vergeben` })
+    if (stored.open && wish.port !== stored.settings.port)
+      throw new Refusal(409, m`Der Proxy kennt diesen Port`, { port: m`Nimm den Server erst aus dem Netzwerk` })
+    const before = stored.settings
+    stored.settings = wish
+    stored.name = wish.name
+    servers.save(unit)
+    servers.tell(unit)
+    if (unit.container && (before.cpus !== wish.cpus || before.cores !== wish.cores))
+      await panel.docker.limit(unit.container, {
+        NanoCpus: Math.round(wish.cpus * 1e9),
+        CpusetCpus: wish.cores || `0-${(await panel.docker.info()).NCPU - 1}`,
+      })
+    const restart = isUp(unit.state) && (['port', 'memory', 'java', 'profile', 'flags'] as const).some((key) => before[key] !== wish[key])
+    noted(c, m`Einstellungen geändert`)
+    live.changed('servers', `servers/${stored.id}`)
+    return c.json({ restart: restart || (isUp(unit.state) && JSON.stringify(before.extraPorts) !== JSON.stringify(wish.extraPorts)) })
+  })
+  one.delete('/', need(), needDrop, async (c) => {
+    const { name } = servers.need(idOf(c)).stored
+    const busy = jobs.of(idOf(c))
+    if (busy) throw new Refusal(409, m`Gerade läuft „${inner(busy.title)}“. Warte, bis das fertig ist.`)
+    note(c, m`Server gelöscht`, m`${name}`)
+    panel.tasks.forget(idOf(c))
+    await servers.remove(idOf(c))
+    return c.json({ ok: true })
+  })
+  one.post('/clone', need('files'), needRight('create'), async (c) => {
+    const { name, worlds } = await body(c, input.cloneInput)
+    const source = servers.need(idOf(c))
+    if (isUp(source.state)) throw new Refusal(409, m`Stopp den Server, bevor du ihn kopierst`)
+    const own = (await panel.worlds.list(idOf(c)).catch(() => [])).map((world) => world.name)
+    const unit = await servers.clone(
+      idOf(c),
+      name,
+      worlds,
+      (path) => own.some((world) => path === world || path.startsWith(`${world}/`)) || path.startsWith('logs'),
+    )
+    panel.tasks.copy(idOf(c), unit.stored.id)
+    noted(c, m`Server kopiert`, m`${name}`)
+    live.changed('servers')
+    return c.json({ id: unit.stored.id }, 201)
+  })
+  one.post('/software', need('content'), async (c) => {
+    const { backup, ...wish } = await body(c, input.softwareInput)
+    const result = panel.creator.change(idOf(c), wish, backup)
+    noted(c, m`Version gewechselt`, m`${inner(SOFTWARE_INFO[wish.software].title)} ${wish.version}`)
+    return started(c, result)
+  })
+  const POWER = { start: m`Gestartet`, stop: m`Gestoppt`, restart: m`Neu gestartet`, kill: m`Hart beendet` } as const
+  one.post('/power', need('power'), async (c) => {
+    const { action } = await body(c, input.powerInput)
+    noted(c, POWER[action])
+    await servers.power(idOf(c), action)
+    return c.json({ ok: true })
+  })
+  one.post('/maintenance', need('settings'), async (c) => {
+    const { on, text } = await body(c, input.maintenanceInput)
+    if (on) await servers.maintain(idOf(c), text)
+    else await servers.stop(idOf(c))
+    noted(c, on ? m`Wartung begonnen` : m`Wartung beendet`)
+    return c.json({ ok: true })
+  })
+  one.get('/logs', need('console'), async (c) => c.json(await panel.logs.search(idOf(c), c.req.query('q') ?? '')))
+  one.get('/report', need('console'), async (c) => {
+    const { memory, reserved, cpus } = await panel.stats.host('')
+    return c.json({ ...(await panel.logs.report(idOf(c))), machine: { memory, reserved, cpus } } satisfies Report)
+  })
+  one.post('/logs/share', need('console'), async (c) => {
+    const shared = await panel.logs.share(idOf(c))
+    noted(c, m`Log geteilt`, m`${shared.url}`)
+    return c.json(shared)
+  })
+  one.post('/command', need('console'), async (c) => {
+    const { text } = await body(c, input.commandInput)
+    servers.send(idOf(c), text.replace(/^\//, ''))
+    noted(c, m`Befehl ausgeführt`, m`${text}`)
+    return c.json({ ok: true })
+  })
+  one.get('/commands', need('console'), async (c) => c.json(await panel.commands.tree(idOf(c))))
+  one.get('/icon', need(), (c) => {
+    const icon = servers.icon(idOf(c))
+    return icon
+      ? c.body(icon as never, 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=60' })
+      : c.body(null, 204, { 'cache-control': 'private, max-age=60' })
+  })
+  one.get('/history', need(), async (c) =>
+    c.json(await panel.stats.history(idOf(c), Math.min(60 * 24 * 30, Math.max(10, Number(c.req.query('minutes')) || 60)))),
+  )
+  one.get('/events', need(), (c) =>
+    c.json(
+      panel.history.list(idOf(c), {
+        kind: c.req.query('kind') ?? '',
+        player: c.req.query('player') ?? '',
+        before: beforeOf(c),
+      }),
+    ),
+  )
+  one.get('/properties', need('settings'), async (c) => c.json(await readProperties(servers.folderOf(idOf(c)))))
+  one.put('/properties', need('settings'), async (c) => {
+    const wish = await body(c, input.propertiesInput)
+    for (const key of MANAGED) delete wish[key]
+    await writeProperties(servers.folderOf(idOf(c)), wish)
+    if (wish['max-players']) servers.need(idOf(c)).slots = Number(wish['max-players']) || 20
+    noted(c, m`Spieleinstellungen geändert`, m`${Object.keys(wish).join(', ')}`)
+    return c.json({ restart: isUp(servers.need(idOf(c)).state) })
+  })
+  one.get('/rules', need('settings'), async (c) => c.json(await panel.commands.rules(idOf(c))))
+  one.put('/rules', need('settings'), async (c) => {
+    const { name, value } = await body(c, input.ruleInput)
+    await panel.commands.setRule(idOf(c), name, value)
+    noted(c, m`Spielregel geändert`, m`${name} = ${value}`)
+    return c.json({ ok: true })
+  })
+
+  one.get('/brakes', need('settings'), async (c) => c.json(await panel.brakes.last(idOf(c))))
+  one.post('/brakes', need('settings'), async (c) => {
+    const { seconds } = await body(c, input.brakesInput)
+    return started(c, panel.brakes.start(idOf(c), seconds))
+  })
+  one.get('/advice', need('settings'), async (c) => c.json(await panel.advisor.list(idOf(c))))
+  one.post('/advice/:advice', need('settings'), async (c) => {
+    const result = await panel.advisor.apply(idOf(c), c.req.param('advice'))
+    noted(c, m`Vorschlag übernommen`, m`${c.req.param('advice')}`)
+    live.changed(`servers/${idOf(c)}`)
+    return result ? started(c, result) : c.json({ job: null })
+  })
+  one.get('/generate', need('worlds'), async (c) => c.json(await panel.generator.info(idOf(c))))
+  one.post('/generate', need('worlds'), async (c) => {
+    const { radius, realm } = await body(c, input.generateInput)
+    const { installed, needs } = await panel.generator.info(idOf(c))
+    const access = auth.accessOf(c.get('who'), idOf(c))!
+    if ((needs !== 'nothing' && !may(access, 'power')) || (!installed && !may(access, 'content')))
+      throw new Refusal(403, m`Dafür muss der Server neu starten oder ein Plugin bekommen, und das darfst du nicht`)
+    panel.generator.start(idOf(c), radius, realm)
+    noted(c, m`Welt wird vorab erzeugt`, m`${radius} Blöcke`)
+    return c.json({ ok: true }, 202)
+  })
+  one.put('/generate', need('worlds'), async (c) => {
+    const { action } = await body(c, input.generateAction)
+    await panel.generator.act(idOf(c), action)
+    return c.json({ ok: true })
+  })
+
+  one.get('/players', need(), async (c) => c.json(await panel.players.state(idOf(c))))
+  one.get('/players/:uuid', need('players'), async (c) =>
+    c.json(await panel.players.profile(idOf(c), c.req.param('uuid'), c.req.query('backup') || null)),
+  )
+  one.get('/players/:uuid/versions', need('backups'), async (c) => c.json(await panel.players.versions(idOf(c), c.req.param('uuid'))))
+  one.post('/players/:uuid/versions', need('backups'), async (c) => {
+    const { backup } = await body(c, input.pastInput)
+    await panel.players.bringBack(idOf(c), c.req.param('uuid'), backup)
+    noted(c, m`Spielerstand zurückgeholt`, m`${c.req.param('uuid')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/players', need('players'), async (c) => {
+    const { action, name, reason } = await body(c, input.playerInput)
+    if ((action === 'op' || action === 'deop') && !may(auth.accessOf(c.get('who'), idOf(c))!, 'console'))
+      throw new Refusal(403, m`Operatorrechte vergibt nur, wer den Server verwaltet`)
+    await panel.players.act(idOf(c), action, name, reason)
+    noted(c, ACTS[action], reason ? m`${name}: ${reason}` : m`${name}`)
+    return c.json({ ok: true })
+  })
+  one.get('/ranks', need(), async (c) => c.json(await panel.players.ranks(idOf(c))))
+  one.post('/players/button', need('players'), async (c) => {
+    const { label, player } = await body(c, input.buttonInput)
+    const button = servers.need(idOf(c)).stored.settings.buttons.find((entry) => entry.label === label)
+    if (!button) throw missing(m`Diesen Knopf`)
+    servers.send(idOf(c), button.command.replaceAll('{player}', player).replace(/^\//, ''))
+    noted(c, m`Knopf „${label}“`, m`${player}`)
+    return c.json({ ok: true })
+  })
+  one.put('/whitelist', need('players'), async (c) => {
+    const { on } = await body(c, input.switchInput)
+    await panel.players.setWhitelist(idOf(c), on)
+    noted(c, on ? m`Whitelist eingeschaltet` : m`Whitelist ausgeschaltet`)
+    return c.json({ ok: true })
+  })
+
+  one.get('/content', need('content'), async (c) => c.json(await panel.content.list(idOf(c))))
+  one.post('/content/check', need('content'), async (c) => c.json({ count: await panel.content.checkUpdates(idOf(c)) }))
+  one.post('/content/preview', need('content'), async (c) => {
+    const { source, project, release } = await body(c, input.installInput)
+    return c.json(await panel.content.preview(idOf(c), source, project, release))
+  })
+  one.post('/content', need('content'), async (c) => {
+    const { source, project, release } = await body(c, input.installInput)
+    noted(c, m`Mod oder Plugin installiert`, m`${await titleOf(source, project)}`)
+    return started(c, panel.content.install(idOf(c), source, project, release))
+  })
+  one.post('/content/update', need('content'), async (c) => {
+    const { paths } = await body(c, input.updateInput)
+    noted(c, m`Updates installiert`, paths.length > 0 ? m`${paths.join(', ')}` : inner(m`Alle`))
+    return started(c, panel.content.update(idOf(c), paths))
+  })
+  one.post('/content/toggle', need('content'), async (c) => {
+    const { paths, on } = await body(c, input.toggleInput)
+    await panel.content.toggle(idOf(c), paths, on)
+    noted(c, on ? m`Eingeschaltet` : m`Ausgeschaltet`, m`${paths.join(', ')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/content/remove', need('content'), async (c) => {
+    const { paths } = await body(c, input.pathsInput)
+    await panel.content.remove(idOf(c), paths)
+    noted(c, m`Mod oder Plugin gelöscht`, m`${paths.join(', ')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/bedrock', need('content'), (c) => {
+    noted(c, m`Geyser installiert`)
+    return started(c, panel.content.bedrock(idOf(c)))
+  })
+
+  one.get('/pack/update', need('content'), async (c) => c.json(await panel.packs.updates(idOf(c))))
+  one.post('/pack/update', need('content'), async (c) => {
+    const { release } = await body(c, input.releaseInput)
+    noted(c, m`Modpack aktualisiert`)
+    return started(c, panel.packs.change(idOf(c), release))
+  })
+  one.get('/pack/export', need('content'), async (c) => {
+    const made = await panel.packs.export(idOf(c), input.exportInput.parse({ ...c.req.query(), folders: c.req.queries('folder') ?? [] }))
+    noted(c, m`Modpack exportiert`, m`${made.name}`)
+    return download(c, made.name, made.body)
+  })
+
+  one.get('/worlds', need('worlds'), async (c) => c.json(await panel.worlds.list(idOf(c))))
+  one.post('/worlds', need('worlds'), async (c) => {
+    const wish = await body(c, input.worldInput)
+    await panel.worlds.create(idOf(c), wish)
+    noted(c, m`Welt angelegt`, m`${wish.name}`)
+    return c.json({ ok: true }, 201)
+  })
+  one.post('/worlds/import', need('worlds'), async (c) => {
+    const { name, upload } = await body(c, input.worldImport)
+    noted(c, m`Welt importiert`, m`${name}`)
+    return started(c, panel.worlds.import(idOf(c), upload, name))
+  })
+  one.post('/worlds/:world/use', need('worlds'), async (c) => {
+    await panel.worlds.use(idOf(c), c.req.param('world'))
+    noted(c, m`Welt gewechselt`, m`${c.req.param('world')}`)
+    return c.json({ ok: true })
+  })
+  one.put('/worlds/:world', need('worlds'), async (c) => {
+    const { name } = await body(c, input.renameInput)
+    await panel.worlds.rename(idOf(c), c.req.param('world'), name)
+    noted(c, m`Welt umbenannt`, m`${c.req.param('world')} heißt jetzt ${name}`)
+    return c.json({ ok: true })
+  })
+  one.delete('/worlds/:world', need('worlds'), async (c) => {
+    noted(c, m`Welt gelöscht`, m`${c.req.param('world')}`)
+    return started(c, await panel.worlds.remove(idOf(c), c.req.param('world')))
+  })
+  one.get('/worlds/:world/export', need('worlds'), async (c) => {
+    const made = await panel.worlds.export(idOf(c), c.req.param('world'))
+    noted(c, m`Welt heruntergeladen`, m`${c.req.param('world')}`)
+    return download(c, made.name, made.body)
+  })
+  one.post('/worlds/:world/trim', need('worlds'), async (c) => {
+    const { minutes, really } = await body(c, input.trimInput)
+    if (really) noted(c, m`Welt verkleinert`, m`${c.req.param('world')}, unter ${minutes} Minuten`)
+    return started(c, await panel.worlds.trim(idOf(c), c.req.param('world'), minutes, really))
+  })
+  one.post('/worlds/:world/section', need('worlds'), async (c) => {
+    const wish = await body(c, input.sectionInput)
+    const result = await panel.worlds.section(idOf(c), c.req.param('world'), wish)
+    noted(
+      c,
+      wish.backup ? m`Ausschnitt zurückgeholt` : m`Ausschnitt neu erzeugt`,
+      m`${c.req.param('world')}, Chunks ${wish.from.join(' ')} bis ${wish.to.join(' ')}`,
+    )
+    return started(c, result)
+  })
+  one.delete('/worlds/:world/dimensions/:dimension', need('worlds'), async (c) => {
+    noted(c, m`Dimension zurückgesetzt`, m`${c.req.param('dimension')}`)
+    return started(c, await panel.worlds.clear(idOf(c), c.req.param('world'), c.req.param('dimension')))
+  })
+  one.put('/worlds/:world/datapacks', need('worlds'), async (c) => {
+    const { file, on } = await body(c, input.datapackInput)
+    await panel.worlds.setDatapack(idOf(c), c.req.param('world'), file, on)
+    noted(c, on ? m`Datenpaket eingeschaltet` : m`Datenpaket ausgeschaltet`, m`${file}`)
+    return c.json({ ok: true })
+  })
+  one.delete('/worlds/:world/datapacks/:file', need('worlds'), async (c) => {
+    await panel.worlds.removeDatapack(idOf(c), c.req.param('world'), c.req.param('file'))
+    noted(c, m`Datenpaket gelöscht`, m`${c.req.param('file')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/datapacks', need('worlds'), async (c) => {
+    const { source, project, release } = await body(c, input.installInput)
+    noted(c, m`Datenpaket installiert`, m`${await titleOf(source, project)}`)
+    return started(c, panel.content.datapack(idOf(c), source, project, release))
+  })
+  one.get('/map', need(), async (c) => c.json(await panel.worlds.map(idOf(c), c.req.query('world') || null)))
+  one.post('/map/save', need('worlds'), async (c) => {
+    await panel.worlds.saveNow(idOf(c))
+    return c.json({ ok: true })
+  })
+  one.get('/map/:world/:dimension/:place', need(), async (c) => {
+    const [, x, z] = /^(-?\d{1,6})\.(-?\d{1,6})$/.exec(c.req.param('place')) ?? []
+    if (!x || !z) throw missing(m`Diese Kachel`)
+    return picture(
+      c,
+      await panel.worlds.tile(idOf(c), c.req.param('world'), c.req.param('dimension'), Number(x), Number(z), c.req.query('klein') === '1'),
+      31536000,
+    )
+  })
+
+  one.post('/uploads', need('content', 'worlds', 'files'), async (c) =>
+    c.json({ id: await panel.files.keepUpload(c.req.query('name') ?? '', c.req.raw.body) }, 201),
+  )
+  one.get('/resourcepack', need('content'), async (c) => c.json(await panel.resources.read(idOf(c))))
+  one.put('/resourcepack/upload', need('content'), async (c) => {
+    const made = await panel.resources.put(idOf(c), c.req.raw.body, c.req.query('base') ?? '')
+    noted(c, m`Ressourcenpaket hochgeladen`)
+    return c.json(made)
+  })
+  one.delete('/resourcepack', need('content'), async (c) => {
+    await panel.resources.remove(idOf(c))
+    noted(c, m`Ressourcenpaket entfernt`)
+    return c.json({ ok: true })
+  })
+  one.get('/databases', need('databases'), async (c) => c.json(await panel.databases.state(idOf(c))))
+  one.post('/databases', need('databases'), async (c) => {
+    const { name } = await body(c, input.databaseInput)
+    const job = panel.databases.add(idOf(c), name)
+    noted(c, m`Datenbank angelegt`, m`${name}`)
+    return started(c, job)
+  })
+  one.post('/databases/:name/password', need('databases'), async (c) => {
+    await panel.databases.renew(idOf(c), c.req.param('name'))
+    noted(c, m`Neues Passwort für eine Datenbank`, m`${c.req.param('name')}`)
+    return c.json({ ok: true })
+  })
+  one.get('/databases/:name/download', need('databases'), async (c) => {
+    const { name, body: content } = await panel.databases.download(idOf(c), c.req.param('name'))
+    noted(c, m`Datenbank heruntergeladen`, m`${c.req.param('name')}`)
+    return download(c, name, content)
+  })
+  one.put('/databases/:name/upload', need('databases'), async (c) => {
+    const name = c.req.param('name')
+    const file = panel.files.upload(await panel.files.keepUpload(c.req.query('file') ?? '', c.req.raw.body))
+    const job = panel.databases.load(idOf(c), name, file)
+    noted(c, m`Datenbank eingespielt`, m`${name}`)
+    return started(c, job)
+  })
+  one.delete('/databases/:name', need('databases'), async (c) => {
+    await panel.databases.remove(idOf(c), c.req.param('name'))
+    noted(c, m`Datenbank gelöscht`, m`${c.req.param('name')}`)
+    return c.json({ ok: true })
+  })
+
+  one.get('/files', need('files'), async (c) => c.json(await panel.files.list(idOf(c), c.req.query('path') ?? '')))
+  one.get('/files/text', need('files'), async (c) => c.json(await panel.files.read(idOf(c), c.req.query('path') ?? '')))
+  one.get('/files/history', need('files'), async (c) => c.json(await panel.backups.history(idOf(c), c.req.query('path') ?? '')))
+  one.get('/files/past', need('files'), async (c) =>
+    c.json(await panel.files.past(idOf(c), c.req.query('backup') ?? '', c.req.query('path') ?? '')),
+  )
+  one.put('/files/text', need('files'), async (c) => {
+    const { path, text, changedAt } = await body(c, input.fileInput)
+    const saved = await panel.files.write(idOf(c), path, text, changedAt)
+    noted(c, m`Datei gespeichert`, m`${path}`)
+    return c.json(saved)
+  })
+  one.post('/files/folder', need('files'), async (c) => {
+    const { path, name } = await body(c, input.folderInput)
+    await panel.files.folder(idOf(c), path, name)
+    noted(c, m`Ordner angelegt`, m`${path}/${name}`)
+    return c.json({ ok: true }, 201)
+  })
+  one.post('/files/move', need('files'), async (c) => {
+    const { paths, target, name } = await body(c, input.moveInput)
+    await panel.files.move(idOf(c), paths, target, name)
+    noted(
+      c,
+      name ? m`Umbenannt` : m`Verschoben`,
+      name ? m`${paths.join(', ')} nach ${target || '/'} als ${name}` : m`${paths.join(', ')} nach ${target || '/'}`,
+    )
+    return c.json({ ok: true })
+  })
+  one.post('/files/copy', need('files'), async (c) => {
+    const { paths } = await body(c, input.pathsInput)
+    for (const path of paths) await panel.files.copy(idOf(c), path)
+    noted(c, m`Kopiert`, m`${paths.join(', ')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/files/remove', need('files'), async (c) => {
+    const { paths } = await body(c, input.pathsInput)
+    await panel.files.remove(idOf(c), paths)
+    noted(c, m`Dateien gelöscht`, m`${paths.join(', ')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/files/unpack', need('files'), async (c) => {
+    const { paths } = await body(c, input.pathsInput)
+    noted(c, m`Archiv entpackt`, m`${paths[0]}`)
+    return started(c, panel.files.unpack(idOf(c), paths[0]!))
+  })
+  one.put('/files/upload', need('files'), async (c) => {
+    const path = c.req.query('path') ?? ''
+    await panel.files.save(idOf(c), path, c.req.raw.body)
+    noted(c, m`Hochgeladen`, m`${path}`)
+    live.changed(`servers/${idOf(c)}/content`)
+    return c.json({ ok: true })
+  })
+  one.get('/files/download', need('files'), async (c) => {
+    const wanted = input.paths.parse(c.req.queries('path') ?? [])
+    const made = await panel.files.download(idOf(c), wanted)
+    noted(c, m`Heruntergeladen`, m`${wanted.join(', ')}`)
+    return download(c, made.name, made.body, made.size)
+  })
+
+  one.get('/backups', need('backups'), (c) =>
+    c.json({ ...panel.backups.list(idOf(c)), away: panel.courier.state(idOf(c)) } satisfies BackupsState),
+  )
+  one.post('/backups/away', need('backups'), (c) => {
+    panel.courier.want(idOf(c))
+    return c.json({ ok: true })
+  })
+  one.post('/backups', need('backups'), async (c) => {
+    const { note: text } = await body(c, input.backupInput)
+    noted(c, m`Backup angelegt`, m`${text}`)
+    return started(c, panel.backups.start(idOf(c), 'manual', text ? m`${text}` : ''))
+  })
+  one.get('/backups/:backup', need('backups'), async (c) => c.json(await panel.backups.contents(idOf(c), c.req.param('backup'))))
+  one.get('/backups/:backup/download', need('backups'), async (c) => {
+    const made = await panel.backups.download(idOf(c), c.req.param('backup'))
+    noted(c, m`Backup heruntergeladen`, m`${made.name}`)
+    return download(c, made.name, Readable.from(made.parts))
+  })
+  one.post('/backups/:backup/restore', need('backups'), async (c) => {
+    const { only } = await body(c, input.restoreInput)
+    noted(c, m`Backup wiederhergestellt`, m`${only.join(', ')}`)
+    return started(c, panel.backups.restore(idOf(c), c.req.param('backup'), only))
+  })
+  one.post('/backups/:backup/check', need('backups'), (c) => started(c, panel.backups.check(idOf(c), c.req.param('backup'))))
+  one.put('/backups/:backup', need('backups'), async (c) => {
+    panel.backups.keep(idOf(c), c.req.param('backup'), (await body(c, input.switchInput)).on)
+    return c.json({ ok: true })
+  })
+  one.delete('/backups/:backup', need('backups'), (c) => {
+    noted(c, m`Backup gelöscht`)
+    return started(c, panel.backups.remove(idOf(c), c.req.param('backup')))
+  })
+
+  one.get('/tasks', need('tasks'), (c) => c.json(panel.tasks.list(idOf(c))))
+  one.post('/tasks', need('tasks'), async (c) => {
+    const task = panel.tasks.add(idOf(c), await body(c, input.taskInput))
+    noted(c, m`Aufgabe angelegt`, m`${task.name}`)
+    return c.json(task, 201)
+  })
+  one.put('/tasks/:task', need('tasks'), async (c) => {
+    const task = panel.tasks.change(idOf(c), c.req.param('task'), await body(c, input.taskInput))
+    noted(c, m`Aufgabe geändert`, m`${task.name}`)
+    return c.json(task)
+  })
+  one.post('/tasks/:task/run', need('tasks'), (c) => {
+    panel.tasks.runNow(idOf(c), c.req.param('task'))
+    noted(c, m`Aufgabe ausgeführt`)
+    return c.json({ ok: true })
+  })
+  one.delete('/tasks/:task', need('tasks'), (c) => {
+    panel.tasks.remove(idOf(c), c.req.param('task'))
+    noted(c, m`Aufgabe gelöscht`)
+    return c.json({ ok: true })
+  })
+
+  one.get('/network', need('settings'), async (c) => c.json(await panel.networks.read(idOf(c))))
+  one.get('/network/secret', need('settings'), needPerson, async (c) => c.json({ secret: await panel.networks.secret(idOf(c)) }))
+  one.put('/network', need('settings'), needAdmin, async (c) => {
+    const { servers: members, first, far } = await body(c, input.networkInput)
+    await panel.networks.write(idOf(c), members, first, far)
+    noted(c, m`Netzwerk geändert`)
+    return c.json({ ok: true })
+  })
+  return one
+}

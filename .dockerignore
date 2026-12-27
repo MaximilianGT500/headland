@@ -1,0 +1,16 @@
+*
+!package.json
+!package-lock.json
+!vite.config.ts
+!scripts/wege.ts
+!agent/messen.jar
+!shared
+!web
+!server
+!docker
+!install.sh
+!install.ps1
+!install.cmd
+!compose.yaml
+!.env.example
+!.env.en.example

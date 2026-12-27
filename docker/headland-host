@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="${HEADLAND_DIR:-/opt/headland}"
+REPO="MaximilianGT500/headland"
+RAW="${HEADLAND_RAW:-https://raw.githubusercontent.com/$REPO/main}"
+SERVERS="label=gg.headland.server"
+
+bold=""
+green=""
+yellow=""
+red=""
+reset=""
+if [ -t 1 ]; then
+  bold=$'\033[1m'
+  green=$'\033[32m'
+  yellow=$'\033[33m'
+  red=$'\033[31m'
+  reset=$'\033[0m'
+fi
+
+env_get() { sed -n "s/^$1=//p" "$DIR/.env" 2>/dev/null | tail -n 1 || true; }
+
+case "$(env_get HEADLAND_LANGUAGE)" in
+  "" | de) SPEECH="de" ;;
+  *) SPEECH="en" ;;
+esac
+
+pick() {
+  if [ "$SPEECH" = "en" ] && [ $# -gt 1 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+say() { printf '%s\n' "$(pick "$@")"; }
+ok() { printf '%s✓%s %s\n' "$green" "$reset" "$(pick "$@")"; }
+warn() { printf '%s!%s %s\n' "$yellow" "$reset" "$(pick "$@")"; }
+fail() {
+  printf '%s%s%s %s\n' "$red" "$(pick "Fehler:" "Error:")" "$reset" "$(pick "$@")" >&2
+  exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || fail "Starte den Befehl mit sudo, zum Beispiel: sudo headland ${1:-help}" "Run the command with sudo, for example: sudo headland ${1:-help}"
+[ -f "$DIR/compose.yaml" ] || fail "In $DIR liegt keine Installation von Headland." "There is no installation of Headland in $DIR."
+command -v docker >/dev/null 2>&1 || fail "Docker fehlt auf diesem Rechner." "Docker is missing on this machine."
+
+compose() { (cd "$DIR" && docker compose "$@"); }
+
+agree() {
+  local answer=""
+  printf '%s ' "$(pick "$1 (j/n)" "$2 (y/n)")"
+  IFS= read -r answer || answer=""
+  case "$answer" in j | J | ja | Ja | y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+is_node() { [ -n "$(env_get NODE_KEY)" ]; }
+source_of() {
+  local from
+  from="$(env_get HEADLAND_FROM)"
+  if is_node && [ -n "$from" ]; then printf '%s' "$from"; else printf '%s' "$RAW"; fi
+}
+
+newest() {
+  local from ticket
+  from="$(env_get HEADLAND_FROM)"
+  if is_node && [ -n "$from" ]; then
+    ticket="$(printf 'paket:%s' "$(env_get NODE_KEY)" | sha256sum | cut -d ' ' -f 1)"
+    curl -fsSL --max-time 5 -H "x-headland-node: $ticket" "$from/paket.txt" 2>/dev/null || true
+  else
+    curl -fsSL --max-time 5 "$RAW/package.json" 2>/dev/null | sed -n 's/^ *"version": "\([0-9.]*\)".*/\1/p' || true
+  fi
+}
+
+no_node() {
+  if is_node; then
+    fail "Dieser Rechner ist ein Node. Personen und Einstellungen liegen bei der Headland, zu der er gehört." \
+      "This machine is a node. People and settings are kept by the Headland it belongs to."
+  fi
+}
+
+state() {
+  local id
+  id="$(compose ps -q headland 2>/dev/null | head -n 1)"
+  if [ -z "$id" ]; then
+    printf 'stopped'
+    return 0
+  fi
+  docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || printf 'unknown'
+}
+
+running() {
+  [ "$(state)" = "healthy" ] || fail "Headland läuft gerade nicht. Starte sie mit: sudo headland start" "Headland is not running right now. Start it with: sudo headland start"
+}
+
+wait_ready() {
+  local _
+  for _ in $(seq 1 60); do
+    if [ "$(state)" = "healthy" ]; then return 0; fi
+    sleep 1
+  done
+  compose logs --tail=20 headland
+  fail "Headland ist nicht hochgekommen, die letzten Zeilen aus dem Protokoll stehen oben." "Headland did not come up, the last lines of the log are above."
+}
+
+address() {
+  local domain bind port
+  domain="$(env_get DOMAIN)"
+  if [ -n "$domain" ]; then
+    printf 'https://%s' "$domain"
+    return 0
+  fi
+  bind="$(env_get APP_BIND)"
+  port="$(env_get APP_PORT)"
+  case "${bind:-127.0.0.1}" in
+    0.0.0.0 | ::) bind="$(hostname -I 2>/dev/null | awk '{ print $1 }')" ;;
+  esac
+  printf 'http://%s:%s' "${bind:-127.0.0.1}" "${port:-8080}"
+}
+
+inside() {
+  local flags=(-T)
+  if [ -t 0 ] && [ -t 1 ]; then flags=(); fi
+  if [ -n "$(compose ps -q headland 2>/dev/null)" ]; then
+    compose exec "${flags[@]}" headland headland "$@"
+  else
+    compose run --rm --no-deps --name headland-cli "${flags[@]}" headland headland "$@"
+  fi
+}
+
+code() {
+  local found
+  no_node
+  running
+  if found="$(compose exec -T headland headland code 2>/dev/null </dev/null | tr -d '\r')" && [ -n "$found" ]; then
+    say "Öffne diese Adresse und leg dein Konto an:" "Open this address and create your account:"
+    printf '  %s%s/einrichten?code=%s%s\n' "$bold" "$(address)" "$found" "$reset"
+  else
+    say "Headland ist schon eingerichtet. Ein vergessenes Passwort setzt du zurück mit: sudo headland password <name>" \
+      "Headland is already set up. Reset a forgotten password with: sudo headland password <name>"
+  fi
+}
+
+status() {
+  local current newest state up all
+  state="$(state)"
+  case "$state" in
+    healthy) ok "Headland läuft" "Headland is running" ;;
+    stopped) warn "Headland ist angehalten, starte sie mit: sudo headland start" "Headland is stopped, start it with: sudo headland start" ;;
+    *) warn "Headland meldet den Zustand $state, mehr zeigt: sudo headland logs" "Headland reports the state $state, for details see: sudo headland logs" ;;
+  esac
+  if is_node; then
+    say "  Art        Node an Port $(env_get APP_PORT)" "  Kind       Node on port $(env_get APP_PORT)"
+  else
+    say "  Adresse    $(address)" "  Address    $(address)"
+  fi
+  if [ "$state" = "healthy" ]; then
+    current="$(inside version </dev/null | tr -d '\r')"
+    printf '  Version    %s\n' "$current"
+    newest="$(newest)"
+  fi
+  up="$(docker ps -q --filter "$SERVERS" | wc -l)"
+  all="$(find "$DIR/data/servers" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l || true)"
+  if [ "$(env_get PANEL_ONLY)" = "1" ]; then
+    say "  Server     Laufen auf den Nodes" "  Servers    Run on the nodes"
+  else
+    say "  Server     $up von $all laufen" "  Servers    $up of $all running"
+  fi
+  say "  Frei       $(df -Ph "$DIR" | awk 'NR == 2 { print $4 }') unter $DIR" "  Free       $(df -Ph "$DIR" | awk 'NR == 2 { print $4 }') under $DIR"
+  if [ -n "${newest:-}" ] && [ "$newest" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -n 1)" = "$newest" ]; then
+    warn "Version $newest ist da, einspielen mit: sudo headland update" "Version $newest is out, install it with: sudo headland update"
+  fi
+}
+
+update() {
+  local script
+  if [ -f "$DIR/Dockerfile" ]; then
+    if [ -d "$DIR/.git" ]; then
+      git -C "$DIR" pull --ff-only
+      exec bash "$DIR/install.sh" --update --dir "$DIR"
+    fi
+    fail "Headland läuft hier aus dem Quellcode. Spiel die neuen Dateien in $DIR ein und starte dann: sudo bash $DIR/install.sh --update" \
+      "Headland runs from source code here. Put the new files into $DIR and then run: sudo bash $DIR/install.sh --update"
+  fi
+  script="$(mktemp)"
+  curl -fsSL --retry 3 --max-time 60 "$(source_of)/install.sh" -o "$script" ||
+    fail "Das Installationsskript ließ sich nicht von $(source_of) laden." "The installation script could not be downloaded from $(source_of)."
+  bash "$script" --update --dir "$DIR"
+  rm -f "$script"
+}
+
+holds_data() {
+  local list
+  list="$(tar -tzf "$1" 2>/dev/null)" || return 1
+  case "$list" in *headland.db*) return 0 ;; *) return 1 ;; esac
+}
+
+backup() {
+  local dir="${1:-$DIR/backups}" file
+  no_node
+  running
+  umask 077
+  mkdir -p "$dir"
+  dir="$(cd "$dir" && pwd)"
+  file="$dir/headland-$(date +%Y-%m-%d-%H%M%S).tar.gz"
+  if ! compose exec -T headland headland backup </dev/null >"$file" || ! holds_data "$file"; then
+    rm -f "$file"
+    fail "Die Sicherung hat nicht geklappt." "The backup failed."
+  fi
+  ok "Gesichert in $file ($(du -h "$file" | awk '{ print $1 }'))" "Backed up to $file ($(du -h "$file" | awk '{ print $1 }'))"
+  say "Darin stecken Personen, Einstellungen und gespeicherte Schlüssel, bewahr die Datei gut auf. Welten sicherst du im Browser unter Backups." \
+    "It holds people, settings and stored keys, keep the file in a safe place. Back up your worlds in the browser under Backups."
+}
+
+restore() {
+  local file="${1:-}" done=0
+  no_node
+  [ -n "$file" ] || fail "Nenn die Sicherung, zum Beispiel: sudo headland restore $DIR/backups/headland-2026-12-24-120000.tar.gz" \
+    "Name the backup, for example: sudo headland restore $DIR/backups/headland-2026-12-24-120000.tar.gz"
+  [ -f "$file" ] || fail "Die Datei $file gibt es nicht." "There is no file $file."
+  file="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
+  agree "Headland kurz anhalten und Personen und Einstellungen aus $(basename "$file") einspielen? Deine Minecraft-Server laufen weiter." \
+    "Stop Headland for a moment and restore people and settings from $(basename "$file")? Your Minecraft servers keep running." ||
+    fail "Abgebrochen, es wurde nichts verändert." "Cancelled, nothing was changed."
+  compose stop headland
+  if compose run --rm --no-deps -T --name headland-cli headland headland restore <"$file"; then done=1; fi
+  compose up -d
+  wait_ready
+  [ "$done" -eq 1 ] || fail "Die Sicherung ließ sich nicht einspielen, Headland läuft mit dem bisherigen Stand weiter." \
+    "The backup could not be restored, Headland keeps running with the previous state."
+  ok "Headland läuft mit dem Stand aus der Sicherung" "Headland is running with the state from the backup"
+}
+
+edit_env() {
+  local editor="${EDITOR:-}" before
+  if [ -z "$editor" ]; then
+    for editor in nano vim vi; do if command -v "$editor" >/dev/null 2>&1; then break; fi; done
+  fi
+  touch "$DIR/.env"
+  before="$(sha256sum "$DIR/.env")"
+  $editor "$DIR/.env"
+  if [ "$before" = "$(sha256sum "$DIR/.env")" ]; then
+    say "Nichts geändert." "Nothing changed."
+    return 0
+  fi
+  compose config --quiet || fail "Die .env enthält einen Fehler, siehe oben. Headland läuft unverändert weiter." "The .env contains an error, see above. Headland keeps running unchanged."
+  compose up -d --remove-orphans
+  wait_ready
+  ok "Die Änderungen gelten jetzt" "The changes are active now"
+}
+
+belongings() {
+  local label
+  for label in gg.headland.server gg.headland.server.door gg.headland.server.setup gg.headland.database; do
+    docker ps -aq --filter "label=$label"
+  done | sort -u
+}
+
+uninstall() {
+  local ids
+  agree "Headland und alle ihre Minecraft-Server auf diesem Rechner beenden und entfernen? Welten, Backups und Einstellungen bleiben vorerst liegen." \
+    "Stop and remove Headland and all of its Minecraft servers on this machine? Worlds, backups and settings stay for now." ||
+    fail "Abgebrochen, es wurde nichts verändert." "Cancelled, nothing was changed."
+  compose --profile caddy down --remove-orphans
+  ids="$(belongings)"
+  if [ -n "$ids" ]; then
+    say "Die Server speichern ihre Welten und fahren herunter." "The servers save their worlds and shut down."
+    xargs -r docker stop -t 90 <<<"$ids" >/dev/null
+    xargs -r docker rm <<<"$ids" >/dev/null
+  fi
+  docker network rm headland >/dev/null 2>&1 || true
+  rm -f "$0"
+  ok "Headland ist entfernt" "Headland is removed"
+  say "Welten, Backups und Einstellungen liegen noch in $DIR. Endgültig löschst du sie mit:" "Worlds, backups and settings are still in $DIR. Delete them for good with:"
+  printf '  sudo rm -r %s\n' "$DIR"
+}
+
+entry() { printf '  %-31s%s\n' "$1" "$(pick "$2" "$3")"; }
+
+help() {
+  printf '%s%s%s\n\n' "$bold" "$(pick "Headland auf diesem Rechner" "Headland on this machine")" "$reset"
+  entry "headland" "Menü mit allem, was du hier brauchst" "Menu with everything you need here"
+  entry "headland status" "Zustand, Version und Adresse" "State, version and address"
+  entry "headland logs" "Protokoll mitlesen" "Follow the log"
+  entry "headland start | stop" "Headland starten oder anhalten, Minecraft-Server laufen weiter" "Start or stop Headland, Minecraft servers keep running"
+  entry "headland restart" "Headland neu starten" "Restart Headland"
+  entry "headland env" "Einstellungen in der .env ändern und übernehmen" "Change the settings in .env and apply them"
+  entry "headland update" "Sichern und auf die neueste Version aktualisieren" "Back up and update to the newest version"
+  entry "headland backup [$(pick ordner folder)]" "Personen und Einstellungen sichern" "Back up people and settings"
+  entry "headland restore <$(pick datei file)>" "Eine Sicherung einspielen" "Restore a backup"
+  entry "headland code" "Adresse für das erste Konto" "Address for the first account"
+  entry "headland users" "Alle Personen anzeigen" "List all people"
+  entry "headland password <name>" "Ein vergessenes Passwort zurücksetzen" "Reset a forgotten password"
+  entry "headland uninstall" "Headland entfernen, die Daten bleiben" "Remove Headland, the data stays"
+}
+
+if [ $# -eq 0 ] && [ -t 0 ] && [ -t 1 ] && [ -f "$DIR/install.sh" ]; then exec bash "$DIR/install.sh" --menu --dir "$DIR"; fi
+command="${1:-help}"
+if [ $# -gt 0 ]; then shift; fi
+case "$command" in
+  status) status ;;
+  logs)
+    cd "$DIR"
+    exec docker compose logs -f --tail=200 "${@:-headland}"
+    ;;
+  start)
+    compose up -d
+    wait_ready
+    ok "Headland läuft" "Headland is running"
+    ;;
+  stop)
+    compose stop
+    ok "Headland ist angehalten, deine Minecraft-Server laufen weiter" "Headland is stopped, your Minecraft servers keep running"
+    ;;
+  restart)
+    compose restart headland
+    wait_ready
+    ok "Headland läuft" "Headland is running"
+    ;;
+  env) edit_env ;;
+  update) update ;;
+  backup) backup "$@" ;;
+  restore) restore "$@" ;;
+  code) code ;;
+  users | password)
+    no_node
+    inside "$command" "$@"
+    ;;
+  version) inside version ;;
+  uninstall) uninstall ;;
+  menu) exec bash "$DIR/install.sh" --menu --dir "$DIR" ;;
+  help | --help | -h) help ;;
+  *) fail "Den Befehl $command gibt es nicht. Alle Befehle zeigt: sudo headland help" "There is no command $command. All commands are listed by: sudo headland help" ;;
+esac

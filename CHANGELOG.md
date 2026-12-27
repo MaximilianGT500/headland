@@ -1,0 +1,73 @@
+# Changelog
+
+Alle wichtigen Änderungen an Headland stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
+
+## 0.2.0 (2026-12-27)
+
+Headland erklärt jetzt Fehler in der Konsole und behebt sie, wenn du zustimmst. Und du bestimmst, was auf welchem Rechner läuft: alles zusammen, nur das Panel oder nur Minecraft-Server.
+
+### Neu
+
+- **KI in der Konsole**: Frag nach einem Fehler, nach einer bestimmten Zeile oder warum der Server langsam ist. Die KI sieht in Konsole, Einstellungen, Dateien, Mods und Plugins nach und schlägt Schritte vor. Erst mit **Übernehmen** geschieht etwas, vorher entsteht ein Backup, und danach prüft sie, ob es geholfen hat. [So geht es](docs/server.md#fragen-an-die-ki)
+- **Anbieter nach Wahl**: Unter **Verwaltung › KI** trägst du Schlüssel für Claude, GPT, Gemini, Mistral, DeepSeek, Groq oder OpenRouter ein, verbindest Ollama auf deinem eigenen Rechner oder nennst eine eigene Adresse. Fällt die erste KI aus, springt die nächste ein. Du legst fest, wer fragen darf und wie oft am Tag
+- **Privates bleibt hier**: Den Chat bekommt der Anbieter nicht, Spielernamen, Adressen, Passwörter und Schlüssel ersetzt Headland vorher
+- **Nur das Panel**: Auf dem Hauptrechner müssen keine Minecraft-Server mehr laufen, dann braucht Headland dort auch keinen Zugriff auf Docker. [Mehr dazu](docs/nodes.md#nur-das-panel)
+- **Geführte Installation**: Das Skript fragt mit Pfeiltasten nach Rolle, Zugang, Ports und Zeitzone, zeigt alles noch einmal und verändert erst danach etwas. [Alle Optionen](docs/installation.md#optionen)
+- **Menü**: `sudo headland` öffnet ein Menü zum Aktualisieren, Ändern, Sichern, Reparieren und Entfernen
+- **Nodes vom eigenen Panel**: Der Befehl für einen weiteren Rechner lädt Skript und Programm von deinem Panel. Er bekommt damit dieselbe Version und wartet, bis die Verbindung steht
+- **Windows**: `install.cmd` richtet Headland mit Docker Desktop ein und stellt dieselben Fragen. [So geht es](docs/installation.md#unter-windows)
+- **Fertiges Image**: Headland liegt in der GitHub Container Registry, für `amd64` und `arm64`. Das Installationsskript lädt es von dort und baut nur noch selbst, wenn das nicht geht
+- **Erste Schritte im Browser**: Nach dem ersten Konto fragt Headland, wo die Server laufen, verbindet weitere Rechner und trägt die Adresse für die Spieler ein
+
+### Geändert
+
+- Das Installationsskript kennt neue Optionen, zum Beispiel `--role`, `--access`, `--ports`, `--zone` und `--from`. Die alten gelten weiter
+- Die Übersicht unter **Verwaltung › Lage** meldet auch, wenn eine KI nicht antwortet oder noch kein Rechner für Minecraft-Server verbunden ist
+
+## 0.1.1 (2026-12-27)
+
+Seit Minecraft 26.3 schreibt der Server sein Protokoll und seine Welten anders. Headland kannte beides noch nicht, deshalb blieben Karte und Spieleranzeige leer. Nach dem Update stimmt beides wieder, auch für Server, die gerade laufen.
+
+### Behoben
+
+- **Spieler**: Wer beitritt und geht, erscheint wieder in der Anzeige, im Verlauf und in den Meldungen, dazu Tode und Fortschritte. Nach einem Neustart von Headland fragt es den Server selbst, wer da ist
+- **Karte**: Welten ab 26.3 werden wieder gezeichnet, mit eigenen Farben für die neuen Blöcke
+- **Welt vorab erzeugen** endete mit `Unknown or incomplete command`, solange der Server Chunky noch nicht geladen hatte. Headland installiert Chunky jetzt selbst, startet den Server dafür neu und legt danach los
+- **Backups** bei laufendem Server warteten bis zu 90 Sekunden, weil Headland die Antwort des Servers nicht erkannte
+- **Spielregeln und Seed** erscheinen auch bei Paper ab 26.1, das sie in einem anderen Ordner ablegt
+- Beitritte über Velocity stehen auch beim Proxy selbst
+
+### Neu
+
+- Der Fortschritt beim Erzeugen steht oben auf den Seiten des Servers, mit **Anhalten**, **Fortsetzen** und **Abbrechen**. Nach einem Neustart geht es von allein weiter
+- Nether und Ende lassen sich ebenso vorab erzeugen
+- Die Karte zeigt, wo jemand gerade steht, und zeichnet mit **Jetzt speichern und neu zeichnen** den aktuellen Stand
+
+## 0.1.0 (2026-12-26)
+
+Die erste Fassung von Headland: Minecraft-Server im Browser anlegen und verwalten, jeder in seinem eigenen Docker-Container, auf einem Rechner oder auf vielen.
+
+### Neu
+
+- **Server** mit Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity oder deiner eigenen `.jar`. Headland lädt die Software und nimmt die passende Java-Version. [So legst du einen an](docs/server.md#einen-server-anlegen)
+- **Modpacks** aus den Katalogen von Modrinth und CurseForge oder aus einer Datei, mit Updates, die deine eigenen Änderungen behalten
+- **Mods und Plugins** suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten, dazu Datenpakete, Ressourcenpakete und Geyser für Bedrock-Spieler
+- **Welten** mit Karte im Browser. Unbenutzte Chunks löschen, einen Ausschnitt aus einem Backup zurückholen oder neu erzeugen, Nether und Ende zurücksetzen, Spielregeln ändern
+- **Spieler** mit Inventar, Statistik, Besuchen und Bestenlisten. Sperren und Whitelist gelten auf Wunsch auf allen Servern
+- **Konsole** in Echtzeit, Suche in alten Protokollen und klare Worte nach einem Absturz, oft mit einem Knopf zum Beheben
+- **Backups** bei laufendem Server, die nur speichern, was sich geändert hat, auf Wunsch verschlüsselt in einem [S3-Speicher oder auf einem anderen Rechner](docs/betrieb.md#fernsicherung)
+- **Leistung** mit Messwerten über 30 Tage, der Messung **Was bremst?** und Vorschlägen zum Übernehmen
+- **Aufgaben** nach Uhrzeit oder Ereignis. Leere Server schlafen auf Wunsch und wachen auf, sobald jemand beitritt
+- **Netzwerke** mit Velocity, eingerichtet mit wenigen Klicks
+- **Nodes**: weitere Rechner in derselben Oberfläche, Server ziehen samt Welten und Backups um. [So verbindest du sie](docs/nodes.md)
+- **Dateien** im Browser mit Verlauf und über SFTP, **Datenbanken** mit MariaDB
+- **Verwaltung** mit der Lage auf einen Blick: was dich braucht, alle Rechner mit Auslastung und Erreichbarkeit über 30 Tage, Wartung, Sperren für Server. [Was dort alles geht](docs/verwaltung.md)
+- **Personen** mit drei Stufen je Server und zehn einzelnen Rechten, Rollen für Bereiche der Verwaltung, Kontingenten für eigene Server, Einladungen und neuen Passwörtern per Link, Liste der Geräte, Protokoll und API-Schlüsseln
+- **Anmeldung** mit Passwort und zweitem Faktor, auf Wunsch als Pflicht, mit [Passkey](docs/verwaltung.md#passkeys) oder über [Discord, GitHub, Google und OpenID Connect](docs/verwaltung.md#anmelden-mit-discord-github-google-oder-eigenem-dienst)
+- **Vorlagen**: ein bewährter Server als Muster für weitere, mit Einstellungen, Mods oder Plugins und Aufgaben. [Was mitkommt](docs/server.md#vorlagen)
+- **Aussehen** mit eigenem Namen, Logo, Symbol, Farbe und Links, elf Themes, drei Schriftgrößen, fünf Designs für die Anmeldung, Hinweisen zu Wartung oder Störung und eigenem CSS
+- **Meldungen** über Discord, Telegram, Slack, ntfy oder deine eigene Adresse, eine öffentliche Statusseite und Messwerte für Prometheus
+- **Umzug** von Pterodactyl und anderen: Archiv hineinziehen, Headland erkennt den Rest
+- **Acht Sprachen**: Deutsch, Englisch, Französisch, Spanisch, Italienisch, Niederländisch, Polnisch und Portugiesisch
+- **Als App**: Über das Menü des Browsers landet Headland mit deinem Namen und Symbol auf dem Startbildschirm
+- **Installationsskript** für Linux, das auch Docker und HTTPS einrichtet, und der Befehl `headland` für Updates, Sicherungen und vergessene Passwörter

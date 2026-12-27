@@ -1,0 +1,228 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { copyFile, mkdir } from 'node:fs/promises'
+import { hostname } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import type { JvmProfile } from '../shared/software.ts'
+import { inner, m, type Text } from '../shared/speech.ts'
+import type { ExtraPort } from '../shared/types.ts'
+import type { Config } from './config.ts'
+import { demux, DockerError, type ContainerSpec, type Docker } from './docker.ts'
+import { Refusal, Spoken } from './errors.ts'
+import type { JobControl } from './jobs.ts'
+import type { Launch } from './software.ts'
+
+export const LABEL = 'gg.headland.server'
+export const NETWORK = 'headland'
+export const INNER_PORT = 25565
+export const containerOf = (server: string) => `headland-${server}`
+
+const AGENT = resolve(import.meta.dirname, '../agent/messen.jar')
+
+const STEADY = [
+  '-XX:+UseG1GC',
+  '-XX:+UnlockExperimentalVMOptions',
+  '-XX:G1HeapRegionSize=8M',
+  '-XX:G1NewSizePercent=30',
+  '-XX:G1MaxNewSizePercent=40',
+  '-XX:G1MixedGCCountTarget=4',
+  '-XX:G1MixedGCLiveThresholdPercent=90',
+  '-XX:G1RSetUpdatingPauseTimePercent=5',
+  '-XX:G1ReservePercent=20',
+  '-XX:InitiatingHeapOccupancyPercent=15',
+  '-XX:MaxTenuringThreshold=1',
+  '-XX:SurvivorRatio=32',
+]
+const TUNED = ['-XX:+AlwaysPreTouch', '-XX:+DisableExplicitGC', '-XX:+PerfDisableSharedMem']
+
+export const heapFor = (memory: number) => memory - Math.min(1536, Math.max(384, Math.round(memory * 0.25)))
+
+export const splitFlags = (text: string) => [...text.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)].map(([part]) => part.replace(/["']/g, ''))
+
+export interface Start {
+  java: number
+  memory: number
+  profile: JvmProfile
+  flags: string
+  launch: Launch
+  proxy: boolean
+}
+
+export function javaCommand({ java, memory, profile, flags, launch, proxy }: Start): string[] {
+  const heap = heapFor(memory)
+  const collector =
+    profile === 'short' && java >= 21
+      ? ['-XX:+UseZGC', ...(java < 23 ? ['-XX:+ZGenerational'] : []), ...TUNED]
+      : profile === 'plain'
+        ? []
+        : [...STEADY, ...TUNED]
+  return [
+    'java',
+    `-Xms${heap}M`,
+    `-Xmx${heap}M`,
+    ...collector,
+    ...(java >= 25 && profile !== 'plain' ? ['-XX:+UseCompactObjectHeaders'] : []),
+    '-Dfile.encoding=UTF-8',
+    '-Duser.home=/server',
+    '-Dterminal.jline=false',
+    '-Dterminal.ansi=true',
+    '-Dlog4j2.formatMsgNoLookups=true',
+    '-javaagent:/headland/messen.jar=/headland/stand',
+    ...splitFlags(flags),
+    ...(launch.kind === 'args' ? [`@${launch.file}`] : ['-jar', launch.file]),
+    ...(proxy ? [] : ['nogui']),
+  ]
+}
+
+export const innerPath = (source: string) => {
+  const drive = /^([A-Za-z]):[\\/]/.exec(source)?.[1]
+  return drive ? `/run/desktop/mnt/host/${drive.toLowerCase()}/${source.slice(3).replaceAll('\\', '/')}` : source
+}
+
+const ownContainer = () => /\/containers\/([\da-f]{64})\//.exec(readFileSync('/proc/self/mountinfo', 'utf8'))?.[1] ?? hostname()
+
+export type Runtime = ReturnType<typeof createRuntime>
+
+export function createRuntime(config: Config, docker: Docker) {
+  let hostData: string | null = config.hostData || null
+  let ownImage: string | null = null
+  let onHostNetwork = true
+
+  const lookAtSelf = async () => {
+    if (!existsSync('/.dockerenv')) {
+      hostData ??= config.data
+      return
+    }
+    const self = await docker.container(ownContainer())
+    ownImage = self?.Config.Image ?? null
+    onHostNetwork = self?.HostConfig.NetworkMode === 'host'
+    if (hostData) return
+    if (!self)
+      throw new Spoken(m`Headland findet seinen eigenen Container nicht. Trag mit DATA_HOST_DIR ein, wo die Daten auf dem Rechner liegen.`)
+    const mount = self.Mounts.filter(({ Destination }) => config.data === Destination || config.data.startsWith(`${Destination}/`)).sort(
+      (a, b) => b.Destination.length - a.Destination.length,
+    )[0]
+    if (!mount) throw new Spoken(m`${config.data} ist nicht eingebunden. Trag in der compose.yaml ein Verzeichnis wie ./data:/data ein.`)
+    hostData = join(innerPath(mount.Source), relative(mount.Destination, config.data))
+  }
+
+  const hostPath = (path: string) => join(hostData ?? config.data, relative(config.data, path))
+  const imageFor = (java: number) => config.javaImage.replace('{java}', String(java))
+
+  const ensureImage = async (image: string, job: JobControl | null, step: Text = m`Java wird geladen`) => {
+    if (await docker.image(image)) return
+    job?.step(step)
+    try {
+      await docker.pull(image, (_text, share) => job?.step(step, share), job?.signal)
+    } catch (error) {
+      if (error instanceof DockerError) throw new Refusal(502, m`Das Image ${image} lässt sich nicht laden: ${inner(error.text)}`)
+      throw error
+    }
+  }
+
+  const base = (id: string, memory: number) => ({
+    User: `${config.uid}:${config.gid}`,
+    WorkingDir: '/server',
+    HostConfig: {
+      Binds: [`${hostPath(join(config.folders.servers, id))}:/server`, `${hostPath(join(config.folders.run, id))}:/headland`],
+      Memory: memory * 1024 * 1024,
+      MemorySwap: memory * 1024 * 1024,
+      PidsLimit: 4096,
+      Init: true,
+      ReadonlyRootfs: true,
+      Tmpfs: { '/tmp': 'rw,exec,nosuid,nodev,size=512m' },
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges:true'],
+      LogConfig: { Type: 'local', Config: { 'max-size': '4m', 'max-file': '2' } },
+      NetworkMode: NETWORK,
+    } as Record<string, unknown>,
+  })
+
+  return {
+    async prepare() {
+      await docker.network(NETWORK)
+      await lookAtSelf()
+      for (const { Id } of await docker.containers(`${LABEL}.setup`)) await docker.remove(Id)
+    },
+    imageFor,
+    ensureImage,
+    hostPath,
+    ownImage: () => ownImage,
+    canListen: () => ownImage === null || onHostNetwork,
+
+    async create(input: {
+      id: string
+      start: Start
+      port: number | null
+      extraPorts: ExtraPort[]
+      cpus: number
+      cores: string
+    }): Promise<string> {
+      const run = join(config.folders.run, input.id)
+      await mkdir(run, { recursive: true })
+      await copyFile(AGENT, join(run, 'messen.jar'))
+      const ports = [
+        ...(input.port === null ? [] : [{ outside: input.port, inside: `${INNER_PORT}/tcp` }]),
+        ...input.extraPorts.map((entry) => ({ outside: entry.port, inside: `${entry.port}/${entry.protocol}` })),
+      ]
+      const spec = base(input.id, input.start.memory)
+      const { Id } = await docker.create(containerOf(input.id), {
+        ...spec,
+        Image: imageFor(input.start.java),
+        Cmd: javaCommand(input.start),
+        Env: [`TZ=${config.zone}`, 'HOME=/server', 'LC_ALL=C.UTF-8'],
+        Labels: { [LABEL]: input.id },
+        OpenStdin: true,
+        AttachStdin: true,
+        StdinOnce: false,
+        Tty: false,
+        StopTimeout: 60,
+        ExposedPorts: Object.fromEntries(ports.map(({ inside }) => [inside, {}])),
+        HostConfig: {
+          ...spec.HostConfig,
+          PortBindings: Object.fromEntries(ports.map(({ inside, outside }) => [inside, [{ HostPort: String(outside) }]])),
+          ...(input.cpus > 0 ? { NanoCpus: Math.round(input.cpus * 1e9) } : {}),
+          ...(input.cores ? { CpusetCpus: input.cores } : {}),
+        },
+      } satisfies ContainerSpec)
+      return Id
+    },
+
+    async once(id: string, java: number, command: string[], onLine: (line: string) => void, job: JobControl) {
+      const image = imageFor(java)
+      await ensureImage(image, job)
+      await mkdir(join(config.folders.run, id), { recursive: true })
+      const { Id } = await docker.create(`${containerOf(id)}-einrichten-${Date.now()}`, {
+        ...base(id, 3072),
+        Image: image,
+        Cmd: [command[0]!, '-Duser.home=/server', ...command.slice(1)],
+        Env: ['HOME=/server'],
+        Labels: { [`${LABEL}.setup`]: id },
+      })
+      const last: string[] = []
+      try {
+        const socket = await docker.attach(Id)
+        let rest = ''
+        socket.on(
+          'data',
+          demux((chunk) => {
+            rest += chunk.toString('utf8')
+            const lines = rest.split('\n')
+            rest = lines.pop()!
+            for (const line of lines.map((entry) => entry.trim()).filter(Boolean)) {
+              last.push(line)
+              if (last.length > 12) last.shift()
+              onLine(line)
+            }
+          }),
+        )
+        socket.on('error', () => undefined)
+        await docker.start(Id)
+        const { StatusCode } = await docker.wait(Id, job.signal)
+        if (StatusCode !== 0)
+          throw new Refusal(502, m`Die Installation ist gescheitert (Code ${StatusCode}). Zuletzt: ${last.slice(-3).join(' ')}`)
+      } finally {
+        await docker.remove(Id)
+      }
+    },
+  }
+}

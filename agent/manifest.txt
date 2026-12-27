@@ -1,0 +1,3 @@
+Premain-Class: headland.Messen
+Can-Redefine-Classes: false
+Can-Retransform-Classes: false

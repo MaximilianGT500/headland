@@ -1,0 +1,13 @@
+/backups
+/caddy
+/data
+dist
+node_modules
+demo/public/data
+.env
+.env.vorher
+.compose.sha256
+.compose.vorher
+compose.override.yaml
+compose.yaml.eigene
+*.tsbuildinfo

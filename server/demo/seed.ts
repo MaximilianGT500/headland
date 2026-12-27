@@ -1,0 +1,554 @@
+import { mkdir, utimes, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import type { Hono } from 'hono'
+import type { BackupsState, EventKind, Job, Server, ServerDetail } from '../../shared/types.ts'
+import type { Env } from '../kit.ts'
+import type { Panel } from '../panel.ts'
+import { age, coresOf, createLot, DAY, HOUR, lastRestart, loadOf, memoryShareOf, MINUTE, NAP, ONLINE } from './past.ts'
+import { idOf, PEOPLE, savePerson, type Person } from './people.ts'
+import { either } from './words.ts'
+import { createWorld } from './world.ts'
+
+const SLOT = 30_000
+const GB = 1024 ** 3
+const PHONE = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0'
+const PASSWORD = 'nur-eine-demo'
+const REBUILD = either('Vor dem Umbau', 'Before the rebuild')
+const NIGHTLY = either('Nachts sichern', 'Back up at night')
+const SUNDAYS = either('Sonntags aktualisieren', 'Update on Sundays')
+const GREETING = either('Begrüßung', 'Greeting')
+
+const PERMISSIONS = either(
+  `# Gruppen und Rechte
+standard: gast
+gruppen:
+  gast:
+    rechte: [bauen.nein, chat.lesen]
+  freunde:
+    erbt: gast
+    rechte: [bauen.ja, chat.schreiben, wege.setzen]
+  leitung:
+    erbt: freunde
+    rechte: ['*']
+speicher:
+  art: mariadb
+  adresse: datenbank:3306
+`,
+  `# Groups and permissions
+default: guest
+groups:
+  guest:
+    permissions: [build.no, chat.read]
+  friends:
+    inherits: guest
+    permissions: [build.yes, chat.write, marks.set]
+  leads:
+    inherits: friends
+    permissions: ['*']
+storage:
+  kind: mariadb
+  address: datenbank:3306
+`,
+)
+const LAND = either(
+  `flaeche:
+  start: 100
+  je-stunde: 60
+  hoechstens: 20000
+schaufel: golden_shovel
+schutz:
+  tiere: true
+  feuer: true
+`,
+  `area:
+  start: 100
+  per-hour: 60
+  at-most: 20000
+shovel: golden_shovel
+protect:
+  animals: true
+  fire: true
+`,
+)
+const MARKS = either('plugins/Wegpunkte/wege.json', 'plugins/Waymarks/marks.json')
+const marksWith = (harbour: number) =>
+  `${JSON.stringify(
+    [
+      { name: either('Brunnen', 'Well'), x: 8, z: 8, [either('von', 'by')]: 'Emi' },
+      { name: either('Mühle', 'Mill'), x: 74, z: -63, [either('von', 'by')]: 'Lea' },
+      { name: either('Hafen', 'Harbour'), x: harbour, z: 12, [either('von', 'by')]: 'Mia' },
+    ],
+    null,
+    2,
+  )}\n`
+
+const FILES: Record<string, string> = {
+  [either('plugins/Rechtebuch/config.yml', 'plugins/Rulebook/config.yml')]: PERMISSIONS,
+  [either('plugins/Grundstück/config.yml', 'plugins/Plotkeeper/config.yml')]: LAND,
+  [MARKS]: marksWith(118),
+  [either('plugins/Blockwächter/config.yml', 'plugins/Blockwatcher/config.yml')]: either(
+    `aufbewahren-tage: 60
+mitschreiben:
+  - block
+  - truhe
+  - tuer
+`,
+    `keep-days: 60
+record:
+  - block
+  - chest
+  - door
+`,
+  ),
+  'bukkit.yml': `settings:
+  allow-end: true
+  warn-on-overload: true
+spawn-limits:
+  monsters: 50
+  animals: 8
+`,
+}
+
+const PAST: [player: Person | null, kind: EventKind, text: string][] = [
+  ['Emi', 'advancement', either('Stein der Weisen', 'A Stone at Last')],
+  ['Mia', 'death', 'was blown up by Creeper'],
+  ['Lea', 'chat', either('Der Hafen ist fertig', 'The harbour is finished')],
+  ['Emily', 'chat', either('Sieht richtig gut aus', 'Looks really good')],
+  ['Lea', 'advancement', either('Schau mal, wer da kommt', 'Look Who Is Here')],
+  ['Emi', 'command', '/time set day'],
+  ['Emily', 'death', 'fell from a high place'],
+  ['Mia', 'advancement', either('Diamanten!', 'Diamonds!')],
+]
+
+export interface Seed {
+  survival: string
+  creative: string
+  town: string
+}
+
+export async function seedDemo(
+  panel: Panel,
+  app: Hono<Env>,
+  node: { address: string; port: number; join: (secret: string) => Promise<Panel> },
+) {
+  const { config, db, servers } = panel
+  let cookie = ''
+  const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    const response = await app.request(`/api/${path}`, {
+      method,
+      headers: { cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    cookie = response.headers.get('set-cookie')?.split(';')[0] ?? cookie
+    const answer = (await response.json()) as T & { error?: string }
+    if (!response.ok) throw new Error(`${method} ${path}: ${answer.error}`)
+    return answer
+  }
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+  const until = async (id: string, ...states: string[]) => {
+    for (let count = 0; count < 1200; count++) {
+      const server = await api<ServerDetail>('GET', `servers/${id}`)
+      if (states.includes(server.state) && !server.task) return server
+      await pause(50)
+    }
+    throw new Error(`${id} wird nicht fertig`)
+  }
+  const finished = async ({ job }: { job: Job | null }) => {
+    for (let count = 0; job && count < 1200; count++) {
+      const found = panel.jobs.find(job.id)
+      if (found && found.state !== 'running') return
+      await pause(25)
+    }
+  }
+  const make = async (name: string, wish: object) => {
+    const { id } = await api<{ id: string }>('POST', 'servers', {
+      name,
+      software: 'paper',
+      version: '26.4.1',
+      memory: 4096,
+      port: servers.nextPort(),
+      eula: true,
+      start: false,
+      whitelist: false,
+      ...wish,
+    })
+    await until(id, 'stopped', 'broken')
+    return id
+  }
+  const rememberHosts = async (now: number, cellar: string) => {
+    const host = await panel.stats.host('')
+    const wave = (at: number, shift: number) => (Math.sin(((at / HOUR + shift) / 24) * 2 * Math.PI) + 1) / 2
+    db.tx(() => {
+      for (let step = (30 * DAY) / (20 * MINUTE); step >= 0; step--) {
+        const at = now - step * 20 * MINUTE
+        for (const [node, shift, size] of [
+          ['', 9, 1],
+          [cellar, 13, 0.6],
+        ] as const) {
+          const busy = wave(at, shift) * size + (((step * 7919) % 97) / 97) * 0.12
+          const down = node !== '' && at > now - 11.6 * DAY && at < now - 11.4 * DAY
+          panel.hosts.note(
+            node,
+            down
+              ? null
+              : {
+                  ...host,
+                  cpu: 0.06 + busy * 0.4,
+                  used: host.memory * size * (0.26 + busy * 0.2),
+                  reserved: (at > now - 7 * HOUR ? 11 : 19) * GB * size,
+                },
+            at,
+          )
+        }
+      }
+    })
+  }
+  const adjust = async (id: string, patch: object) => {
+    const { settings } = await api<ServerDetail>('GET', `servers/${id}`)
+    await api('PUT', `servers/${id}`, { ...settings, ...patch })
+  }
+  const write = async (id: string, path: string, content: string | Buffer) => {
+    const target = join(servers.folderOf(id), path)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, content)
+  }
+  const lists = async (id: string) => {
+    const all = PEOPLE.map((name) => ({ uuid: idOf(name), name }))
+    await write(id, 'whitelist.json', JSON.stringify(all))
+    await write(id, 'ops.json', JSON.stringify([{ ...all[0], level: 4, bypassesPlayerLimit: false }]))
+    await write(id, 'banned-players.json', '[]')
+    await write(id, 'banned-ips.json', '[]')
+    await write(id, 'usercache.json', JSON.stringify(all.map((entry) => ({ ...entry, expiresOn: '2030-01-01 12:00:00 +0000' }))))
+  }
+
+  await api('POST', 'setup', { code: panel.auth.setupCode(), name: 'Emi', password: PASSWORD })
+  await api('PUT', 'settings', { address: 'mc.example.com' })
+
+  const survival = await make('Survival', { memory: 6144, whitelist: true, seed: '77' })
+  const town = await make(either('Zahnradstadt', 'Cogtown'), {
+    pack: { source: 'modrinth', project: 'Pack0022', release: 'Pa22V1xx' },
+    memory: 8192,
+  })
+  const creative = await make(either('Kreativ', 'Creative'), { software: 'purpur', memory: 4096 })
+  await make(either('Altes Haus', 'Old house'), { software: 'vanilla', version: '1.20.1', memory: 2048 })
+  const network = await make(either('Netzwerk', 'Network'), { software: 'velocity', version: '3.5.1', memory: 1024 })
+
+  await createWorld(77)(join(servers.folderOf(survival), 'world'), 'world', 20)
+  await createWorld(5)(join(servers.folderOf(creative), 'world'), 'world', 8)
+  for (const name of PEOPLE) await savePerson(join(servers.folderOf(survival), 'world'), name)
+  await savePerson(join(servers.folderOf(creative), 'world'), 'Emi')
+  for (const id of [survival, creative]) await lists(id)
+
+  for (const project of ['Grun0011', 'Wegp0013', 'Waec0015'])
+    await finished(await api('POST', `servers/${survival}/content`, { source: 'modrinth', project, release: null }))
+  await finished(await api('POST', `servers/${survival}/content`, { source: 'modrinth', project: 'Rech0012', release: 'RechV1xx' }))
+  for (const [path, content] of Object.entries(FILES)) await write(survival, path, content)
+  await adjust(survival, {
+    group: either('Freunde', 'Friends'),
+    listed: 'names',
+    buttons: [{ label: either('Heilen', 'Heal'), command: 'effect give {player} minecraft:instant_health' }],
+  })
+  await adjust(town, { group: either('Freunde', 'Friends'), sleep: NAP / MINUTE })
+
+  for (const [name, tables] of [
+    [either('rechtebuch', 'rulebook'), either('gruppen spieler rechte', 'groups players permissions').split(' ')],
+    [either('blockwaechter', 'blockwatcher'), [either('bloecke', 'blocks')]],
+  ] as const) {
+    await finished(await api('POST', `servers/${survival}/databases`, { name }))
+    const sql = tables.map((table) => `CREATE TABLE ${table} (id INT, wert TEXT);\nINSERT INTO ${table} VALUES (1, 'a');\n`).join('')
+    const file = join(config.folders.temp, `${name}.sql`)
+    await mkdir(config.folders.temp, { recursive: true })
+    await writeFile(file, sql + `-- ${'x'.repeat(name.length * 9000)}\n`)
+    await panel.databases.load(survival, name, file).done
+  }
+
+  await api('POST', `servers/${survival}/tasks`, {
+    name: NIGHTLY,
+    on: true,
+    trigger: { kind: 'cron', cron: '0 4 * * *' },
+    steps: [{ kind: 'backup' }, { kind: 'restart', warn: 5 }],
+  })
+  await api('POST', `servers/${survival}/tasks`, {
+    name: GREETING,
+    on: true,
+    trigger: { kind: 'event', event: 'join', minutes: 0 },
+    steps: [{ kind: 'say', text: either('Willkommen, {player}', 'Welcome, {player}') }],
+  })
+  await api('POST', `servers/${survival}/tasks`, {
+    name: SUNDAYS,
+    on: true,
+    trigger: { kind: 'cron', cron: '30 3 * * 0' },
+    steps: [{ kind: 'backup' }, { kind: 'update' }, { kind: 'restart', warn: 10 }],
+  })
+  await api('POST', 'settings/hooks', {
+    name: either('Kanal für Neues', 'News channel'),
+    kind: 'discord',
+    target: 'https://discord.com/api/webhooks/1234/beispiel',
+    token: '',
+    board: false,
+    events: ['start', 'crash', 'join', 'backup'],
+    servers: [],
+  })
+  await api('PUT', 'settings/ai/services', {
+    kind: 'custom',
+    title: either('Beispiel-KI', 'Sample AI'),
+    url: 'https://ki.example/v1',
+    key: '',
+    model: { id: 'beispiel', title: either('nur in der Demo', 'only in the demo') },
+  })
+  const { id: helpers } = await api<{ id: string }>('POST', 'roles', {
+    name: either('Moderation', 'Moderation'),
+    rights: ['people', 'audit'],
+    every: 'moderate',
+  })
+  const { id: mia } = await api<{ id: string }>('POST', 'users', {
+    name: 'Mia',
+    password: PASSWORD,
+    admin: false,
+    role: helpers,
+    note: either('Kümmert sich um neue Leute', 'Looks after newcomers'),
+    servers: [
+      { id: survival, level: 'moderate' },
+      { id: creative, level: 'manage' },
+    ],
+  })
+  const { id: lea } = await api<{ id: string }>('POST', 'users', {
+    name: 'Lea',
+    password: PASSWORD,
+    admin: false,
+    servers: [{ id: survival, level: 'view', areas: ['worlds', 'backups'] }],
+  })
+  const { id: emily } = await api<{ id: string }>('POST', 'users', {
+    name: 'Emily',
+    password: PASSWORD,
+    admin: false,
+    quota: { servers: 2, memory: 6144 },
+    servers: [],
+  })
+  await api('PUT', `servers/${creative}/owner`, { user: emily })
+  await api('PUT', 'main', { name: either('Dachboden', 'Attic'), place: either('Zu Hause', 'At home'), open: true, paused: false, cap: 0 })
+
+  const { id: cellar, secret } = await api<{ id: string; secret: string }>('POST', 'nodes', {
+    name: either('Keller', 'Cellar'),
+    address: node.address,
+    port: node.port,
+    players: 'node.example.com',
+    place: either('Bei Mia', "At Mia's"),
+    cap: 16 * 1024,
+  })
+  const cellarPanel = await node.join(secret)
+  for (let count = 0; count < 200 && !panel.nodes.find(cellar).up; count++) await pause(50)
+  const far = await make(either('Testwelt', 'Test world'), { node: cellar, software: 'fabric', memory: 3072, port: 26565 })
+
+  const now = Date.now()
+  for (const [index, [user, agent]] of (
+    [
+      [mia, PHONE],
+      [mia, DESKTOP],
+      [lea, DESKTOP],
+      [emily, PHONE],
+    ] as const
+  ).entries())
+    db.run(
+      'INSERT INTO sessions (hash, user_id, created_at, seen_at, ip, agent) VALUES (?, ?, ?, ?, ?, ?)',
+      `demo${index}`.padEnd(64, '0'),
+      user,
+      now - (index + 2) * DAY,
+      now - (index * 9 + 1) * 7 * MINUTE,
+      `203.0.113.${20 + index}`,
+      agent,
+    )
+  db.run('UPDATE users SET created_at = ? WHERE admin = 1', now - 124 * DAY)
+  db.run("UPDATE sessions SET agent = ?, ip = '203.0.113.7', created_at = ? WHERE agent = ''", DESKTOP, now - 9 * DAY)
+  for (const [index, user] of [mia, lea, emily].entries())
+    db.run(
+      'UPDATE users SET seen_at = ?, created_at = ? WHERE id = ?',
+      now - (index * 9 + 1) * 7 * MINUTE,
+      now - (40 - index * 9) * DAY,
+      user,
+    )
+  db.run('UPDATE users SET totp = ? WHERE admin = 1 OR id = ?', 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', mia)
+  const [template] = (await api<Server[]>('GET', 'servers')).filter(({ name }) => name === 'Survival')
+  await api('POST', 'templates', {
+    name: either('Überleben mit Freunden', 'Survival with friends'),
+    text: either('Paper mit den Plugins, die sich bewährt haben', 'Paper with the plugins that have proven themselves'),
+    server: template!.id,
+  })
+  db.writeSetting('entries', [
+    {
+      kind: 'discord',
+      title: 'Discord',
+      issuer: '',
+      client: '1180000000000000000',
+      secret: 'demo',
+      join: true,
+      role: null,
+      quota: { servers: 1, memory: 4096 },
+    },
+  ])
+  const first = db.get<{ id: string }>('SELECT id FROM users WHERE admin = 1')!.id
+  for (const [index, name] of [either('Laptop', 'Laptop'), either('Handy', 'Phone')].entries())
+    db.run(
+      "INSERT INTO passkeys (id, user_id, name, key, alg, counter, created_at, used_at) VALUES (?, ?, ?, '', -7, 0, ?, ?)",
+      `demo${index}`,
+      first,
+      name,
+      now - (30 - index * 12) * DAY,
+      now - (index * 5 + 2) * 60 * MINUTE,
+    )
+  db.run(
+    'INSERT INTO bonds (entry, subject, user_id, name, created_at, used_at) VALUES (?, ?, ?, ?, ?, ?)',
+    'discord',
+    '1',
+    lea,
+    'lea.baut',
+    now - 6 * DAY,
+    now - 7 * MINUTE,
+  )
+  rememberQuestions(panel, first, now)
+  await rememberHosts(now, cellar)
+  for (const id of [survival, town, creative, network]) await age(servers.folderOf(id), now)
+  await age(cellarPanel.servers.folderOf(far), now)
+  for (const [days, note] of [
+    [6, REBUILD],
+    [3, ''],
+    [2, ''],
+    [1, ''],
+    [0, ''],
+  ] as const) {
+    await write(survival, MARKS, marksWith(118 - days))
+    const edited = new Date(now - days * DAY - 19 * HOUR)
+    await utimes(join(servers.folderOf(survival), MARKS), edited, edited)
+    await finished(await api('POST', `servers/${survival}/backups`, { note }))
+    const [latest] = (await api<BackupsState>('GET', `servers/${survival}/backups`)).backups
+    const at = days === 6 ? now - 6 * DAY - 5 * HOUR : new Date(now - days * DAY).setHours(4, 0, 12)
+    db.run('UPDATE backups SET at = ?, reason = ? WHERE id = ?', Math.min(at, now - 20 * MINUTE), note ? 'manual' : 'task', latest!.id)
+  }
+
+  for (const id of [survival, creative, network, town, far]) await api('POST', `servers/${id}/power`, { action: 'start' })
+  for (const id of [survival, creative, network, town, far]) await until(id, 'running')
+  servers.need(town).then = 'sleep'
+  servers.send(town, 'demo-rest')
+  await until(town, 'sleeping')
+  for (const { server, name, minutes } of ONLINE) servers.send(server === 'survival' ? survival : creative, `demo-join ${name} ${minutes}`)
+  await pause(300)
+  for (const { units } of [servers, cellarPanel.servers])
+    for (const unit of units.values()) if (unit.state === 'running') unit.startedAt = lastRestart(now)
+
+  remember(panel, survival, creative, now)
+  backdate(cellarPanel, now)
+  db.run("UPDATE events SET at = ? WHERE server_id = ? AND kind = 'stop'", lastRestart(now) + NAP, town)
+  lookBack(panel, now)
+  panel.tasks.load(survival)
+  await api('POST', `servers/${survival}/content/check`, {})
+}
+
+function rememberQuestions({ db, ai }: Panel, user: string, now: number) {
+  const lot = createLot(2612)
+  for (let day = 24; day > 0; day--) {
+    const asks = Math.floor(lot() * 6)
+    if (asks === 0) continue
+    ai.count(
+      user,
+      'demo',
+      { asks, input: asks * (9000 + Math.floor(lot() * 14_000)), output: asks * (350 + Math.floor(lot() * 500)) },
+      now - day * DAY,
+    )
+  }
+}
+
+function backdate({ db }: Panel, now: number) {
+  for (const { id, kind, player } of db.all<{ id: number; kind: string; player: string }>(
+    "SELECT * FROM events WHERE kind IN ('start', 'join')",
+  )) {
+    const minutes = ONLINE.find(({ name }) => name === player)?.minutes ?? 0
+    db.run('UPDATE events SET at = ? WHERE id = ?', kind === 'start' ? lastRestart(now) + 3000 : now - minutes * MINUTE, id)
+  }
+  for (const { name, minutes } of ONLINE)
+    db.run('UPDATE visits SET joined_at = ? WHERE uuid = ? AND left_at IS NULL', now - minutes * MINUTE, idOf(name))
+}
+
+function lookBack({ db }: Panel, now: number) {
+  const lot = createLot(815)
+  const sunday = new Date(now)
+  sunday.setDate(sunday.getDate() - (sunday.getDay() || 7))
+  for (const [name, at] of [
+    [NIGHTLY, lastRestart(now) - 80_000],
+    [SUNDAYS, sunday.setHours(3, 30, 0, 0)],
+    [GREETING, now - Math.min(...ONLINE.filter(({ server }) => server === 'survival').map(({ minutes }) => minutes)) * MINUTE],
+  ] as const)
+    db.run("UPDATE tasks SET ran_at = ? WHERE json_extract(record, '$.name') = ?", at, name)
+  db.run('UPDATE databases SET created_at = ?', now - 58 * DAY)
+  db.run("DELETE FROM audit WHERE action LIKE '%Gestartet%' OR (action LIKE '%Backup angelegt%' AND detail NOT LIKE ?)", `%${REBUILD}%`)
+  let at = now - 26 * MINUTE
+  for (const { id } of db.all<{ id: number }>('SELECT id FROM audit ORDER BY id DESC')) {
+    db.run('UPDATE audit SET at = ? WHERE id = ?', Math.round(at), id)
+    at -= (0.2 + lot() ** 3 * 60) * HOUR
+  }
+}
+
+function remember(panel: Panel, survival: string, creative: string, now: number) {
+  const { db } = panel
+  backdate(panel, now)
+  const random = createLot(4711)
+  const visits: [from: number, until: number][] = ONLINE.filter(({ server }) => server === 'survival').map(({ minutes }) => [
+    now - minutes * MINUTE,
+    Infinity,
+  ])
+  db.tx(() => {
+    for (const [index, name] of PEOPLE.entries()) {
+      let seconds = 0
+      for (let day = 40; day > 0; day--) {
+        if (random() < 0.25 + index * 0.1) continue
+        const begin = new Date(now - day * DAY).setHours(17 + Math.floor(random() * 4), Math.floor(random() * 60), 0)
+        const end = Math.round(begin + (0.6 + random() * 2.6) * HOUR)
+        seconds += Math.round((end - begin) / 1000)
+        visits.push([begin, end])
+        db.run('INSERT INTO visits (server_id, uuid, joined_at, left_at) VALUES (?, ?, ?, ?)', survival, idOf(name), begin, end)
+      }
+      db.run(
+        `INSERT INTO players (server_id, uuid, name, first_at, last_at, seconds, ip) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (server_id, uuid) DO UPDATE SET first_at = excluded.first_at, seconds = excluded.seconds`,
+        survival,
+        idOf(name),
+        name,
+        now - (120 - index * 9) * DAY,
+        now - (index + 1) * HOUR,
+        seconds,
+        `203.0.113.${11 + index}`,
+      )
+    }
+    const live = db.all<{ id: number }>('SELECT id FROM events ORDER BY id').map(({ id }) => id)
+    for (const id of live.toReversed()) db.run('UPDATE events SET id = ? WHERE id = ?', id + 1000, id)
+    for (let index = 0; index < 90; index++) {
+      const [player, kind, text] = PAST[index % PAST.length]!
+      db.run(
+        'INSERT INTO events (id, server_id, at, kind, player, text) VALUES (?, ?, ?, ?, ?, ?)',
+        index + 1,
+        survival,
+        Math.round(now - (90 - index) * 47 * MINUTE - random() * 20 * MINUTE),
+        kind,
+        player,
+        text,
+      )
+    }
+    for (const [id, limit] of [
+      [survival, 6144],
+      [creative, 4096],
+    ] as const)
+      for (let at = Math.floor((now - 14 * DAY) / SLOT) * SLOT; at < now - MINUTE; at += at < now - DAY ? 10 * MINUTE : SLOT) {
+        const players = id === survival ? visits.filter(([from, until]) => from <= at && at < until).length : at > now - 33 * MINUTE ? 1 : 0
+        const tick = loadOf(players) + Math.sin(at / (3 * HOUR)) * 1.5 + random() * 1.8 + (random() < 0.004 ? 28 : 0)
+        db.run(
+          'INSERT OR IGNORE INTO metrics (server_id, at, cpu, used, tick, players) VALUES (?, ?, ?, ?, ?, ?)',
+          id,
+          at,
+          Math.round(coresOf(tick) * 1000) / 10,
+          Math.round(limit * 1024 * 1024 * memoryShareOf(tick)),
+          Math.round(tick * 100) / 100,
+          players,
+        )
+      }
+  })
+}
