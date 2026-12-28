@@ -1,7 +1,6 @@
-import { Dices, Plus, Trash2 } from 'lucide-react'
+import { Copy, Dices, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  accentOn,
   type Back,
   type Brand,
   type BrandFile,
@@ -9,25 +8,38 @@ import {
   cornersOf,
   DOOR_DESIGNS,
   DOOR_IDS,
+  FACE_IDS,
+  FACES,
+  FORM_IDS,
+  FORMS,
+  accentOn,
+  isBuilt,
   type Mode,
-  THEMES,
+  type Own,
+  type OwnTheme,
+  SCENE_IDS,
+  SCENES,
+  FIRST_OWN,
+  SEEDS,
+  type Shade,
+  themeOf,
 } from '@shared/look.ts'
 import type { PublicServer, Session } from '@shared/types.ts'
 import { doorText, doorTitle, DoorField, DoorFrame } from '../app/door.tsx'
 import { OtherWays } from '../app/entries.tsx'
 import { Only } from '../app/session.tsx'
-import { ThemeCards } from '../app/theme.tsx'
+import { paletteIn, ThemeCards, ThemeSample } from '../app/theme.tsx'
 import { ACCENTS } from '../charts/tones.ts'
 import { fieldsOf, send, upload, useApi, useSend } from '../lib/api.ts'
 import { brandFile } from '../lib/brand.ts'
 import { percent } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
 import { useFilters } from '../lib/search.ts'
-import { useLook } from '../lib/theme.ts'
-import { Button, Input, Segments, Select, Switch, Textarea } from '../ui/controls.tsx'
+import { paintOf, useLook } from '../lib/theme.ts'
+import { Button, Field, Input, Segments, Select, Switch, Textarea } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Loaded, Page, SaveBar, Section, Setting, Tabs } from '../ui/layout.tsx'
-import { complain, complainOutsideFields, notify } from '../ui/overlay.tsx'
+import { complain, complainOutsideFields, Dialog, notify } from '../ui/overlay.tsx'
 
 interface Look {
   brand: Brand
@@ -65,17 +77,19 @@ function DoorPreview({ brand }: { brand: Brand }) {
   const shade = own.mode === 'system' ? (brand.mode === 'light' ? 'light' : 'dark') : brand.mode === 'system' ? own.mode : brand.mode
   const theme = brand[shade]
   const servers = useApi<PublicServer[]>('status', {}, brand.door.design === 'live')
-  const { bright, onbright } = brand.accent ? accentOn(brand.accent, theme) : { bright: undefined, onbright: undefined }
+  const facts = themeOf(theme, brand.own, shade)
+  const tinted = brand.accent && isBuilt(theme) && !SEEDS[theme] ? accentOn(brand.accent, facts) : null
   const style = {
-    ...cornersOf(brand.corners),
-    ...(bright ? { '--color-bright': bright, '--color-onbright': onbright } : {}),
+    ...(facts.form === 'plain' ? cornersOf(brand.corners) : {}),
+    ...(tinted ? { '--color-bright': tinted.bright, '--color-onbright': tinted.onbright } : {}),
+    ...paletteIn(brand.own, theme),
   } as CSSProperties
   const session = useApi<Session>('session')
   return (
     <figure className="max-w-3xl">
       <Scaled>
-        <div inert data-theme={theme} data-shade={THEMES[theme].shade} className="h-full bg-ground text-ink" style={style}>
-          <DoorFrame preview brand={brand} title={doorTitle(brand)} text={doorText(brand)} servers={servers.data ?? []}>
+        <div inert {...paintOf(theme, brand.own, shade)} className="relative isolate h-full bg-ground text-ink" style={style}>
+          <DoorFrame preview scene={facts.scene} brand={brand} title={doorTitle(brand)} text={doorText(brand)} servers={servers.data ?? []}>
             <div className="grid grid-cols-1 gap-5">
               <DoorField label={t`Name`} defaultValue="Emi" />
               <DoorField label={t`Passwort`} type="password" defaultValue="geheim-genug" />
@@ -278,6 +292,181 @@ function BrandPart({ brand, problems, change }: PartProps) {
   )
 }
 
+const SHADES: { value: Shade; label: string }[] = [
+  { value: 'dark', label: t`Dunkel` },
+  { value: 'light', label: t`Hell` },
+]
+const MOST_OWN = 24
+const freshId = (): Own => `own-${Array.from(crypto.getRandomValues(new Uint8Array(6)), (value) => (value % 36).toString(36)).join('')}`
+const freshTheme = (shade: Shade): OwnTheme => ({
+  id: freshId(),
+  title: '',
+  shade,
+  ...FIRST_OWN[shade],
+  form: 'glass',
+  face: 'round',
+})
+
+function ThemeDialog({ theme, onClose, onKeep }: { theme: OwnTheme; onClose: () => void; onKeep: (theme: OwnTheme) => void }) {
+  const [draft, setDraft] = useState(theme)
+  const [tried, setTried] = useState(false)
+  const set = (patch: Partial<OwnTheme>) => setDraft((before) => ({ ...before, ...patch }))
+  const color = (key: 'ground' | 'accent' | 'second', label: string) => (
+    <label className="grid gap-1.5 text-sm font-medium">
+      {label}
+      <input
+        type="color"
+        value={draft[key]}
+        onChange={(event) => set({ [key]: event.target.value })}
+        className="h-9 w-full cursor-pointer rounded-md border border-edge bg-transparent p-1"
+      />
+    </label>
+  )
+  const missing = tried && !draft.title.trim()
+  return (
+    <Dialog open onClose={onClose} title={t`Eigenes Theme`} width="max-w-4xl">
+      <form
+        noValidate
+        className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setTried(true)
+          if (draft.title.trim()) onKeep({ ...draft, title: draft.title.trim() })
+        }}
+      >
+        <div className="grid content-start gap-4">
+          <Field label={t`Name`} error={missing ? t`Trag einen Namen ein` : null}>
+            {(id) => (
+              <Input
+                id={id}
+                maxLength={40}
+                value={draft.title}
+                aria-invalid={missing}
+                onChange={(event) => set({ title: event.target.value })}
+              />
+            )}
+          </Field>
+          <div>
+            <Segments
+              label={t`Hell oder dunkel`}
+              value={draft.shade}
+              options={SHADES}
+              onChange={(shade) => set({ shade, ground: freshTheme(shade).ground })}
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            {color('ground', t`Grund¦Farbe`)}
+            {color('accent', t`Akzent`)}
+            {color('second', t`Zweite Farbe`)}
+          </div>
+          <Field label={t`Form`} hint={say(FORMS[draft.form].hint)}>
+            {(id) => (
+              <Select
+                id={id}
+                label={t`Form`}
+                value={draft.form}
+                options={FORM_IDS.map((value) => ({ value, label: say(FORMS[value].title) }))}
+                onChange={(form) => set({ form })}
+                className="h-9 w-full"
+              />
+            )}
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t`Schrift`}>
+              {(id) => (
+                <Select
+                  id={id}
+                  label={t`Schrift`}
+                  value={draft.face}
+                  options={FACE_IDS.map((value) => ({ value, label: FACES[value] }))}
+                  onChange={(face) => set({ face })}
+                  className="h-9 w-full"
+                />
+              )}
+            </Field>
+            <Field label={t`Hintergrund`}>
+              {(id) => (
+                <Select
+                  id={id}
+                  label={t`Hintergrund`}
+                  value={draft.scene}
+                  options={SCENE_IDS.map((value) => ({ value, label: say(SCENES[value]) }))}
+                  onChange={(scene) => set({ scene })}
+                  className="h-9 w-full"
+                />
+              )}
+            </Field>
+          </div>
+        </div>
+        <div className="grid content-start gap-4">
+          <ThemeSample theme={draft} />
+          <p className="text-xs text-faint">{t`Text und Linien mischt Headland aus Grund und Akzent, so dass alles lesbar bleibt.`}</p>
+          <div className="flex justify-end">
+            <Button type="submit" look="solid">
+              {t`Übernehmen`}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function OwnThemes({ brand, change }: Pick<PartProps, 'brand' | 'change'>) {
+  const [open, setOpen] = useState<OwnTheme | null>(null)
+  const { own } = brand
+  const keep = (theme: OwnTheme) => {
+    change({ own: own.some(({ id }) => id === theme.id) ? own.map((entry) => (entry.id === theme.id ? theme : entry)) : [...own, theme] })
+    setOpen(null)
+  }
+  const drop = ({ id }: OwnTheme) =>
+    change({
+      own: own.filter((entry) => entry.id !== id),
+      ...(brand.dark === id ? { dark: 'dark' } : {}),
+      ...(brand.light === id ? { light: 'light' } : {}),
+    })
+  return (
+    <Section
+      title={t`Eigene Themes`}
+      className="@container"
+      actions={
+        own.length < MOST_OWN && (
+          <Button icon={<Plus size={14} />} onClick={() => setOpen(freshTheme('dark'))}>
+            {t`Theme bauen`}
+          </Button>
+        )
+      }
+    >
+      {own.length === 0 ? (
+        <p className="max-w-prose text-sm text-soft">
+          {t`Farben, Form, Schrift und Hintergrund frei mischen. Danach stehen sie bei allen zur Wahl.`}
+        </p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-5 @3xl:grid-cols-3 @6xl:grid-cols-4">
+          {own.map((theme) => (
+            <li key={theme.id}>
+              <ThemeSample theme={theme} />
+              <div className="mt-2 flex items-center gap-1">
+                <span className="mr-auto min-w-0 truncate text-sm font-medium">{theme.title}</span>
+                <Button look="quiet" aria-label={t`„${theme.title}“ ändern`} icon={<Pencil size={14} />} onClick={() => setOpen(theme)} />
+                <Button
+                  look="quiet"
+                  aria-label={t`„${theme.title}“ kopieren`}
+                  icon={<Copy size={14} />}
+                  disabled={own.length >= MOST_OWN}
+                  onClick={() => setOpen({ ...theme, id: freshId() })}
+                />
+                <Button look="quiet" aria-label={t`„${theme.title}“ entfernen`} icon={<Trash2 size={14} />} onClick={() => drop(theme)} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && <ThemeDialog key={open.id} theme={open} onClose={() => setOpen(null)} onKeep={keep} />}
+    </Section>
+  )
+}
+
 function ThemePart({ brand, change }: PartProps) {
   return (
     <>
@@ -290,11 +479,12 @@ function ThemePart({ brand, change }: PartProps) {
         </Setting>
       </Section>
       <Section title={t`Dunkles Theme`} className="@container">
-        <ThemeCards shade="dark" value={brand.dark} onChange={(dark) => change({ dark })} />
+        <ThemeCards shade="dark" own={brand.own} value={brand.dark} onChange={(dark) => change({ dark })} />
       </Section>
       <Section title={t`Helles Theme`} className="@container">
-        <ThemeCards shade="light" value={brand.light} onChange={(light) => change({ light })} />
+        <ThemeCards shade="light" own={brand.own} value={brand.light} onChange={(light) => change({ light })} />
       </Section>
+      <OwnThemes brand={brand} change={change} />
     </>
   )
 }
@@ -302,6 +492,7 @@ function ThemePart({ brand, change }: PartProps) {
 const BACKS: { value: Back; label: string }[] = [
   { value: 'world', label: t`Welt` },
   { value: 'picture', label: t`Bild` },
+  { value: 'scene', label: t`Wie das Theme` },
   { value: 'none', label: t`Keiner` },
 ]
 const DIMS = [0, 20, 40, 60, 80]
@@ -346,7 +537,15 @@ function DoorPart({ brand, problems, change }: PartProps) {
       {backdrop && (
         <Section title={t`Hintergrund`}>
           <Setting title={t`Hintergrund`} hint={t`Die Welt zeichnet dein Browser aus dem Seed, wie eine Karte in Minecraft.`}>
-            {() => <Segments label={t`Hintergrund`} value={door.back} options={BACKS} onChange={(back) => set({ back })} />}
+            {() => (
+              <Select
+                label={t`Hintergrund`}
+                value={door.back}
+                options={BACKS}
+                onChange={(back) => set({ back })}
+                className="h-9 min-w-36"
+              />
+            )}
           </Setting>
           {door.back === 'world' && (
             <Setting wide title="Seed" error={problems['brand.door.seed']}>

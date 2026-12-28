@@ -1,5 +1,5 @@
 import { createContext, use, useEffect, useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
-import type { Brand } from '@shared/look.ts'
+import type { Brand, Scene as SceneName } from '@shared/look.ts'
 import type { PublicNotice, PublicServer, Session } from '@shared/types.ts'
 import { fieldsOf, queries, send, useApi, useSend } from '../lib/api.ts'
 import { brandFile, useBrand } from '../lib/brand.ts'
@@ -10,6 +10,8 @@ import { Button, Field, Input } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { StatusMark } from '../ui/marks.tsx'
 import { complainOutsideFields } from '../ui/overlay.tsx'
+import { usePainted } from '../lib/theme.ts'
+import { Scene } from '../ui/scene.tsx'
 import { World } from '../ui/world.tsx'
 import { BrandMark } from './brand.tsx'
 import { OtherWays } from './entries.tsx'
@@ -18,10 +20,18 @@ import { ModeSelect } from './theme.tsx'
 
 const ConsoleContext = createContext(false)
 
-function Backdrop({ brand, className }: { brand: Brand; className?: string }) {
+function Backdrop({ brand, scene, className }: { brand: Brand; scene: SceneName; className?: string }) {
   const { back, seed, dim } = brand.door
   const picture = brandFile(brand, 'picture')
-  if (back === 'none' || (back === 'picture' && !picture)) return <div aria-hidden="true" className={cx('bg-sheet', className)} />
+  if (back === 'scene' && scene !== 'none')
+    return (
+      <div aria-hidden="true" className={cx('overflow-hidden', className)}>
+        <Scene scene={scene} className="size-full" />
+        {dim > 0 && <div className="absolute inset-0 bg-black" style={{ opacity: dim / 100 }} />}
+      </div>
+    )
+  if (back === 'none' || back === 'scene' || (back === 'picture' && !picture))
+    return <div aria-hidden="true" className={cx('bg-sheet', className)} />
   return (
     <div aria-hidden="true" className={cx('overflow-hidden bg-raise', className)}>
       {back === 'picture' ? <img src={picture!} alt="" className="size-full object-cover" /> : <World seed={seed} />}
@@ -101,6 +111,7 @@ export function DoorFrame({
   notices = [],
   servers = [],
   preview = false,
+  scene: given,
   children,
 }: {
   brand: Brand
@@ -109,9 +120,13 @@ export function DoorFrame({
   notices?: PublicNotice[]
   servers?: PublicServer[]
   preview?: boolean
+  scene?: SceneName
   children: ReactNode
 }) {
   const { design } = brand.door
+  const painted = usePainted()
+  const scene = given ?? painted.scene
+  const ambient = scene !== 'none' && design !== 'card'
   const console = design === 'console'
   const wide = design === 'split' || (design === 'live' && servers.length > 0)
   const inner = (
@@ -135,20 +150,38 @@ export function DoorFrame({
   const Frame = preview ? 'div' : 'main'
   return (
     <ConsoleContext value={console}>
-      <Frame className={cx('@container/door relative', preview ? 'h-full' : 'min-h-dvh')}>
+      <Frame data-door className={cx('@container/door relative isolate', preview ? 'h-full' : 'min-h-dvh')}>
+        {ambient && (
+          <Scene
+            scene={scene}
+            mark={given ? '' : painted.theme}
+            moving={!painted.calm}
+            className={cx(preview ? 'absolute' : 'fixed', 'inset-0 -z-10')}
+          />
+        )}
         {design === 'card' ? (
           <>
-            <Backdrop brand={brand} className={cx(preview ? 'absolute' : 'fixed', 'inset-0')} />
+            <Backdrop brand={brand} scene={scene} className={cx(preview ? 'absolute' : 'fixed', 'inset-0')} />
             <div className={cx('relative flex items-center justify-center p-4', preview ? 'h-full' : 'min-h-dvh')}>
-              <div className="w-full max-w-[30rem] rounded-lg border border-edge bg-ground p-6 @md/door:p-10">{inner}</div>
+              <div data-ui="body" className="w-full max-w-[30rem] rounded-lg border border-edge bg-ground p-6 @md/door:p-10">
+                {inner}
+              </div>
             </div>
           </>
         ) : (
           <div className={cx('grid', preview ? 'h-full' : 'min-h-dvh', wide && '@4xl/door:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]')}>
-            <div className="flex items-center justify-center px-6 py-12">{inner}</div>
+            <div className={cx('flex items-center justify-center py-12', ambient ? 'px-4' : 'px-6')}>
+              {ambient ? (
+                <div data-ui="body" className="w-full max-w-[30rem] rounded-lg border border-edge bg-ground p-6 @md/door:p-10">
+                  {inner}
+                </div>
+              ) : (
+                inner
+              )}
+            </div>
             {design === 'split' && (
               <div className="relative hidden @4xl/door:block">
-                <Backdrop brand={brand} className={cx(preview ? 'absolute h-full' : 'sticky top-0 h-dvh', 'inset-0')} />
+                <Backdrop brand={brand} scene={scene} className={cx(preview ? 'absolute h-full' : 'sticky top-0 h-dvh', 'inset-0')} />
               </div>
             )}
             {design === 'live' && servers.length > 0 && (

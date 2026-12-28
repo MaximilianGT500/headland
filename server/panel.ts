@@ -24,6 +24,7 @@ import { createDrives } from './drive.ts'
 import { reasonOf, Refusal } from './errors.ts'
 import { createFiles } from './files.ts'
 import { createGenerator } from './generate.ts'
+import { createGreeter } from './greeter.ts'
 import { createHistory } from './history.ts'
 import { createHosts } from './hosts.ts'
 import { createJobs } from './jobs.ts'
@@ -39,15 +40,18 @@ import { createParcel } from './parcel.ts'
 import { createPasskeys } from './passkeys.ts'
 import { createProviders } from './providers.ts'
 import { createPacks } from './packs.ts'
+import { createPlaces } from './places.ts'
 import { createPlayers } from './players.ts'
 import { createPool } from './pool.ts'
 import { createReleases } from './release.ts'
 import { createResources } from './resources.ts'
+import { createReviews } from './review.ts'
 import { createRuntime } from './runtime.ts'
 import { createServers } from './servers.ts'
 import { createSftp } from './sftp.ts'
 import { createSoftware } from './software.ts'
 import { inOwn, ownLanguage, setOwnLanguage } from './speech.ts'
+import { createStage } from './stage.ts'
 import { createStats } from './stats.ts'
 import { createTasks } from './tasks.ts'
 import { createTemplates } from './templates.ts'
@@ -96,7 +100,11 @@ export function createPanel(config: Config) {
   const packs = createPacks({ config, servers, market, web, jobs, runtime, software, backups, content })
   const networks = createNetworks({ servers, live })
   const notify = createNotify({ db, web, servers, backups, stats })
-  const tasks = createTasks({ db, servers, backups, notify, live, content })
+  const stage = createStage({ servers, history })
+  const greeter = createGreeter({ db, live, servers, stage })
+  const places = createPlaces({ db, live, servers, worlds, stage })
+  const reviews = createReviews({ db, servers, worlds })
+  const tasks = createTasks({ db, servers, backups, notify, live, content, stage })
   const templates = createTemplates({ db, servers, content, tasks })
   const creator = createCreator({ servers, jobs, files, packs, backups, networks, software, content, tasks })
   const logs = createLogs({ servers })
@@ -191,7 +199,7 @@ export function createPanel(config: Config) {
     }
     for (const [folder, after] of FORGET) await sweep(join(config.folders.cache, folder), after)
     await sweep(config.folders.temp, 6 * HOUR)
-    await rm(join(config.folders.cache, 'karten'), { recursive: true, force: true })
+    for (const old of ['karten', 'karten-2']) await rm(join(config.folders.cache, old), { recursive: true, force: true })
   }
   const timer = setInterval(() => void tidy().catch((error: unknown) => console.error('Aufräumen:', reasonOf(error))), 6 * HOUR)
   timer.unref()
@@ -231,6 +239,10 @@ export function createPanel(config: Config) {
     databases,
     notify,
     tasks,
+    stage,
+    greeter,
+    places,
+    reviews,
     commands,
     logs,
     resources,
@@ -288,6 +300,8 @@ export function createPanel(config: Config) {
       board?.close()
       courier.close()
       tasks.close()
+      greeter.close()
+      stage.close()
       notify.close()
       stats.close()
       live.close()

@@ -35,7 +35,7 @@ import { containerOf, heapFor, INNER_PORT, javaCommand, LABEL, type Runtime, typ
 import type { Launch } from './software.ts'
 import { inOwn } from './speech.ts'
 
-export const DRAWN = 'karten-2'
+export const DRAWN = 'karten-3'
 
 const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789'
 const HOUR = 60 * 60 * 1000
@@ -133,6 +133,10 @@ export const defaults = (name: string, port: number, memory: number): ServerSett
   skipInBackup: '',
   buttons: [],
   listed: 'no',
+  note: '',
+  macros: [],
+  replies: [],
+  rewards: [],
 })
 
 const NO_DOOR = { close: () => Promise.resolve() }
@@ -232,6 +236,7 @@ export function createServers(tools: {
   }
 
   const makeUnit = (stored: Stored): Unit => {
+    stored.settings = { ...defaults(stored.name, stored.settings.port, stored.settings.memory), ...stored.settings }
     const unit: Unit = {
       stored,
       state: stored.ready ? 'stopped' : 'broken',

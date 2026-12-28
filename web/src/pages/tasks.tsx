@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, MoreHorizontal, Plus, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { type ServerDetail, type Step, type StepKind, type Task, type TaskEvent, type TaskInput, type Trigger } from '@shared/types.ts'
+import { AnnounceFields, FRESH_CALL } from '../app/announce.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { DAYS, readPlan, sayPlan, writePlan, type Plan, type Rhythm } from '../lib/cron.ts'
@@ -39,7 +40,9 @@ const newStep = (kind: StepKind): Step =>
       ? { kind, seconds: 10 }
       : kind === 'restart' || kind === 'stop'
         ? { kind, warn: 5 }
-        : { kind }
+        : kind === 'announce'
+          ? { kind, announce: { ...FRESH_CALL } }
+          : { kind }
 
 const EXAMPLES: { title: string; hint: string; task: TaskInput }[] = [
   {
@@ -128,6 +131,16 @@ function StepRow({
           />
           {t`Sekunden`}
         </span>
+      )}
+      {'announce' in step && (
+        <div className="pl-7">
+          <AnnounceFields
+            stacked
+            wish={step.announce}
+            problems={problem ? { 'announce.text': problem } : {}}
+            onChange={(announce) => onChange({ ...step, announce })}
+          />
+        </div>
       )}
       {'warn' in step && (
         <div className="pl-7">
@@ -245,7 +258,7 @@ function TaskForm({ server, start, id, onDone }: { server: ServerDetail; start: 
               step={step}
               index={index}
               last={index === steps.length - 1}
-              problem={problems[`steps.${index}.text`]}
+              problem={problems[`steps.${index}.text`] ?? problems[`steps.${index}.announce.text`]}
               onChange={(next) => setSteps(steps.with(index, next))}
               onMove={(by) => setSteps(steps.with(index, steps[index + by]!).with(index + by, step))}
               onRemove={() => setSteps(steps.toSpliced(index, 1))}

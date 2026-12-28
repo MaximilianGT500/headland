@@ -3,7 +3,7 @@ import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { SOFTWARE_INFO, type ContentKind } from '../shared/software.ts'
 import { inner, m } from '../shared/speech.ts'
-import type { ContentFile, ContentState, Side, Source } from '../shared/types.ts'
+import type { ContentFile, ContentState, ReadyFile, Side, Source } from '../shared/types.ts'
 import type { Backups } from './backups.ts'
 import type { Database } from './db.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
@@ -342,6 +342,40 @@ export function createContent(tools: {
       updates.set(server, { at: Date.now(), found: fresh })
       changed(server)
       return [...fresh].filter(([hash, release]) => found.some(({ known }) => known.sha1 === hash && known.release !== release.id)).length
+    },
+
+    async ready(server: string, version: string): Promise<ReadyFile[]> {
+      const { unit, loaders } = placeOf(server)
+      const { software } = unit.stored
+      const found = await scan(server)
+      await identify(server, found)
+      const hashes = found.filter(({ known }) => known.source === 'modrinth').map(({ known }) => known.sha1)
+      const fitting = await market.updates(hashes, loaders, version)
+      const answers = new Map<string, { state: ReadyFile['state']; number: string | null }>()
+      await inParallel(found, 4, async ({ path, known }) => {
+        if (known.source === 'modrinth') {
+          const release = fitting.get(known.sha1)
+          answers.set(path, release ? { state: 'ready', number: release.number } : { state: 'missing', number: null })
+        } else if (known.source === 'curseforge' && market.hasCurse()) {
+          const list = await market.releases('curseforge', known.project!, { software, version }).catch(() => null)
+          answers.set(
+            path,
+            list === null
+              ? { state: 'unknown', number: null }
+              : list[0]
+                ? { state: 'ready', number: list[0].number }
+                : { state: 'missing', number: null },
+          )
+        }
+      })
+      return found
+        .map(({ path, name, known }) => ({
+          path,
+          name: known.title ?? known.jar.name ?? basename(name, '.jar'),
+          page: known.page,
+          ...(answers.get(path) ?? { state: 'unknown' as const, number: null }),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'de'))
     },
 
     async preview(server: string, source: Source, project: string, release: string | null) {

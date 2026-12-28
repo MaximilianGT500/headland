@@ -182,7 +182,7 @@ export const outsideOf = (region: string): Outside => {
   }
 }
 
-export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): { pixels: Buffer; chunks: number } {
+export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): { pixels: Buffer; chunks: number; tops: Int16Array } {
   const pixels = Buffer.alloc(SIDE * SIDE * 4)
   const tops = new Int16Array(SIDE * SIDE).fill(-32768)
   let chunks = 0
@@ -264,7 +264,36 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): {
       pixels[at * 4 + 3] = 255
     }
   }
-  return { pixels, chunks }
+  return { pixels, chunks, tops }
+}
+
+const LOWEST = 2048
+
+export function heightsOf(pixels: Buffer, tops: Int16Array): Buffer {
+  const result = Buffer.alloc(pixels.length)
+  for (let index = 0; index < tops.length; index++) {
+    if (pixels[index * 4 + 3] === 0) continue
+    const value = tops[index]! + LOWEST
+    result[index * 4] = value >> 8
+    result[index * 4 + 1] = value & 255
+    result[index * 4 + 3] = 255
+  }
+  return result
+}
+
+export function heightIn(picture: Buffer, x: number, z: number): number | null {
+  const parts: Buffer[] = []
+  for (let at = 8; at < picture.length;) {
+    const length = picture.readUInt32BE(at)
+    if (picture.toString('latin1', at + 4, at + 8) === 'IDAT') parts.push(picture.subarray(at + 8, at + 8 + length))
+    at += 12 + length
+  }
+  const rows = inflateSync(Buffer.concat(parts))
+  const start = z * (SIDE * 4 + 1) + 1
+  const sum = [0, 0, 0, 0]
+  for (let column = 0; column <= x; column++)
+    for (let channel = 0; channel < 4; channel++) sum[channel] = (sum[channel]! + rows[start + column * 4 + channel]!) & 255
+  return sum[3] === 0 ? null : ((sum[0]! << 8) | sum[1]!) - LOWEST
 }
 
 export function shrink(pixels: Buffer, side: number, by: number): Buffer {

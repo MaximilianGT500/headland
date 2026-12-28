@@ -24,6 +24,7 @@ const KEYS = [
   'code',
   'template',
   'ai',
+  'year',
 ] as const
 
 export type Search = Partial<Record<(typeof KEYS)[number], string>>

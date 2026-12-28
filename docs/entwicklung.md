@@ -7,6 +7,7 @@
 - [Tests](#tests)
 - [Mit echten Containern](#mit-echten-containern)
 - [Texte und Sprachen](#texte-und-sprachen)
+- [Themes](#themes)
 - [Demo für den Browser](#demo-für-den-browser)
 - [Neue Version veröffentlichen](#neue-version-veröffentlichen)
 - [Das Repository einrichten](#das-repository-einrichten)
@@ -40,6 +41,7 @@ Was beim Code gilt, steht in der [CONTRIBUTING.md](../CONTRIBUTING.md#regeln-fü
 | `npm test`              | Tests                                                        |
 | `npm run check`         | Typen prüfen                                                 |
 | `npm run texte`         | [Übersetzungen](#texte-und-sprachen) prüfen und aufräumen    |
+| `npm run themes`        | Farben der [Themes](#themes) neu schreiben                   |
 | `npm run format`        | Code formatieren                                             |
 
 ## Aufbau
@@ -110,6 +112,12 @@ Eine neue Sprache brauchst du an drei Stellen:
 2. Als Datei in `shared/languages`, zum Beispiel `pt.json`, und in `web/src/lib/catalogs.ts`.
 3. In den Listen von `install.sh` und der Beschreibung von `HEADLAND_LANGUAGE`.
 
+## Themes
+
+Alle Themes stehen in `shared/look.ts`: Farben, Form, Schrift und Hintergrund. Daraus schreibt `npm run themes` die Datei `web/src/themes.css` und die Farben für das erste Bild in `web/public/theme.js`. Beide änderst du nicht von Hand.
+
+Die Formen sind in `web/src/forms.css` beschrieben, dort stehen nur Variablen und nie eine feste Farbe. Die bewegten Hintergründe zeichnet `web/src/ui/scenes.ts` mit wenigen, großen Bildpunkten, damit sie kaum Leistung brauchen. Ein Test prüft in jedem Theme, ob Text und Linien stark genug zu sehen sind.
+
 ## Demo für den Browser
 
 ```sh
@@ -118,7 +126,7 @@ npm run demo:build
 
 Der Befehl startet Headland mit erfundenen Daten, zeichnet anderthalb Minuten lang auf, was es antwortet, und baut daraus eine Seite ohne Server. Befehle, Starten und Stoppen, Backups und Installationen spielt sie im Browser nach.
 
-Das Ergebnis liegt in `demo/dist`. Es besteht nur aus Dateien und läuft auf jedem Webserver. Die Sprache richtet sich nach dem Browser, mit `?lang=en` an der Adresse gibst du sie vor.
+Das Ergebnis liegt in `demo/dist`. Es besteht nur aus Dateien und läuft auf jedem Webserver. Die Sprache richtet sich nach dem Browser, mit `?lang=en` an der Adresse gibst du sie vor. Ebenso öffnet `?theme=nether` ein bestimmtes Theme.
 
 Im Repository der Website gehört der Inhalt von `demo/dist` nach `public/headland/demo`. Kopier ihn nach einer neuen Version dorthin, dazu die Anleitungen aus `docs` nach `projekte/headland/doku` und die `CHANGELOG.md` nach `projekte/headland`.
 

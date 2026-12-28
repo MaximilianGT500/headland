@@ -14,6 +14,7 @@ import type {
   MarketKind,
   PlayersState,
   Release,
+  Review,
   Sample,
   Server,
   World,
@@ -150,6 +151,10 @@ async function recordServer({ id, software }: Server) {
   for (const kind of ['join', 'leave', 'chat', 'death', 'advancement', 'command', 'start', 'stop', 'crash'])
     await get(`${area}/events`, { kind })
   await get(`${area}/ranks`).catch(() => undefined)
+  for (const part of ['polls', 'rhythm', 'places']) await get(`${area}/${part}`)
+  for (const year of (await get<Review>(`${area}/review`)).years) await get(`${area}/review`, { year })
+  for (const { id: version } of (await get<{ id: string }[]>(`catalog/${software}/versions`)).slice(0, 10))
+    await ask(`${area}/content/ready`, { version })
   const { players } = replies[`${area}/players`] as PlayersState
   for (const { uuid, name } of players) {
     await picture(`skins/${uuid}`)
@@ -165,9 +170,9 @@ async function recordServer({ id, software }: Server) {
   const map = await get<MapInfo>(`${area}/map`).catch(() => null)
   for (const { id: dimension, regions } of map?.dimensions ?? [])
     for (const [x, z, at] of regions)
-      for (const small of ['', '&klein=1'])
+      for (const kind of ['', '&klein=1', '&hoch=1'])
         await picture(
-          `${area}/map/${encodeURIComponent(map!.world)}/${encodeURIComponent(dimension)}/${x}.${z}?at=${at}&v=${map!.drawing}${small}`,
+          `${area}/map/${encodeURIComponent(map!.world)}/${encodeURIComponent(dimension)}/${x}.${z}?at=${at}&v=${map!.drawing}${kind}`,
         )
   for (const { icon, source, project } of (replies[`${area}/content`] as ContentState | undefined)?.files ?? [])
     if (icon) await picture(`icons/${source}/${project}`)

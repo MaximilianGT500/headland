@@ -6,7 +6,7 @@ export type Area = 'power' | 'console' | 'players' | 'content' | 'worlds' | 'fil
 export const AREAS: Record<Area, { title: Text; hint: Text }> = {
   power: { title: m`Starten und stoppen`, hint: m`Auch neu starten und aufwecken` },
   console: { title: m`Konsole`, hint: m`Mitlesen, durchsuchen und Befehle eingeben` },
-  players: { title: m`Spieler`, hint: m`Whitelist, Sperren, Inventar ansehen` },
+  players: { title: m`Spieler`, hint: m`Chat, Ansagen, Whitelist, Sperren und Inventar` },
   content: { title: m`Mods und Plugins`, hint: m`Auch Modpack und Version der Software` },
   worlds: { title: m`Welten`, hint: m`Anlegen, importieren, löschen, Datenpakete` },
   files: { title: m`Dateien`, hint: m`Alles im Ordner des Servers lesen und ändern` },

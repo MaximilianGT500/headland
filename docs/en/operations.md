@@ -212,6 +212,8 @@ Everything is in the `data` folder next to `compose.yaml`:
 | Playing time and last IP address of players | until you delete the server         |
 | Sign-ins with device and IP address         | 30 days after the last visit        |
 | Passkeys and connected accounts             | until you delete them               |
+| Places on the map                           | until you delete them               |
+| Polls                                       | the last 20 per server              |
 | Activity log                                | one year                            |
 | Conversations with the AI                   | 12 hours, only in memory            |
 | How often the AI was asked, per person      | 90 days                             |

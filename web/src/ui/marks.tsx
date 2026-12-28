@@ -46,6 +46,7 @@ export function Meter({ share, tone = 'ok', label, className }: { share: number 
   return (
     <span
       role="meter"
+      data-ui="bar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -64,6 +65,7 @@ export function Progress({ share, label, className }: { share: number | null; la
   return (
     <span
       role="progressbar"
+      data-ui="bar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}

@@ -156,10 +156,13 @@ Die Frage, das Protokoll seit dem letzten Start, die Liste der Mods und Plugins 
 Unter **Verwaltung › Aussehen** machst du aus Headland deine Seite:
 
 - **Marke:** Name, Logo, Symbol im Browser, Akzentfarbe, Ecken und Links wie Impressum oder Discord. Ist deine Farbe in einem Theme zu schwach zu sehen, passt Headland die Helligkeit an.
-- **Themes:** Sieben dunkle und vier helle. Du bestimmst den Anfang für alle und ob jede Person unter **Konto** selbst wählen darf. Die Schriftgröße bleibt immer frei.
+- **Themes:** 26 stehen bereit. Manche ändern nur die Farben, andere auch Form, Schrift und Hintergrund, zum Beispiel **Nether** mit einem Lavasee oder **Skizzenbuch** auf kariertem Papier. Du bestimmst den Anfang für alle und ob jede Person unter **Konto** selbst wählen darf. Die Schriftgröße bleibt immer frei.
+- **Eigene Themes:** Mit **Theme bauen** mischst du Farben, Form, Schrift und Hintergrund selbst. Text und Linien berechnet Headland so, dass alles lesbar bleibt. Danach stehen sie bei allen zur Wahl, bis zu 24 Stück.
 - **Anmeldung:** Fünf Designs, dazu eigene Texte. Der Hintergrund ist eine Landschaft, die der Browser aus einem Seed zeichnet, oder dein eigenes Bild.
 - **Statusseite:** Überschrift und Text für `/status`
 - **Eigenes CSS** für alles andere. Machst du damit etwas kaputt, öffne `https://panel.example.com/?schlicht`, dann bleibt es weg.
+
+Bewegte Hintergründe stehen still, wenn dein Gerät weniger Bewegung wünscht. Unter **Konto** schaltest du sie mit **Bewegter Hintergrund** ganz ab, sie brauchen dann keine Leistung.
 
 Logo, Symbol und Bild sind ohne Anmeldung abrufbar, denn die Anmeldeseite zeigt sie.
 

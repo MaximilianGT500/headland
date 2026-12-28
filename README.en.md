@@ -18,14 +18,26 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 
 ## What Headland can do
 
+<img src="docs/bilder/en/themes.webp" alt="Six themes: Nether with lava, The End with floating islands, Neon night with sun and grid, Block world at night, Sketchbook on squared paper and Cherry orchard with petals" width="100%">
+
+26 themes, many with their own shape, font and moving background. Or you mix your own.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/bilder/en/modpacks.webp" alt="Catalogue of modpacks, each with a picture, a description and its downloads"></td>
-    <td width="50%"><img src="docs/bilder/en/map.webp" alt="Map of a world from above with two players"></td>
+    <td width="50%"><img src="docs/bilder/en/map.webp" alt="Map of a world in 3D with mountains, a lake and a village, with players and saved places on it"></td>
   </tr>
   <tr>
     <td>Pick a modpack, Headland sets up the rest</td>
-    <td>The world from above, with the players on it</td>
+    <td>The world in 3D or from above, with players and places</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/en/chat.webp" alt="An announcement with a colour gradient, next to it a preview of how it stands large in the middle of the game"></td>
+    <td><img src="docs/bilder/en/review.webp" alt="You played 183 hours here in 2026, below it people, visits, the busiest day and hours per month"></td>
+  </tr>
+  <tr>
+    <td>Design announcements, join the chat and run polls</td>
+    <td>Look back on the year, with an image to share</td>
   </tr>
   <tr>
     <td><img src="docs/bilder/en/performance.webp" alt="Table of plugins and parts of the game with the time they need"></td>
@@ -45,20 +57,22 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
   </tr>
   <tr>
     <td><img src="docs/bilder/en/administration.webp" alt="Administration: what needs you, below it figures for servers, players and people"></td>
-    <td><img src="docs/bilder/en/appearance.webp" alt="Preview of the sign-in page, name and password on the left, a landscape from above on the right"></td>
+    <td><img src="docs/bilder/en/appearance.webp" alt="Dialog for a custom theme with colours, shape, font and background, next to it the preview"></td>
   </tr>
   <tr>
     <td>Know what needs you, on all machines</td>
-    <td>Your own brand, eleven themes and five sign-in designs</td>
+    <td>Your own brand, custom themes and five sign-in designs</td>
   </tr>
 </table>
 
 - **Servers:** Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity or your own `.jar`. Each runs in its own container with a fixed limit for memory and CPU.
 - **Modpacks:** From the catalogues of Modrinth and CurseForge or from a file. Updates keep what you changed yourself.
 - **Mods and plugins:** Search, install with dependencies, update and switch off. Plus data packs, resource packs and Bedrock players through Geyser.
-- **Worlds:** Map in the browser, new worlds, import and export, game rules, reset the Nether and the End. Delete unused chunks or bring back a section from a backup.
-- **Players:** Whitelist, operators and bans, on all servers at once if you like. Inventory, statistics, visits and rankings, plus an earlier state from a backup.
-- **Console:** In real time, with completion for commands and a search through old logs. After a crash it says in plain words what went wrong, often with a button to fix it.
+- **Worlds:** Map in 3D and from above, with places you save. New worlds, import and export, game rules, reset the Nether and the End. Delete unused chunks or bring back a section from a backup.
+- **Players:** Whitelist, operators and bans, on all servers at once if you like. Inventory, statistics, visits and rankings, plus an earlier state from a backup, rewards for playtime and when it is busiest.
+- **Chat:** Read along and answer, announcements with colour gradients, polls and your own chat commands.
+- **Look back:** What happened on the server in a year, with an image to share.
+- **Console:** In real time, with completion for commands, quick commands and a search through old logs. After a crash it says in plain words what went wrong, often with a button to fix it.
 - **AI:** With a key from Claude, GPT, Gemini and others, or entirely on your own machine with Ollama. It explains errors, suggests how to fix them, and does it once you agree.
 - **Backups:** While the server is running, encrypted to S3 storage or to another machine over SFTP if you wish.
 - **Performance:** Ticks, CPU and memory over 30 days, a measurement of what slows things down, and suggestions you can apply.
@@ -70,7 +84,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 - **People:** Three levels per server and ten individual rights, roles, quotas for own servers, invitations by link, a log of all changes and API keys.
 - **Sign-in:** With password and second factor, with a passkey or through Discord, GitHub, Google and any service with OpenID Connect.
 - **Templates:** A proven server as a pattern for others, with settings, mods or plugins and tasks.
-- **Appearance:** Your name, logo and colour, eleven themes, five sign-in designs and custom CSS.
+- **Appearance:** Your name, logo and colour, 26 themes and custom ones, five sign-in designs and custom CSS.
 - **Notifications:** Through Discord, Telegram, Slack, ntfy or to your own address. Plus a public status page and metrics for Prometheus.
 
 If you come from Pterodactyl, you can [bring your servers along](docs/en/servers.md#moving-from-pterodactyl-and-others). The interface speaks German, English, French, Spanish, Italian, Dutch, Polish and Portuguese.

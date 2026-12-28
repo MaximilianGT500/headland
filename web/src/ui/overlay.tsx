@@ -20,6 +20,7 @@ export function Drawer({ open, onClose, title, children }: { open: boolean; onCl
         <BaseDialog.Popup
           initialFocus={body}
           data-sheet="drawer"
+          data-ui="drawer"
           className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[760px] flex-col border-l border-edge bg-ground outline-hidden transition-transform duration-250 ease-out data-ending-style:translate-x-full data-starting-style:translate-x-full"
         >
           <div className="flex h-14 shrink-0 items-center gap-4 border-b border-line px-5 sm:px-8">
@@ -54,6 +55,7 @@ export function Dialog({
         <BaseDialog.Backdrop className={BACKDROP} />
         <BaseDialog.Popup
           data-sheet="dialog"
+          data-ui="sheet"
           className={cx(
             'fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-edge bg-sheet p-6 outline-hidden transition-[opacity,scale] duration-150 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0',
             width,
@@ -99,7 +101,10 @@ export function Confirm({
       {trigger && <AlertDialog.Trigger render={trigger} />}
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className={BACKDROP} />
-        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-edge bg-sheet p-6 outline-hidden transition-[opacity,scale] duration-150 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0">
+        <AlertDialog.Popup
+          data-ui="sheet"
+          className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-edge bg-sheet p-6 outline-hidden transition-[opacity,scale] duration-150 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
+        >
           <AlertDialog.Title className="text-lg font-medium">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-soft">{text}</AlertDialog.Description>
           <div className="mt-6 flex justify-end gap-2">
@@ -143,6 +148,7 @@ export function Menu({ trigger, items, label }: { trigger: ReactElement; items: 
       <BaseMenu.Portal>
         <BaseMenu.Positioner align="end" sideOffset={6} className="z-50 outline-hidden">
           <BaseMenu.Popup
+            data-ui="sheet"
             onClick={(event) => event.stopPropagation()}
             className="min-w-44 origin-(--transform-origin) rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade outline-hidden transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
           >
@@ -195,6 +201,7 @@ function ToastList() {
       key={toast.id}
       toast={toast}
       swipeDirection={['right', 'down']}
+      data-ui="sheet"
       className="absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-full rounded-lg border border-edge bg-sheet shadow-2xl shadow-shade transition-[transform,opacity] duration-300 ease-out [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-offset-y)*-1+var(--toast-index)*-10px+var(--toast-swipe-movement-y)))] data-ending-style:opacity-0 data-limited:opacity-0 data-starting-style:[transform:translateY(120%)]"
     >
       <BaseToast.Content className="flex items-start gap-3 p-4">

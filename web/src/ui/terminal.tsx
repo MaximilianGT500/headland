@@ -236,7 +236,10 @@ export function Prompt({
           ))}
         </ul>
       )}
-      <div className="flex items-center gap-2 rounded-md border border-edge pr-1 pl-3 font-mono text-sm focus-within:border-faint hover:border-faint">
+      <div
+        data-ui="field"
+        className="flex items-center gap-2 rounded-md border border-edge pr-1 pl-3 font-mono text-sm focus-within:border-faint hover:border-faint"
+      >
         <span className="text-faint select-none">/</span>
         <div className="relative min-w-0 flex-1">
           {hint && (

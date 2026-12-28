@@ -33,6 +33,7 @@ export function ColumnChart<K extends string, T extends Record<K, number>>({
   rows,
   series,
   title,
+  axis = title,
   height = 220,
   sum: summed = true,
 }: {
@@ -40,6 +41,7 @@ export function ColumnChart<K extends string, T extends Record<K, number>>({
   rows: T[]
   series: Series<K>[]
   title: (row: T) => string
+  axis?: (row: T) => string
   height?: number
   sum?: boolean
 }) {
@@ -156,7 +158,7 @@ export function ColumnChart<K extends string, T extends Record<K, number>>({
                     })}
                     {index % every === 0 && (
                       <text x={x + thick / 2} y={height - 6} textAnchor="middle" fontSize="12" fill={TONES.axis} className="num">
-                        {title(row)}
+                        {axis(row)}
                       </text>
                     )}
                   </g>

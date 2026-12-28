@@ -16,7 +16,11 @@ function Broken({ error }: { error: unknown }) {
 const root = createRootRoute({
   component: Shell,
   validateSearch: readSearch,
-  notFoundComponent: () => <Empty title={t`Diese Seite gibt es nicht`}>{t`Wähl im Menü einen Bereich.`}</Empty>,
+  notFoundComponent: () => (
+    <div data-ui="body" className="mt-4">
+      <Empty title={t`Diese Seite gibt es nicht`}>{t`Wähl im Menü einen Bereich.`}</Empty>
+    </div>
+  ),
   errorComponent: ({ error }) => (
     <main className="px-4 sm:px-6 lg:px-10">
       <Broken error={error} />
@@ -36,6 +40,8 @@ export const router = createRouter({
     page('/server/$id', () => import('./pages/console.tsx'), 'ConsolePage'),
     page('/server/$id/netzwerk', () => import('./pages/network.tsx'), 'NetworkPage'),
     page('/server/$id/spieler', () => import('./pages/players.tsx'), 'PlayersPage'),
+    page('/server/$id/chat', () => import('./pages/chat.tsx'), 'ChatPage'),
+    page('/server/$id/rueckblick', () => import('./pages/review.tsx'), 'ReviewPage'),
     page('/server/$id/karte', () => import('./pages/map.tsx'), 'MapPage'),
     page('/server/$id/inhalte', () => import('./pages/content.tsx'), 'ContentPage'),
     page('/server/$id/welten', () => import('./pages/worlds.tsx'), 'WorldsPage'),

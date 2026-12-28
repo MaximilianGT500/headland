@@ -1,5 +1,6 @@
 import type { ContentKind, JvmProfile, Software } from './software.ts'
 import type { Brand, Look } from './look.ts'
+import type { Announcement, ChatReply, Macro, Poll, Reward } from './stage.ts'
 import type { Access, Area, Quota, Right } from './rights.ts'
 import { m, type Language, type Text } from './speech.ts'
 
@@ -199,6 +200,10 @@ export interface ServerSettings {
   skipInBackup: string
   buttons: PlayerButton[]
   listed: Listing
+  note: string
+  macros: Macro[]
+  replies: ChatReply[]
+  rewards: Reward[]
 }
 
 export interface Installed {
@@ -233,7 +238,7 @@ export type Fix =
   | { kind: 'install'; query: string; label: Text }
 
 export interface Plan {
-  settings: Omit<ServerSettings, 'name' | 'group' | 'port' | 'extraPorts' | 'memory' | 'listed'>
+  settings: Omit<ServerSettings, 'name' | 'group' | 'port' | 'extraPorts' | 'memory' | 'listed' | 'note'>
   properties: Record<string, string>
   content: { source: Source; project: string; title: string }[]
   tasks: TaskInput[]
@@ -421,6 +426,74 @@ export interface MapInfo {
   spawn: [x: number, z: number]
   supported: boolean
   players: { name: string; uuid: string; x: number; y: number; z: number; dimension: string; online: boolean }[]
+}
+
+export interface PlaceInput {
+  title: string
+  color: string
+  world: string
+  dimension: string
+  x: number
+  y: number | null
+  z: number
+}
+
+export interface Place extends PlaceInput {
+  id: string
+  by: string
+  at: number
+}
+
+export interface Spot {
+  kind: 'death' | 'home'
+  name: string
+  uuid: string
+  dimension: string
+  x: number
+  y: number
+  z: number
+}
+
+export interface PlacesState {
+  places: Place[]
+  spots: Spot[]
+}
+
+export interface PollsState {
+  now: Poll | null
+  past: Poll[]
+}
+
+export interface Rhythm {
+  weeks: number
+  grid: number[][]
+  most: { day: number; hour: number; players: number } | null
+  least: { day: number; hour: number } | null
+}
+
+export interface Review {
+  year: number
+  years: number[]
+  hours: number
+  people: number
+  fresh: number
+  visits: number
+  days: number
+  months: number[]
+  longest: { name: string; uuid: string; seconds: number; at: number } | null
+  busiest: { day: string; hours: number; people: number } | null
+  crowd: { count: number; at: number } | null
+  streak: { name: string; uuid: string; days: number } | null
+  top: { name: string; uuid: string; seconds: number }[]
+  ever: { label: Text; value: Text }[]
+}
+
+export interface ReadyFile {
+  path: string
+  name: string
+  number: string | null
+  page: string | null
+  state: 'ready' | 'missing' | 'unknown'
 }
 
 export interface TrimResult {
@@ -629,6 +702,7 @@ export type Step =
   | { kind: 'start' }
   | { kind: 'notify'; text: string }
   | { kind: 'update' }
+  | { kind: 'announce'; announce: Announcement }
 
 export type StepKind = Step['kind']
 
@@ -642,6 +716,7 @@ export const STEP_TITLE: Record<StepKind, Text> = {
   start: m`Starten`,
   notify: m`Benachrichtigen`,
   update: m`Mods und Plugins aktualisieren`,
+  announce: m`Ansage machen`,
 }
 
 export interface Task {

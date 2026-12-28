@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { type Brand, type BrandFile, BRAND_FILES, brandStyle, PLAIN_BRAND, THEMES } from '../shared/look.ts'
+import { type Brand, type BrandFile, BRAND_FILES, brandStyle, PLAIN_BRAND, stylesOf, themeOf } from '../shared/look.ts'
 import { m } from '../shared/speech.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db.ts'
@@ -91,7 +91,8 @@ export function createBrand({ db, config }: { db: Database; config: Config }) {
     manifest() {
       const brand = read()
       const own = (['icon', 'logo'] as const).find((kind) => brand.files[kind])
-      const { ground } = THEMES[brand.mode === 'light' ? brand.light : brand.dark]
+      const shade = brand.mode === 'light' ? 'light' : 'dark'
+      const { ground } = themeOf(brand[shade], brand.own, shade)
       return {
         name: brand.name,
         short_name: brand.name,
@@ -109,7 +110,7 @@ export function createBrand({ db, config }: { db: Database; config: Config }) {
     },
     dress(page: string, bare: boolean) {
       const brand = read()
-      const look = `data-mode="${brand.mode}" data-dark="${brand.dark}" data-light="${brand.light}" data-choice="${brand.choice ? 'yes' : 'no'}"`
+      const look = `data-mode="${brand.mode}" data-dark="${brand.dark}" data-light="${brand.light}" data-choice="${brand.choice ? 'yes' : 'no'}" data-own="${stylesOf(brand.own)}"`
       const style = brandStyle(brand)
       const icon = brand.files.icon ? `/brand/icon?v=${brand.files.icon}` : brand.files.logo ? `/brand/logo?v=${brand.files.logo}` : null
       const extra = [

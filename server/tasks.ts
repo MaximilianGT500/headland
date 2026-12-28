@@ -10,6 +10,7 @@ import type { Live } from './live.ts'
 import type { Notify } from './notify.ts'
 import { isUp, type Servers, type Unit } from './servers.ts'
 import { inOwn } from './speech.ts'
+import type { Stage } from './stage.ts'
 
 const WARNINGS = [1800, 900, 600, 300, 180, 120, 60, 30, 10, 5, 3, 2, 1]
 const SLOW_TICK = 50
@@ -32,8 +33,16 @@ export function warningsFor(seconds: number): { wait: number; left: number }[] {
   return marks.map((left, index) => ({ left, wait: left - (marks[index + 1] ?? 0) }))
 }
 
-export function createTasks(tools: { db: Database; servers: Servers; backups: Backups; notify: Notify; live: Live; content: Content }) {
-  const { db, servers, backups, notify, live, content } = tools
+export function createTasks(tools: {
+  db: Database
+  servers: Servers
+  backups: Backups
+  notify: Notify
+  live: Live
+  content: Content
+  stage: Stage
+}) {
+  const { db, servers, backups, notify, live, content, stage } = tools
   const tasks = new Map<string, Loaded>()
   const laggy = new Map<string, number>()
 
@@ -91,6 +100,8 @@ export function createTasks(tools: { db: Database; servers: Servers; backups: Ba
         return servers.send(id, fill(step.text).replace(/^\//, ''))
       case 'say':
         return servers.send(id, `say ${fill(step.text)}`)
+      case 'announce':
+        return stage.announce(id, { ...step.announce, text: fill(step.announce.text), under: fill(step.announce.under) })
       case 'wait':
         return pause(step.seconds)
       case 'backup':

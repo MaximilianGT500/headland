@@ -18,14 +18,26 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 
 ## Was Headland kann
 
+<img src="docs/bilder/themes.webp" alt="Sechs Themes: Nether mit Lava, Das Ende mit schwebenden Inseln, Neonnacht mit Sonne und Raster, Blockwelt bei Nacht, Skizzenbuch auf kariertem Papier und Kirschgarten mit Blütenblättern" width="100%">
+
+26 Themes, viele mit eigener Form, Schrift und bewegtem Hintergrund. Oder du mischst dir dein eigenes.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/bilder/modpacks.webp" alt="Katalog mit Modpacks, zu jedem ein Bild, eine Beschreibung und die Downloads"></td>
-    <td width="50%"><img src="docs/bilder/karte.webp" alt="Karte einer Welt von oben mit drei Spielern"></td>
+    <td width="50%"><img src="docs/bilder/karte.webp" alt="Karte einer Welt in 3D mit Bergen, einem See und einem Dorf, darauf Spieler und gemerkte Orte"></td>
   </tr>
   <tr>
     <td>Modpacks aussuchen, Headland richtet den Rest ein</td>
-    <td>Die Welt von oben, mit den Spielern darauf</td>
+    <td>Die Welt in 3D oder von oben, mit Spielern und Orten</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/chat.webp" alt="Eine Ansage mit Farbverlauf, daneben die Vorschau, wie sie im Spiel groß in der Mitte steht"></td>
+    <td><img src="docs/bilder/rueckblick.webp" alt="182 Stunden habt ihr 2026 hier gespielt, darunter Personen, Besuche, der vollste Tag und Stunden je Monat"></td>
+  </tr>
+  <tr>
+    <td>Ansagen gestalten, mitreden und abstimmen lassen</td>
+    <td>Zurückblicken auf das Jahr, mit einem Bild zum Teilen</td>
   </tr>
   <tr>
     <td><img src="docs/bilder/leistung.webp" alt="Tabelle, welche Plugins und Teile des Spiels wie viel Zeit brauchen"></td>
@@ -45,20 +57,22 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
   </tr>
   <tr>
     <td><img src="docs/bilder/verwaltung.webp" alt="Verwaltung: was dich braucht, darunter Zahlen zu Servern, Spielern und Personen"></td>
-    <td><img src="docs/bilder/aussehen.webp" alt="Vorschau der Anmeldung, links Name und Passwort, rechts eine Landschaft von oben"></td>
+    <td><img src="docs/bilder/aussehen.webp" alt="Dialog für ein eigenes Theme mit Farben, Form, Schrift und Hintergrund, daneben die Vorschau"></td>
   </tr>
   <tr>
     <td>Wissen, was dich braucht, auf allen Rechnern</td>
-    <td>Eigene Marke, elf Themes und fünf Designs für die Anmeldung</td>
+    <td>Eigene Marke, eigene Themes und fünf Designs für die Anmeldung</td>
   </tr>
 </table>
 
 - **Server:** Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity oder deine eigene `.jar`. Jeder läuft im eigenen Container mit fester Grenze für Arbeitsspeicher und CPU.
 - **Modpacks:** Aus den Katalogen von Modrinth und CurseForge oder aus einer Datei. Updates behalten, was du selbst geändert hast.
 - **Mods und Plugins:** Suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten. Dazu Datenpakete, Ressourcenpakete und Bedrock-Spieler über Geyser.
-- **Welten:** Karte im Browser, neue Welten, Import und Export, Spielregeln, Nether und Ende zurücksetzen. Unbenutzte Chunks löschen oder einen Ausschnitt aus einem Backup zurückholen.
-- **Spieler:** Whitelist, Operatoren und Sperren, auch auf allen Servern zugleich. Inventar, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup.
-- **Konsole:** In Echtzeit, mit Vervollständigung der Befehle und Suche in alten Protokollen. Nach einem Absturz steht dort in klaren Worten, woran es lag, oft mit einem Knopf zum Beheben.
+- **Welten:** Karte in 3D und von oben, mit Orten, die du dir merkst. Neue Welten, Import und Export, Spielregeln, Nether und Ende zurücksetzen. Unbenutzte Chunks löschen oder einen Ausschnitt aus einem Backup zurückholen.
+- **Spieler:** Whitelist, Operatoren und Sperren, auch auf allen Servern zugleich. Inventar, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup, Belohnungen für Spielzeit und wann am meisten los ist.
+- **Chat:** Mitlesen und antworten, Ansagen mit Farbverlauf, Umfragen und eigene Chatbefehle.
+- **Rückblick:** Was in einem Jahr auf dem Server los war, mit einem Bild zum Teilen.
+- **Konsole:** In Echtzeit, mit Vervollständigung der Befehle, Schnellbefehlen und Suche in alten Protokollen. Nach einem Absturz steht dort in klaren Worten, woran es lag, oft mit einem Knopf zum Beheben.
 - **KI:** Mit einem Schlüssel von Claude, GPT, Gemini und anderen oder ganz auf deinem Rechner mit Ollama. Sie erklärt Fehler, schlägt vor, wie du sie behebst, und setzt es um, wenn du zustimmst.
 - **Backups:** Bei laufendem Server, auf Wunsch verschlüsselt zu einem S3-Speicher oder über SFTP auf einen anderen Rechner.
 - **Leistung:** Ticks, CPU und Arbeitsspeicher über 30 Tage, eine Messung, was bremst, und Vorschläge zum Übernehmen.
@@ -70,7 +84,7 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 - **Personen:** Drei Stufen je Server und zehn einzelne Rechte, Rollen, Kontingente für eigene Server, Einladungen per Link, Protokoll aller Änderungen und API-Schlüssel.
 - **Anmeldung:** Mit Passwort und zweitem Faktor, mit Passkey oder über Discord, GitHub, Google und jeden Dienst mit OpenID Connect.
 - **Vorlagen:** Ein bewährter Server als Muster für weitere, mit Einstellungen, Mods oder Plugins und Aufgaben.
-- **Aussehen:** Dein Name, dein Logo und deine Farbe, elf Themes, fünf Designs für die Anmeldung und eigenes CSS.
+- **Aussehen:** Dein Name, dein Logo und deine Farbe, 26 Themes und eigene, fünf Designs für die Anmeldung und eigenes CSS.
 - **Meldungen:** Über Discord, Telegram, Slack, ntfy oder an deine eigene Adresse. Dazu eine öffentliche Statusseite und Messwerte für Prometheus.
 
 Kommst du von Pterodactyl, nimmst du [deine Server mit](docs/server.md#umziehen-von-pterodactyl-und-anderen). Die Oberfläche spricht Deutsch, Englisch, Französisch, Spanisch, Italienisch, Niederländisch, Polnisch und Portugiesisch.

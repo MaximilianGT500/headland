@@ -1,5 +1,6 @@
 import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { centered, faded } from '../../shared/stage.ts'
 import type { Hono } from 'hono'
 import type { BackupsState, EventKind, Job, Server, ServerDetail } from '../../shared/types.ts'
 import type { Env } from '../kit.ts'
@@ -248,7 +249,70 @@ export async function seedDemo(
     group: either('Freunde', 'Friends'),
     listed: 'names',
     buttons: [{ label: either('Heilen', 'Heal'), command: 'effect give {player} minecraft:instant_health' }],
+    macros: [
+      { label: either('Tag und Sonne', 'Day and sun'), commands: 'time set day\nweather clear' },
+      { label: either('Nacht', 'Night'), commands: 'time set night' },
+      { label: either('Drops aufräumen', 'Clear drops'), commands: 'kill @e[type=item]' },
+    ],
+    replies: [
+      {
+        word: '!discord',
+        answer: either('Unser Discord: https://discord.example.com', 'Our Discord: https://discord.example.com'),
+        command: '',
+        to: 'one',
+        pause: 10,
+      },
+      {
+        word: '!spawn',
+        answer: either('Gute Reise, {player}', 'Safe travels, {player}'),
+        command: 'tp {player} 8 69 8',
+        to: 'one',
+        pause: 30,
+      },
+    ],
+    rewards: [
+      {
+        id: 'demo000001',
+        hours: 10,
+        again: false,
+        command: 'give {player} minecraft:diamond 3',
+        say: either('{player} spielt seit {hours} Stunden mit', '{player} has been playing for {hours} hours'),
+      },
+      { id: 'demo000002', hours: 1, again: true, command: 'give {player} minecraft:experience_bottle 8', say: '' },
+    ],
   })
+  await api('PUT', `servers/${survival}/properties`, {
+    motd: `${centered(faded('Survival', ['#ffd23f', '#ff7a18'], '§l'))}\n${centered(either('§7Bauen, handeln, Zeit haben', '§7Build, trade, take your time'))}`,
+  })
+  for (const [title, color, x, z] of [
+    [either('Dorfplatz', 'Village square'), '#d9b01c', 8, 8],
+    [either('Steinbruch', 'Quarry'), '#8f73ff', -118, -74],
+    [either('Bootssteg', 'Jetty'), '#2f81f7', 92, 66],
+    [either('Aussicht', 'Lookout'), '#e5484d', 150, -140],
+  ] as const)
+    await api('POST', `servers/${survival}/places`, { title, color, world: 'world', dimension: 'minecraft:overworld', x, y: null, z })
+  for (const [days, question, options, votes] of [
+    [
+      2,
+      either('Welche Karte als Nächstes?', 'Which map next?'),
+      [either('Insel', 'Island'), either('Berge', 'Mountains'), either('Wüste', 'Desert')],
+      [3, 1, 0],
+    ],
+    [
+      9,
+      either('Freitag oder Samstag spielen?', 'Play on Friday or Saturday?'),
+      [either('Freitag', 'Friday'), either('Samstag', 'Saturday')],
+      [1, 3],
+    ],
+  ] as const) {
+    const at = Date.now() - days * DAY - 3 * HOUR
+    db.run(
+      'INSERT INTO polls (server_id, at, record) VALUES (?, ?, ?)',
+      survival,
+      at,
+      JSON.stringify({ question, options, votes, startedAt: at, endsAt: at + 5 * MINUTE, over: true }),
+    )
+  }
   await adjust(town, { group: either('Freunde', 'Friends'), sleep: NAP / MINUTE })
 
   for (const [name, tables] of [

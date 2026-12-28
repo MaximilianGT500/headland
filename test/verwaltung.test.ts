@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { accentOn, contrast, PLAIN_BRAND, THEME_IDS, THEMES } from '../shared/look.ts'
+import { LOADER, SHEET, themeSheet, withStyles } from '../scripts/themes.ts'
+import { accentOn, type Brand, contrast, paletteOf, PLAIN_BRAND, THEME_IDS, THEMES } from '../shared/look.ts'
 import type { AdminOverview, BoardNotice, HostPast, Login, Me, Server, ServerDetail, Session, User } from '../shared/types.ts'
 import { pictureType } from '../server/brand.ts'
 import { findChecks, type Situation } from '../server/checks.ts'
@@ -245,7 +246,7 @@ test('Hinweise erscheinen am gewählten Ort und nur in ihrer Zeit', async () => 
 })
 
 test('das eigene Aussehen folgt dem Konto', async () => {
-  const look = { mode: 'light', dark: 'ocean', light: 'birch', size: 'large' }
+  const look = { mode: 'light', dark: 'ocean', light: 'birch', size: 'large', calm: true }
   await bench.emi.call('PUT', 'account/look', look)
   assert.deepEqual((await bench.emi.get<Session>('session')).me!.look, look)
   await assert.rejects(bench.emi.call('PUT', 'account/look', { ...look, dark: 'pink' }), refused(400))
@@ -341,7 +342,7 @@ test('neuer ist nur eine höhere Version', () => {
 })
 
 test('jedes Theme ist gut zu lesen', () => {
-  const css = readFileSync(join(import.meta.dirname, '../web/src/app.css'), 'utf8')
+  const css = ['app', 'themes'].map((name) => readFileSync(join(import.meta.dirname, `../web/src/${name}.css`), 'utf8')).join('\n')
   for (const id of THEME_IDS) {
     const block = [...css.matchAll(new RegExp(`\\n  \\[data-theme='${id}'\\] \\{([^}]*)\\}`, 'g'))].map(([, text]) => text).join('')
     const color = (name: string) => {
@@ -358,10 +359,56 @@ test('jedes Theme ist gut zu lesen', () => {
   }
 })
 
+test('Farben und Stile der Themes sind auf dem neuesten Stand', async () => {
+  assert.equal(readFileSync(SHEET, 'utf8'), await themeSheet())
+  const loader = readFileSync(LOADER, 'utf8')
+  assert.equal(loader, withStyles(loader))
+})
+
+test('eigene Themes bleiben lesbar, egal welche Farben', () => {
+  for (const [shade, ground] of [
+    ['dark', '#000000'],
+    ['dark', '#3a1c5e'],
+    ['dark', '#10331f'],
+    ['light', '#ffffff'],
+    ['light', '#ffd9a0'],
+  ] as const)
+    for (const accent of ['#000000', '#ffffff', '#ffff00', '#1a1aff', '#7a0000']) {
+      const colors = paletteOf({ shade, ground, accent, second: accent })
+      const color = (name: string) => colors[`--color-${name}`]!
+      for (const name of ['ink', 'soft', 'faint', 'good', 'wait', 'fail'])
+        assert.ok(contrast(color(name), ground) >= 4.5, `${ground} ${accent}: ${name} ${contrast(color(name), ground)}`)
+      assert.ok(contrast(color('onbright'), color('bright')) >= 4.5)
+    }
+})
+
+test('ein eigenes Theme gilt für alle, ein unbekanntes nicht', async () => {
+  const { brand, css } = await bench.emi.get<{ brand: Brand; css: string }>('brand')
+  const theme = {
+    id: 'own-abc123',
+    title: 'Hafen',
+    shade: 'dark',
+    ground: '#0b1220',
+    accent: '#4cc9f0',
+    second: '#f72585',
+    form: 'glass',
+    face: 'round',
+    scene: 'aurora',
+  }
+  await bench.emi.call('PUT', 'brand', { brand: { ...brand, own: [theme], dark: 'own-abc123' }, css })
+  const page = bench.panel.brand.dress('<html lang="de"><head></head>', false)
+  assert.match(page, /data-own="own-abc123:glass:round:aurora"/)
+  assert.match(page, /\[data-theme='own-abc123'\]\{--color-ground:#0b1220/)
+  await assert.rejects(bench.emi.call('PUT', 'brand', { brand: { ...brand, own: [{ ...theme, accent: 'red;}' }] }, css }), refused(400))
+  await assert.rejects(bench.emi.call('PUT', 'brand', { brand: { ...brand, dark: 'own-ABC' }, css }), refused(400))
+  await bench.emi.call('PUT', 'account/look', { mode: 'dark', dark: 'own-abc123', light: 'light', size: 'normal' })
+  await bench.emi.call('PUT', 'brand', { brand, css })
+})
+
 test('jede Akzentfarbe bleibt in jedem Theme sichtbar', () => {
   for (const accent of ['#000000', '#ffffff', '#ffff00', '#1a1aff', '#808080', '#2f81f7', '#7a0000'])
     for (const theme of THEME_IDS) {
-      const { bright, onbright } = accentOn(accent, theme)
+      const { bright, onbright } = accentOn(accent, THEMES[theme])
       assert.ok(contrast(bright, THEMES[theme].ground) >= 3, `${accent} in ${theme}: ${bright}`)
       assert.ok(contrast(bright, onbright) >= 4.5, `${accent} in ${theme}: Schrift`)
     }

@@ -272,7 +272,9 @@ test('Server auf einem Node lagern ihre Backups selbst aus', async () => {
     await bench.emi.post<{ job: Job }>(`servers/${far}/backups`, { note: '' })
     await until(async () => (await state(far)).backups[0]?.awayAt, 'das Auslagern auf dem Node', 10_000)
     assert.ok(storage.names(far).length > 2)
-    assert.equal((await bench.emi.get<DepotServer[]>('settings/depot/servers')).find((entry) => entry.id === far)?.here, true)
+    const listed = async () => (await bench.emi.get<DepotServer[]>('settings/depot/servers')).find((entry) => entry.id === far)
+    await until(listed, 'das Verzeichnis im Speicher')
+    assert.equal((await listed())?.here, true)
   } finally {
     await wire.close()
     await node.close()

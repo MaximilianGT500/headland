@@ -7,6 +7,7 @@ import type { CommandNode, ConsoleLine, Host, LiveStats, NodeInfo, ServerDetail 
 import { AiPanel, useAi, type Ai } from '../app/ai.tsx'
 import { GeneratingBar } from '../app/generate.tsx'
 import { More } from '../app/more.tsx'
+import { Macros } from '../app/macros.tsx'
 import { isUp, PowerButtons } from '../app/power.tsx'
 import { HeldNotice, ProblemNotice, RunningJob, useServer, useKnownServer } from '../app/server.tsx'
 import { useMe } from '../app/session.tsx'
@@ -17,6 +18,7 @@ import { bytes, decimal, duration, gigabytes, percent } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { useLive } from '../lib/live.ts'
 import { useFilters } from '../lib/search.ts'
+import { settingsOf } from '../lib/settings.ts'
 import { useWide } from '../lib/wide.ts'
 import { STATE } from '../lib/words.ts'
 import { Button, Choice, CopyButton, Field, Input, SearchField, Select, Switch } from '../ui/controls.tsx'
@@ -135,11 +137,11 @@ function Readings({ server }: { server: ServerDetail }) {
 }
 
 function Address({ server }: { server: ServerDetail }) {
-  if (server.proxy) return <span className="text-sm text-soft">{t`Erreichbar über den Proxy`}</span>
+  if (server.proxy) return <span data-ui="plate" className="text-sm text-soft">{t`Erreichbar über den Proxy`}</span>
   const name = server.address || location.hostname
   const address = server.port === 25565 ? name : `${name}:${server.port}`
   return (
-    <span className="flex items-center gap-1 text-sm text-soft">
+    <span data-ui="plate" className="flex items-center gap-1 text-sm text-soft">
       <span className="font-mono text-xs">{address}</span>
       <CopyButton text={address} label={t`Adresse kopieren`} />
     </span>
@@ -181,7 +183,7 @@ function ConsoleView({ server, ai, open, onOpen }: { server: ServerDetail; ai: A
       }
     : undefined
   return (
-    <div className="-mb-14 flex h-[calc(100dvh-14.5rem)] min-h-96 gap-8 border-t border-line pt-4 max-lg:mb-0 max-lg:h-[70dvh]">
+    <div className="mb-[calc(-3.5rem*var(--flush,1))] flex h-[calc(100dvh-14.5rem-var(--room,0rem))] min-h-96 gap-8 border-t border-line pt-4 max-lg:mb-0 max-lg:h-[70dvh]">
       <section aria-label={t`Konsole`} className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-2 pb-3">
           <div className="mr-auto">
@@ -213,6 +215,7 @@ function ConsoleView({ server, ai, open, onOpen }: { server: ServerDetail; ai: A
             </p>
           }
         />
+        <Macros server={server} />
         {manage && (
           <div className="pt-3">
             <Prompt
@@ -256,6 +259,9 @@ function Watch({ server }: { server: ServerDetail }) {
             : undefined
         }
       />
+      {settingsOf(server).note && (
+        <p className="border-t border-line py-3 text-sm whitespace-pre-line text-soft">{settingsOf(server).note}</p>
+      )}
       <Readings server={server} />
       {server.level !== 'view' || may(server, 'console') ? (
         <ConsoleView server={server} ai={ai} open={shown === 'open'} onOpen={onOpen} />

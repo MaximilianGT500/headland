@@ -15,6 +15,7 @@ import { Face, Meter, StatusMark } from '../ui/marks.tsx'
 import { complain, complainOutsideFields, Confirm, Dialog, Drawer, Menu, type MenuItem, notify } from '../ui/overlay.tsx'
 import { Table, type Column } from '../ui/table.tsx'
 import { EventList } from './events.tsx'
+import { Rewards, Times } from './rhythm.tsx'
 
 type Filter = '' | 'online' | 'ops' | 'whitelist' | 'banned'
 const FILTERS: { value: Filter; label: string }[] = [
@@ -629,7 +630,13 @@ export function PlayersPage() {
             tabs={[
               { value: 'liste', label: t`Alle Spieler` },
               { value: 'verlauf', label: t`Verlauf` },
-              ...(SOFTWARE_INFO[server.software].proxy ? [] : [{ value: 'besten', label: t`Bestenlisten` }]),
+              ...(SOFTWARE_INFO[server.software].proxy
+                ? []
+                : [
+                    { value: 'besten', label: t`Bestenlisten` },
+                    { value: 'zeiten', label: t`Zeiten` },
+                    ...(may(server, 'settings') ? [{ value: 'belohnungen', label: t`Belohnungen` }] : []),
+                  ]),
             ]}
           />
           <div className="pt-6">
@@ -637,6 +644,10 @@ export function PlayersPage() {
               <EventList server={server.id} />
             ) : view === 'besten' ? (
               <Ranks server={server.id} />
+            ) : view === 'zeiten' ? (
+              <Times server={server.id} />
+            ) : view === 'belohnungen' ? (
+              <Rewards server={server} />
             ) : (
               <PlayerList server={server} />
             )}

@@ -1,20 +1,23 @@
-import { Crosshair, Minus, Plus, RefreshCw, SquareDashed } from 'lucide-react'
+import { Camera, Crosshair, MapPin, MapPinPlus, Minus, Pencil, Plus, RefreshCw, SquareDashed, Trash2 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { may } from '@shared/rights.ts'
-import type { BackupsState, Job, MapInfo, ServerDetail } from '@shared/types.ts'
+import type { BackupsState, Job, MapInfo, Place, PlacesState, ServerDetail } from '@shared/types.ts'
 import { canGenerate } from '../app/generate.tsx'
+import { PinMark, type Pin } from '../app/pins.tsx'
 import { isUp } from '../app/power.tsx'
+import { ReliefMap, tileAddress } from '../app/relief.tsx'
 import { ServerPage } from '../app/server.tsx'
-import { pictureOf, send, useApi, useSend } from '../lib/api.ts'
+import { ACCENTS } from '../charts/tones.ts'
+import { fieldsOf, pictureOf, send, useApi, useSend } from '../lib/api.ts'
+import { saveCanvas } from '../lib/card.ts'
 import { count, dateTime, plural } from '../lib/format.ts'
 import { useFilters } from '../lib/search.ts'
 import { say, t } from '../lib/i18n.ts'
-import { Button, Choice, Field, Select, Tip } from '../ui/controls.tsx'
+import { Button, Choice, CopyButton, Field, Input, Segments, Select, Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Empty, Loaded } from '../ui/layout.tsx'
-import { Face } from '../ui/marks.tsx'
-import { complain, Dialog } from '../ui/overlay.tsx'
+import { complain, complainOutsideFields, Dialog, notify } from '../ui/overlay.tsx'
 
 const SIDE = 512
 const CHUNK = 16
@@ -121,7 +124,39 @@ function SectionDialog({
 
 const useSaving = (server: string) => useSend(() => send('POST', `servers/${server}/map/save`), [`servers/${server}/map`])
 
-function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; info: MapInfo; dimension: string }) {
+interface Shared {
+  server: ServerDetail
+  info: MapInfo
+  dimension: string
+  pins: Pin[]
+  start: { x: number; z: number; count: number }
+  selected: string | null
+  placing: boolean
+  tools: ReactNode
+  onSelect: (id: string | null) => void
+  onPlace: (spot: [x: number, y: number | null, z: number]) => void
+}
+
+const BIGGEST = 8192
+
+async function keepPicture(server: ServerDetail, info: MapInfo, dimension: string) {
+  const { regions } = info.dimensions.find(({ id }) => id === dimension)!
+  const [xs, zs] = [regions.map(([x]) => x), regions.map(([, z]) => z)]
+  const [left, top] = [Math.min(...xs), Math.min(...zs)]
+  const [wide, high] = [Math.max(...xs) - left + 1, Math.max(...zs) - top + 1]
+  const side = Math.min(SIDE, Math.max(16, 2 ** Math.floor(Math.log2(BIGGEST / Math.max(wide, high)))))
+  const sheet = Object.assign(document.createElement('canvas'), { width: wide * side, height: high * side })
+  const pen = sheet.getContext('2d')!
+  for (const [x, z, at] of regions) {
+    const picture = new Image()
+    picture.src = pictureOf(tileAddress(server.id, info.world, dimension, x, z, at, info.drawing, side <= SIDE / 4 ? '&klein=1' : ''))
+    await picture.decode().catch(() => undefined)
+    if (picture.naturalWidth > 0) pen.drawImage(picture, (x - left) * side, (z - top) * side, side, side)
+  }
+  await saveCanvas(sheet, `${server.name} ${info.world}`)
+}
+
+function WorldMap({ server: unit, info, dimension, pins, start, selected, placing, tools, onSelect, onPlace }: Shared) {
   const server = unit.id
   const [picking, setPicking] = useState(false)
   const [area, setArea] = useState<Area | null>(null)
@@ -134,12 +169,17 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
   const pinch = useRef(new Map<number, { x: number; y: number }>())
   const frame = useRef(0)
   const [size, setSize] = useState({ width: 0, height: 0 })
-  const [view, setView] = useState<View>({ x: info.spawn[0], z: info.spawn[1], scale: 1 })
+  const [view, setView] = useState<View>({ x: start.x, z: start.z, scale: 1 })
   const [mouse, setMouse] = useState<{ x: number; z: number } | null>(null)
   const [loaded, setLoaded] = useState(0)
   const [wanted, setWanted] = useState(0)
   const place = info.dimensions.find(({ id }) => id === dimension)!
-  const players = info.players.filter((player) => player.dimension === dimension)
+  const [keeping, setKeeping] = useState(false)
+  const tap = useRef<{ x: number; y: number } | null>(null)
+
+  useEffect(() => {
+    if (start.count > 0) setView({ x: start.x, z: start.z, scale: 2 })
+  }, [start])
 
   useLayoutEffect(() => {
     const element = box.current
@@ -172,7 +212,7 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
         const wide = Math.round(((regionX + 1) * SIDE - left) * view.scale) - x
         const high = Math.round(((regionZ + 1) * SIDE - top) * view.scale) - y
         if (x > size.width || y > size.height || x + wide < 0 || y + high < 0) continue
-        const address = `servers/${server}/map/${encodeURIComponent(info.world)}/${encodeURIComponent(dimension)}/${regionX}.${regionZ}?at=${changedAt}&v=${info.drawing}${small ? '&klein=1' : ''}`
+        const address = tileAddress(server, info.world, dimension, regionX, regionZ, changedAt, info.drawing, small ? '&klein=1' : '')
         let picture = pictures.current.get(address)
         if (!picture) {
           picture = new Image()
@@ -218,6 +258,7 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
   }
   const onDown = (event: PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId)
+    tap.current = pinch.current.size === 0 ? { x: event.clientX, y: event.clientY } : null
     if (picking && pinch.current.size === 0) {
       const at = chunkAt(...worldAt(event))
       marking.current = true
@@ -230,6 +271,7 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
     const frameBox = event.currentTarget.getBoundingClientRect()
     const [x, z] = worldAt(event)
     setMouse({ x, z })
+    if (tap.current && Math.hypot(event.clientX - tap.current.x, event.clientY - tap.current.y) > 6) tap.current = null
     if (marking.current) return setArea((before) => before && { ...before, to: chunkAt(x, z) })
     const known = pinch.current.get(event.pointerId)
     if (!known) return
@@ -252,9 +294,15 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
       }))
   }
   const onUp = (event: PointerEvent<HTMLDivElement>) => {
-    marking.current = false
     pinch.current.delete(event.pointerId)
     drag.current = null
+    if (tap.current && !marking.current) {
+      const [x, z] = worldAt(event)
+      if (placing) onPlace([Math.floor(x), null, Math.floor(z)])
+      else onSelect(null)
+    }
+    marking.current = false
+    tap.current = null
   }
   const spot = (x: number, z: number) => ({
     left: size.width / 2 + (x - view.x) * view.scale,
@@ -291,8 +339,8 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
             zoomAt(nearestScale(view.scale, event.key === '+' ? 1 : -1), size.width / 2, size.height / 2)
         }}
         className={cx(
-          'relative h-[calc(100dvh-17rem)] min-h-96 touch-none overflow-hidden select-none focus-visible:-outline-offset-2',
-          picking ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing',
+          'relative h-[calc(100dvh-17rem-var(--room,0rem))] min-h-96 touch-none overflow-hidden select-none focus-visible:-outline-offset-2',
+          picking || placing ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing',
         )}
       >
         <canvas ref={canvas} className="absolute inset-0 size-full" />
@@ -306,19 +354,19 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
             className="pointer-events-none absolute border-2 border-white bg-white/15 outline-1 outline-black"
           />
         )}
-        {players.map((player) => (
-          <span
-            key={player.uuid}
-            style={spot(player.x, player.z)}
-            className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1"
+        {pins.map((pin) => (
+          <button
+            key={pin.id}
+            type="button"
+            style={{ ...spot(pin.x + 0.5, pin.z + 0.5), zIndex: pin.id === selected ? 3 : pin.kind === 'player' ? 2 : 1 }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => onSelect(pin.id)}
+            className={cx('absolute -translate-x-1/2 -translate-y-3', (picking || placing) && 'pointer-events-none')}
           >
-            <span className="rounded-sm border border-black outline-1 outline-white">
-              <Face uuid={player.uuid} name={player.name} size={22} />
-            </span>
-            <span className="rounded-sm bg-ground px-1.5 text-xs font-medium">{player.name}</span>
-          </span>
+            <PinMark pin={pin} active={pin.id === selected} label={view.scale >= 0.5 || pin.kind === 'player'} />
+          </button>
         ))}
-        <div className="absolute top-3 right-3 grid gap-1.5" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="absolute top-3 right-3 z-10 grid gap-1.5" onPointerDown={(event) => event.stopPropagation()}>
           <Tip text={t`Größer`}>
             <Button
               aria-label={t`Größer`}
@@ -343,6 +391,21 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
               onClick={() => setView({ x: info.spawn[0], z: info.spawn[1], scale: 1 })}
             />
           </Tip>
+          <Tip text={t`Ganze Karte als Bild speichern`}>
+            <Button
+              aria-label={t`Ganze Karte als Bild speichern`}
+              className="size-9 bg-ground"
+              busy={keeping}
+              icon={<Camera size={16} />}
+              onClick={() => {
+                setKeeping(true)
+                keepPicture(unit, info, dimension)
+                  .catch(complain)
+                  .finally(() => setKeeping(false))
+              }}
+            />
+          </Tip>
+          {tools}
           {may(unit, 'worlds') && unit.state === 'running' && (
             <Tip text={t`Jetzt speichern und neu zeichnen`}>
               <Button
@@ -389,20 +452,6 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
                 : t`${plural(place.regions.length, t`Region`, t`Regionen`)} gezeichnet, so wie sie zuletzt gespeichert wurden`}
           </span>
         )}
-        {players.length > 0 && (
-          <span className="ml-auto flex flex-wrap gap-2">
-            {players.map((player) => (
-              <Button
-                key={player.uuid}
-                look="quiet"
-                icon={<Face uuid={player.uuid} name={player.name} size={16} />}
-                onClick={() => setView({ x: player.x, z: player.z, scale: 2 })}
-              >
-                {player.name}
-              </Button>
-            ))}
-          </span>
-        )}
       </div>
       <SectionDialog
         server={unit}
@@ -420,23 +469,336 @@ function WorldMap({ server: unit, info, dimension }: { server: ServerDetail; inf
   )
 }
 
+const COLORS = ACCENTS.filter((color) => color !== null)
+
+interface Draft {
+  id: string | null
+  title: string
+  color: string
+  x: number
+  y: number | null
+  z: number
+}
+
+function PlaceDialog({
+  server,
+  world,
+  dimension,
+  draft,
+  onClose,
+}: {
+  server: string
+  world: string
+  dimension: string
+  draft: Draft
+  onClose: (kept?: Place) => void
+}) {
+  const [wish, setWish] = useState(draft)
+  const area = `servers/${server}/places`
+  const save = useSend(() => {
+    const { id, ...place } = wish
+    return id
+      ? send<Place>('PUT', `${area}/${id}`, { ...place, world, dimension })
+      : send<Place>('POST', area, { ...place, world, dimension })
+  }, [area])
+  const problems = fieldsOf(save.error)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    save.mutate(undefined, { onSuccess: () => onClose(), onError: complainOutsideFields })
+  }
+  const number = (key: 'x' | 'y' | 'z') => (
+    <label className="flex items-center gap-2 text-sm text-soft">
+      {key.toUpperCase()}
+      <Input
+        inputMode="numeric"
+        value={wish[key] ?? ''}
+        placeholder={key === 'y' ? t`Boden` : undefined}
+        onChange={(event) => {
+          const text = event.target.value.replace(/[^\d-]/g, '')
+          setWish({ ...wish, [key]: key === 'y' && text === '' ? null : (text as unknown as number) })
+        }}
+        className="num w-24 text-right"
+      />
+    </label>
+  )
+  return (
+    <Dialog open onClose={() => onClose()} title={wish.id ? t`Ort ändern` : t`Ort merken`}>
+      <form noValidate onSubmit={submit} className="grid grid-cols-1 gap-5">
+        <Field label={t`Name`} error={problems.title ?? null}>
+          {(id) => (
+            <Input
+              id={id}
+              autoFocus
+              maxLength={60}
+              value={wish.title}
+              placeholder={t`Hafen, Mühle, Dorf`}
+              onChange={(event) => setWish({ ...wish, title: event.target.value })}
+            />
+          )}
+        </Field>
+        <Field label={t`Farbe`}>
+          {() => (
+            <span className="flex flex-wrap gap-2">
+              {COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={color}
+                  aria-pressed={wish.color === color}
+                  onClick={() => setWish({ ...wish, color })}
+                  className="size-6 rounded-full border border-edge outline-offset-2 aria-pressed:outline-2 aria-pressed:outline-ink"
+                  style={{ background: color }}
+                />
+              ))}
+            </span>
+          )}
+        </Field>
+        <Field label={t`Stelle`} hint={t`Ohne Y nimmt Headland den obersten Block.`} error={problems.x ?? problems.y ?? problems.z ?? null}>
+          {() => (
+            <span className="flex flex-wrap gap-4">
+              {number('x')}
+              {number('y')}
+              {number('z')}
+            </span>
+          )}
+        </Field>
+        <div className="flex justify-end">
+          <Button type="submit" look="solid" busy={save.isPending}>
+            {t`Merken`}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+const KIND: Record<Pin['kind'], string> = {
+  player: t`Spielt gerade`,
+  place: t`Ort`,
+  death: t`Zuletzt gestorben`,
+  home: t`Bett`,
+}
+
+function Chosen({
+  server,
+  world,
+  dimension,
+  pin,
+  onGo,
+  onEdit,
+  onGone,
+}: {
+  server: ServerDetail
+  world: string
+  dimension: string
+  pin: Pin
+  onGo: () => void
+  onEdit: () => void
+  onGone: () => void
+}) {
+  const area = `servers/${server.id}/places`
+  const bring = useSend(
+    (player: string) =>
+      send('POST', `${area}/bring`, {
+        player,
+        world,
+        dimension,
+        x: Math.floor(pin.x),
+        y: pin.y === null ? null : Math.floor(pin.y),
+        z: Math.floor(pin.z),
+      }),
+    [],
+  )
+  const drop = useSend(() => send('DELETE', `${area}/${pin.id}`), [area])
+  const spot = [pin.x, pin.y, pin.z].flatMap((value) => (value === null ? [] : [Math.floor(value)])).join(' ')
+  const guests = server.online.filter((name) => pin.kind !== 'player' || name !== pin.title)
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line py-3 text-sm">
+      <span className="font-medium">{pin.title}</span>
+      <span className="text-faint">{KIND[pin.kind]}</span>
+      <span className="flex items-center gap-1 font-mono text-xs text-soft">
+        {spot}
+        <CopyButton text={spot} label={t`Koordinaten kopieren`} />
+      </span>
+      <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        <Button icon={<Crosshair size={14} />} onClick={onGo}>
+          {t`Zeigen`}
+        </Button>
+        {may(server, 'players') && server.state === 'running' && guests.length > 0 && (
+          <Select
+            label={t`Hierher teleportieren`}
+            value=""
+            options={[{ value: '', label: t`Hierher teleportieren` }, ...guests.map((name) => ({ value: name, label: name }))]}
+            onChange={(name) =>
+              name &&
+              bring.mutate(name, { onSuccess: () => notify(t`Teleportiert`, t`${name} ist jetzt bei ${pin.title}`), onError: complain })
+            }
+          />
+        )}
+        {pin.kind === 'place' && may(server, 'worlds') && (
+          <>
+            <Button look="quiet" aria-label={t`Ort ändern`} icon={<Pencil size={14} />} onClick={onEdit} />
+            <Button
+              look="quiet"
+              aria-label={t`Ort löschen`}
+              busy={drop.isPending}
+              icon={<Trash2 size={14} />}
+              onClick={() => drop.mutate(undefined, { onSuccess: onGone, onError: complain })}
+            />
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
+const touch = matchMedia('(pointer: coarse)').matches
+const VIEWS = [
+  { value: 'flach', label: t`Flach` },
+  { value: '3d', label: '3D' },
+]
+
 export function MapPage() {
   const [search, setFilters] = useFilters()
   return (
     <ServerPage title={t`Karte`}>
-      {(server) => <MapView server={server} dimension={search.dimension ?? ''} onDimension={(dimension) => setFilters({ dimension })} />}
+      {(server) => (
+        <MapView
+          server={server}
+          dimension={search.dimension ?? ''}
+          deep={search.view === '3d'}
+          onDimension={(dimension) => setFilters({ dimension })}
+          onDeep={(deep) => setFilters({ view: deep ? '3d' : '' })}
+        />
+      )}
     </ServerPage>
+  )
+}
+
+function Placed({ server, data, dimension, deep }: { server: ServerDetail; data: MapInfo; dimension: string; deep: boolean }) {
+  const state = useApi<PlacesState>(`servers/${server.id}/places`, {}, true, 60_000).data
+  const [selected, setSelected] = useState<string | null>(null)
+  const [spots, setSpots] = useState(false)
+  const [placing, setPlacing] = useState(false)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [look, setLook] = useState<[number, number | null, number] | null>(null)
+  const [start, setStart] = useState({ x: data.spawn[0], z: data.spawn[1], count: 0 })
+  const pins = useMemo<Pin[]>(
+    () => [
+      ...(state?.places ?? [])
+        .filter((place) => place.dimension === dimension)
+        .map(({ id, title, color, x, y, z }) => ({ id, kind: 'place' as const, title, color, x, y, z })),
+      ...(spots ? (state?.spots ?? []) : [])
+        .filter((spot) => spot.dimension === dimension)
+        .map(({ kind, name, uuid, x, y, z }) => ({ id: `${kind}-${uuid}`, kind, title: name, uuid, x, y, z })),
+      ...data.players
+        .filter((player) => player.dimension === dimension)
+        .map(({ name, uuid, x, y, z }) => ({ id: uuid, kind: 'player' as const, title: name, uuid, x: x - 0.5, y, z: z - 0.5 })),
+    ],
+    [state, spots, data.players, dimension],
+  )
+  const pin = pins.find(({ id }) => id === selected)
+  const go = ({ x, z }: Pin) => setStart(({ count }) => ({ x, z, count: count + 1 }))
+  const tools = may(server, 'worlds') && (
+    <Tip text={placing ? t`Doch keinen Ort merken` : t`Ort merken`}>
+      <Button
+        aria-label={t`Ort merken`}
+        aria-pressed={placing}
+        look={placing ? 'solid' : 'line'}
+        className={cx('size-9', !placing && 'bg-ground')}
+        icon={<MapPinPlus size={16} />}
+        onClick={() => setPlacing(!placing)}
+      />
+    </Tip>
+  )
+  const shared: Shared = {
+    server,
+    info: data,
+    dimension,
+    pins,
+    start,
+    selected,
+    placing,
+    tools,
+    onSelect: setSelected,
+    onPlace: ([x, y, z]) => {
+      setPlacing(false)
+      setDraft({ id: null, title: '', color: COLORS[0]!, x, y, z })
+    },
+  }
+  const places = pins.filter(({ kind }) => kind !== 'death' && kind !== 'home')
+  return (
+    <>
+      {deep ? (
+        <div className="border-y border-line">
+          <ReliefMap {...shared} server={server.id} file={`${server.name} ${data.world} 3D`} onLook={setLook}>
+            {tools}
+          </ReliefMap>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3 text-sm">
+            <span className={cx('num w-44 font-mono text-xs text-soft', touch && 'hidden')}>
+              {look ? t`X ${look[0]}  Y ${look[1] ?? 0}  Z ${look[2]}` : touch ? null : t`Zeig auf einen Block`}
+            </span>
+            <span className="text-faint">
+              {placing
+                ? t`Klick auf die Stelle, die du dir merken willst.`
+                : touch
+                  ? t`Ein Finger bewegt, zwei drehen, kippen und vergrößern.`
+                  : t`Ziehen bewegt, mit der rechten Maustaste drehst und kippst du, das Mausrad vergrößert.`}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <WorldMap key={`${data.world}${dimension}`} {...shared} />
+      )}
+      {pin && (
+        <Chosen
+          key={pin.id}
+          server={server}
+          world={data.world}
+          dimension={dimension}
+          pin={pin}
+          onGo={() => go(pin)}
+          onEdit={() => setDraft({ id: pin.id, title: pin.title, color: pin.color ?? COLORS[0]!, x: pin.x, y: pin.y, z: pin.z })}
+          onGone={() => setSelected(null)}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-2 pt-4">
+        {places.map((entry) => (
+          <Button
+            key={entry.id}
+            look="quiet"
+            icon={entry.kind === 'player' ? undefined : <MapPin size={14} style={{ color: entry.color }} />}
+            onClick={() => {
+              setSelected(entry.id)
+              go(entry)
+            }}
+          >
+            {entry.title}
+          </Button>
+        ))}
+        {(state?.spots.length ?? 0) > 0 && (
+          <Button aria-pressed={spots} className={cx('ml-auto', spots && 'bg-raise')} onClick={() => setSpots(!spots)}>
+            {t`Betten und letzte Tode`}
+          </Button>
+        )}
+      </div>
+      {draft && <PlaceDialog server={server.id} world={data.world} dimension={dimension} draft={draft} onClose={() => setDraft(null)} />}
+    </>
   )
 }
 
 function MapView({
   server,
   dimension,
+  deep,
   onDimension,
+  onDeep,
 }: {
   server: ServerDetail
   dimension: string
+  deep: boolean
   onDimension: (dimension: string) => void
+  onDeep: (deep: boolean) => void
 }) {
   const info = useApi<MapInfo>(`servers/${server.id}/map`, {}, true, server.online.length > 0 ? 10_000 : 15_000)
   const saving = useSaving(server.id)
@@ -486,9 +848,10 @@ function MapView({
                 options={drawn.map(({ id, title }) => ({ value: id, label: say(title) }))}
                 onChange={(id) => onDimension(id === drawn[0]!.id ? '' : id)}
               />
+              <Segments label={t`Ansicht`} value={deep ? '3d' : 'flach'} options={VIEWS} onChange={(view) => onDeep(view === '3d')} />
               <span className="text-sm text-faint">{t`Welt „${data.world}“, ${data.players.length} Spieler auf der Karte`}</span>
             </div>
-            <WorldMap key={`${data.world}${current.id}`} server={server} info={data} dimension={current.id} />
+            <Placed key={`${data.world}${current.id}`} server={server} data={data} dimension={current.id} deep={deep} />
           </>
         )
       }}

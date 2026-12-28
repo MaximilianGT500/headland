@@ -2,21 +2,22 @@ import { Plus, X } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { PROPERTIES, PROPERTY_GROUPS, MANAGED, type Property } from '@shared/properties.ts'
 import { compareVersions, JAVA_VERSIONS, SOFTWARE, SOFTWARE_INFO, type Software } from '@shared/software.ts'
-import type { CrashRule, ExtraPort, Host, Job, Listing, PlayerButton, ServerDetail, ServerSettings } from '@shared/types.ts'
+import type { CrashRule, ExtraPort, Host, Job, Listing, PlayerButton, ReadyFile, ServerDetail, ServerSettings } from '@shared/types.ts'
+import { may } from '@shared/rights.ts'
 import { isUp } from '../app/power.tsx'
+import { MotdEditor } from '../app/motd.tsx'
 import { ServerPage, useServerJob } from '../app/server.tsx'
 import { has } from '../app/nav.ts'
 import { useMe } from '../app/session.tsx'
 import { fieldsOf, pictureOf, send, upload, useApi, useSend } from '../lib/api.ts'
 import { gigabytes } from '../lib/format.ts'
-import { motdLines } from '../lib/motd.ts'
 import { useFilters } from '../lib/search.ts'
+import { settingsOf } from '../lib/settings.ts'
 import { rich, say, t } from '../lib/i18n.ts'
 import { PROFILE, PROFILES, SOFTWARE_NAME } from '../lib/words.ts'
 import { Button, CopyButton, DropZone, Input, SearchField, SecretInput, Segments, Select, Switch, Textarea } from '../ui/controls.tsx'
-import { cx } from '../ui/cx.ts'
 import { Empty, Facts, Loaded, Notice, Raw, SaveBar, Section, Setting, Tabs } from '../ui/layout.tsx'
-import { Picture } from '../ui/marks.tsx'
+import { Picture, StatusMark, type Tone } from '../ui/marks.tsx'
 import { complain, Confirm, notify } from '../ui/overlay.tsx'
 import { AuditTable } from './audit.tsx'
 import { memoryOptions, SoftwarePicker, VersionFields } from './create.tsx'
@@ -136,7 +137,7 @@ function General({ server }: { server: ServerDetail }) {
   const me = useMe()
   const host = useApi<Host>('host', { node: has(me, 'nodes') || has(me, 'create') || me.quota ? server.node?.id : undefined })
   const save = useSend(() => send<{ restart: boolean }>('PUT', `servers/${server.id}`, draft), [`servers/${server.id}`, 'servers', 'host'])
-  const draft = { ...server.settings, ...patch }
+  const draft = { ...settingsOf(server), ...patch }
   const change = (next: Partial<ServerSettings>) => setPatch((before) => ({ ...before, ...next }))
   const problems = fieldsOf(save.error)
   const { proxy } = SOFTWARE_INFO[server.software]
@@ -192,6 +193,17 @@ function General({ server }: { server: ServerDetail }) {
           )}
         </Setting>
         <IconSetting server={server} />
+        <Setting wide title={t`Notiz`} hint={t`Steht auf der Seite des Servers, für alle, die ihn sehen dürfen.`} error={problems.note}>
+          {(id) => (
+            <Textarea
+              id={id}
+              rows={2}
+              value={draft.note}
+              placeholder={t`Karte bis Ostern nicht anfassen`}
+              onChange={(event) => change({ note: event.target.value })}
+            />
+          )}
+        </Setting>
       </Section>
 
       <Section title={t`Erreichbar unter`}>
@@ -468,56 +480,6 @@ function General({ server }: { server: ServerDetail }) {
   )
 }
 
-const INK: Record<string, string> = {
-  0: 'text-mc-0',
-  1: 'text-mc-1',
-  2: 'text-mc-2',
-  3: 'text-mc-3',
-  4: 'text-mc-4',
-  5: 'text-mc-5',
-  6: 'text-mc-6',
-  7: 'text-mc-7',
-  8: 'text-mc-8',
-  9: 'text-mc-9',
-  a: 'text-mc-a',
-  b: 'text-mc-b',
-  c: 'text-mc-c',
-  d: 'text-mc-d',
-  e: 'text-mc-e',
-  f: 'text-mc-f',
-}
-
-function MotdPreview({ server, text }: { server: ServerDetail; text: string }) {
-  return (
-    <div
-      className="mt-2 flex items-center gap-3 rounded-md border border-line bg-black p-3 font-mono text-xs leading-5 text-mc-7"
-      aria-label={t`So sieht es in der Serverliste aus`}
-    >
-      <Picture src={pictureOf(`servers/${server.id}/icon`)} name={server.name} size={44} />
-      <div className="min-w-0">
-        {motdLines(text).map((parts, line) => (
-          <div key={line} className="min-h-5 truncate whitespace-pre">
-            {parts.map((part, index) => (
-              <span
-                key={index}
-                className={cx(
-                  INK[part.color],
-                  part.bold && 'font-medium',
-                  part.italic && 'italic',
-                  part.underlined && 'underline',
-                  part.struck && 'line-through',
-                )}
-              >
-                {part.text}
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 function PropertyControl({ property, value, onChange }: { property: Property; value: string; onChange: (value: string) => void }) {
   const title = say(property.title)
   switch (property.kind) {
@@ -614,12 +576,13 @@ function Game({ server }: { server: ServerDetail }) {
                       hint={say(property.hint)}
                       wide={property.kind === 'text' && property.long === true}
                     >
-                      {() => (
-                        <>
+                      {() =>
+                        property.key === 'motd' ? (
+                          <MotdEditor server={server} value={value} onChange={(next) => change(property.key, next)} />
+                        ) : (
                           <PropertyControl property={property} value={value} onChange={(next) => change(property.key, next)} />
-                          {property.key === 'motd' && <MotdPreview server={server} text={value} />}
-                        </>
-                      )}
+                        )
+                      }
                     </Setting>
                   )
                 })}
@@ -649,6 +612,63 @@ function Game({ server }: { server: ServerDetail }) {
         )
       }}
     </Loaded>
+  )
+}
+
+const STANDS: Record<ReadyFile['state'], { tone: Tone; title: string }> = {
+  ready: { tone: 'ok', title: t`Bereit` },
+  missing: { tone: 'fail', title: t`Noch nicht` },
+  unknown: { tone: 'off', title: t`Unbekannt` },
+}
+
+function Ready({ server, version }: { server: ServerDetail; version: string }) {
+  const check = useSend(() => send<ReadyFile[]>('POST', `servers/${server.id}/content/ready`, { version }), [])
+  const files = check.data
+  const word = SOFTWARE_INFO[server.software].content === 'mod' ? t`Mods` : t`Plugins`
+  const of = (state: ReadyFile['state']) => (files ?? []).filter((file) => file.state === state)
+  return (
+    <Section
+      title={t`Machen deine ${word} mit?`}
+      actions={
+        <Button busy={check.isPending} onClick={() => check.mutate(undefined, { onError: complain })}>
+          {files ? t`Noch einmal prüfen` : t`Für ${version} prüfen`}
+        </Button>
+      }
+    >
+      {!files ? (
+        <p className="max-w-prose text-sm text-soft">
+          {t`Headland fragt bei Modrinth und CurseForge nach, ob es zu jeder Datei schon eine Version für ${version} gibt.`}
+        </p>
+      ) : files.length === 0 ? (
+        <p className="text-sm text-soft">{t`Hier ist nichts installiert, dem Wechsel steht nichts im Weg.`}</p>
+      ) : (
+        <>
+          <p className="pb-4 text-lg">
+            {of('missing').length === 0 && of('unknown').length === 0
+              ? t`Alle ${files.length} sind bereit.`
+              : t`${of('ready').length} von ${files.length} sind bereit.`}
+          </p>
+          <ul className="grid gap-x-10 border-t border-line md:grid-cols-2">
+            {(['missing', 'unknown', 'ready'] as const).flatMap(of).map((file) => (
+              <li key={file.path} className="flex items-baseline gap-3 border-b border-line py-2 text-sm">
+                {file.page ? (
+                  <a href={file.page} target="_blank" rel="noreferrer" className="min-w-0 truncate underline-offset-4 hover:underline">
+                    {file.name}
+                  </a>
+                ) : (
+                  <span className="min-w-0 truncate">{file.name}</span>
+                )}
+                <span className="ml-auto shrink-0 text-xs text-faint">{file.number}</span>
+                <StatusMark {...STANDS[file.state]} />
+              </li>
+            ))}
+          </ul>
+          {of('ready').length > 0 && (
+            <p className="max-w-prose pt-4 text-sm text-faint">{t`Nach dem Wechsel holst du die passenden Dateien unter ${word} mit „Alle aktualisieren“.`}</p>
+          )}
+        </>
+      )}
+    </Section>
   )
 }
 
@@ -715,6 +735,13 @@ function Version({ server }: { server: ServerDetail }) {
           <VersionFields software={software} version={version} loader={loader} onVersion={setVersion} onLoader={setLoader} />
         )}
       </Section>
+      {!proxy &&
+        !moved &&
+        info.content &&
+        software !== 'custom' &&
+        version !== server.version &&
+        version !== '' &&
+        may(server, 'content') && <Ready key={version} server={server} version={version} />}
       {older && (
         <Notice tone="wait" title={t`Das ist eine ältere Version`}>
           {t`Minecraft öffnet keine Welt, die schon mit einer neueren Version gespeichert wurde. Leg unter Welten eine neue an oder stell ein altes Backup wieder her.`}

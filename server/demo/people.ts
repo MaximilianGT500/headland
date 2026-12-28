@@ -20,6 +20,13 @@ const PACK = [
 ]
 const SPOTS: Record<Person, [x: number, z: number]> = { Emi: [31, -12], Mia: [-46, 38], Lea: [74, -63], Emily: [12, 29] }
 
+const BEDS: Record<Person, [x: number, y: number, z: number]> = {
+  Emi: [11, 68, 12],
+  Mia: [-16, 68, 11],
+  Lea: [38, 68, -14],
+  Emily: [-14, 68, -40],
+}
+
 export const dashed = (id: string) => id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
 export const idOf = (name: string) => dashed(uuidOf(name))
 export const spotOf = (name: string) => SPOTS[name as Person] ?? [8, 8]
@@ -28,7 +35,7 @@ export const addressOf = (name: string) => `203.0.113.${11 + Math.max(0, PEOPLE.
 export async function savePerson(world: string, name: string) {
   const number = PEOPLE.indexOf(name as Person) + 1
   const [x, z] = spotOf(name)
-  const { byte, half, int, list, map, real, text } = tag
+  const { byte, half, int, ints, list, map, real, text } = tag
   const item = (slot: number, name: string, count: number, more = {}) =>
     map({ Slot: byte(slot), id: text(`minecraft:${name}`), count: int(count), ...more })
   const data = nbtOf({
@@ -39,6 +46,11 @@ export async function savePerson(world: string, name: string) {
     playerGameType: int(0),
     Dimension: text(number === 4 ? 'minecraft:the_nether' : 'minecraft:overworld'),
     Pos: list([real(x + 0.5), real(68), real(z + 0.5)]),
+    LastDeathLocation: map({
+      dimension: text('minecraft:overworld'),
+      pos: ints([Math.round(x * 1.7 + 24), 66, Math.round(z * -1.4 - 18)]),
+    }),
+    respawn: map({ dimension: text('minecraft:overworld'), pos: ints(BEDS[name as Person] ?? [8, 68, 8]) }),
     Inventory: list(
       PACK.map((name, slot) =>
         item(

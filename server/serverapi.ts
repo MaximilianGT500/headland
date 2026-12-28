@@ -237,6 +237,10 @@ export function serverRoutes(panel: Panel, kit: Kit) {
 
   one.get('/content', need('content'), async (c) => c.json(await panel.content.list(idOf(c))))
   one.post('/content/check', need('content'), async (c) => c.json({ count: await panel.content.checkUpdates(idOf(c)) }))
+  one.post('/content/ready', need('content'), async (c) => {
+    const { version } = await body(c, input.readyInput)
+    return c.json(await panel.content.ready(idOf(c), version))
+  })
   one.post('/content/preview', need('content'), async (c) => {
     const { source, project, release } = await body(c, input.installInput)
     return c.json(await panel.content.preview(idOf(c), source, project, release))
@@ -347,6 +351,59 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     noted(c, m`Datenpaket installiert`, m`${await titleOf(source, project)}`)
     return started(c, panel.content.datapack(idOf(c), source, project, release))
   })
+  one.post('/announce', need('players'), async (c) => {
+    const { announce, player } = await body(c, input.callInput)
+    panel.stage.announce(idOf(c), announce, player)
+    noted(c, m`Ansage gemacht`, m`${announce.text}`)
+    return c.json({ ok: true })
+  })
+  one.post('/chat', need('players'), async (c) => {
+    const { text } = await body(c, input.speakInput)
+    panel.stage.speak(idOf(c), c.get('who').name, text)
+    return c.json({ ok: true })
+  })
+  one.post('/macro', need('players'), async (c) => {
+    const { label } = await body(c, input.macroInput)
+    panel.greeter.macro(idOf(c), label)
+    noted(c, m`Schnellbefehl „${label}“`)
+    return c.json({ ok: true })
+  })
+  one.get('/polls', need(), (c) => c.json(panel.greeter.polls(idOf(c))))
+  one.post('/polls', need('players'), async (c) => {
+    const { question, options, minutes } = await body(c, input.pollInput)
+    noted(c, m`Umfrage gestartet`, m`${question}`)
+    return c.json(panel.greeter.ask(idOf(c), question, options, minutes), 201)
+  })
+  one.post('/polls/stop', need('players'), (c) => {
+    panel.greeter.stopPoll(idOf(c))
+    return c.json({ ok: true })
+  })
+  one.delete('/polls/:at', need('players'), (c) => {
+    panel.greeter.dropPoll(idOf(c), Number(c.req.param('at')) || 0)
+    return c.json({ ok: true })
+  })
+  one.get('/rhythm', need(), async (c) => c.json(await panel.reviews.rhythm(idOf(c))))
+  one.get('/review', need(), async (c) => c.json(await panel.reviews.review(idOf(c), Number(c.req.query('year')) || null)))
+  one.get('/places', need(), async (c) => c.json(await panel.places.state(idOf(c), c.req.query('world') || null)))
+  one.post('/places', need('worlds'), async (c) => {
+    const place = await panel.places.add(idOf(c), await body(c, input.spotInput), c.get('who').name)
+    noted(c, m`Ort gemerkt`, m`${place.title}`)
+    return c.json(place, 201)
+  })
+  one.post('/places/bring', need('players'), async (c) => {
+    const { player, ...to } = await body(c, input.bringInput)
+    await panel.places.bring(idOf(c), player, to)
+    noted(c, m`Teleportiert`, m`${player}: ${to.x} ${to.z}`)
+    return c.json({ ok: true })
+  })
+  one.put('/places/:place', need('worlds'), async (c) => {
+    await panel.places.change(idOf(c), c.req.param('place'), await body(c, input.spotInput))
+    return c.json({ ok: true })
+  })
+  one.delete('/places/:place', need('worlds'), (c) => {
+    noted(c, m`Ort gelöscht`, m`${panel.places.remove(idOf(c), c.req.param('place'))}`)
+    return c.json({ ok: true })
+  })
   one.get('/map', need(), async (c) => c.json(await panel.worlds.map(idOf(c), c.req.query('world') || null)))
   one.post('/map/save', need('worlds'), async (c) => {
     await panel.worlds.saveNow(idOf(c))
@@ -357,7 +414,14 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     if (!x || !z) throw missing(m`Diese Kachel`)
     return picture(
       c,
-      await panel.worlds.tile(idOf(c), c.req.param('world'), c.req.param('dimension'), Number(x), Number(z), c.req.query('klein') === '1'),
+      await panel.worlds.tile(
+        idOf(c),
+        c.req.param('world'),
+        c.req.param('dimension'),
+        Number(x),
+        Number(z),
+        c.req.query('klein') === '1' ? 'small' : c.req.query('hoch') === '1' ? 'heights' : 'whole',
+      ),
       31536000,
     )
   })

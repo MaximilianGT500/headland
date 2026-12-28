@@ -25,27 +25,33 @@ export function Page({
 }) {
   return (
     <>
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-3 pt-6 pb-6 lg:pt-9">
+      <header data-ui="head" className="flex flex-wrap items-center gap-x-4 gap-y-3 pt-6 pb-6 lg:pt-9">
         <div className="mr-auto min-w-0">
           {back && (
-            <Link to={back.to} className="mb-1.5 flex w-fit items-center gap-1 rounded-sm text-sm text-soft hover:text-ink">
+            <Link to={back.to} data-ui="plate" className="mb-1.5 flex w-fit items-center gap-1 rounded-sm text-sm text-soft hover:text-ink">
               <ChevronLeft size={14} className="-ml-1" />
               {back.label}
             </Link>
           )}
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1 className="min-w-0 text-xl font-medium tracking-[-0.015em] break-words">{title}</h1>
-            {mark && <div className="text-sm">{mark}</div>}
+            {mark && (
+              <div data-ui="plate" className="text-sm">
+                {mark}
+              </div>
+            )}
           </div>
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         {intro && (
           <div className="basis-full">
-            <p className="max-w-prose text-soft">{intro}</p>
+            <p data-ui="plate" className="max-w-prose text-soft">
+              {intro}
+            </p>
           </div>
         )}
       </header>
-      {children}
+      <div data-ui="body">{children}</div>
     </>
   )
 }
@@ -67,7 +73,11 @@ export function Section({
 }) {
   const id = useId()
   return (
-    <section aria-labelledby={title ? id : undefined} className={cx('min-w-0 pb-10', !first && 'border-t border-line pt-5', className)}>
+    <section
+      data-ui="section"
+      aria-labelledby={title ? id : undefined}
+      className={cx('min-w-0 pb-10', !first && 'border-t border-line pt-5', className)}
+    >
       {(title || actions) && (
         <div className="mb-4 flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
           {title && (
@@ -99,7 +109,7 @@ export function Tabs({
 }) {
   return (
     <BaseTabs.Root value={value} onValueChange={(next) => onChange(String(next))}>
-      <BaseTabs.List className="no-bar relative flex gap-6 overflow-x-auto border-b border-line">
+      <BaseTabs.List data-ui="tabs" className="no-bar relative flex gap-6 overflow-x-auto border-b border-line">
         {tabs.map((tab) => (
           <BaseTabs.Tab
             key={tab.value}
@@ -230,6 +240,7 @@ export function SaveBar({
   return (
     <div
       role="region"
+      data-ui="save"
       aria-label={t`Ungespeicherte Änderungen`}
       className="sticky bottom-0 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-edge bg-ground py-3"
     >
@@ -270,7 +281,7 @@ export function Figure({
   tone?: 'wait' | 'fail' | undefined
 }) {
   return (
-    <div className="min-w-0">
+    <div data-ui="figure" className="min-w-0">
       <div className="text-sm text-soft">{label}</div>
       <div
         className={cx(

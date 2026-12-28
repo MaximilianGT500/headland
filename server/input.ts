@@ -1,7 +1,8 @@
 import ssh from 'ssh2'
 import { z, type ZodError } from 'zod'
 import { AI_KINDS } from '../shared/ai.ts'
-import { DOOR_IDS, THEME_IDS } from '../shared/look.ts'
+import { type Announcement, BARS, MOST_COLORS, WAY_IDS } from '../shared/stage.ts'
+import { DOOR_IDS, FACE_IDS, FORM_IDS, SCENE_IDS, THEME_IDS } from '../shared/look.ts'
 import { AREA_IDS, RIGHT_IDS } from '../shared/rights.ts'
 import { JAVA_VERSIONS, SOFTWARE } from '../shared/software.ts'
 import { LANGUAGE_IDS, m, packText, unpackText, type Text } from '../shared/speech.ts'
@@ -156,7 +157,9 @@ export const roleInput = z.object({
 export const resetInput = z.object({ code: z.string().max(100), password })
 export const ownerInput = z.object({ user: z.string().max(60).nullable() })
 
-const theme = z.enum(THEME_IDS)
+const own = z.templateLiteral(['own-', z.string().regex(/^[a-z0-9]{6}$/)])
+const theme = z.union([z.enum(THEME_IDS), own])
+const paint = z.string().regex(/^#[\da-f]{6}$/i, packText(m`Eine Farbe sieht so aus: ${'#2f81f7'}`))
 const mode = z.enum(['dark', 'light', 'system'])
 const short = (most: number) =>
   z
@@ -168,25 +171,44 @@ const page = z
   .trim()
   .max(500)
   .regex(/^(?:https?:\/\/|mailto:|\/)\S+$/i, m`Eine Adresse beginnt mit https:// oder mailto:`)
-export const lookInput = z.object({ mode, dark: theme, light: theme, size: z.enum(['small', 'normal', 'large']) })
+export const lookInput = z.object({
+  mode,
+  dark: theme,
+  light: theme,
+  size: z.enum(['small', 'normal', 'large']),
+  calm: z.boolean().default(false),
+})
 export const brandInput = z.object({
   brand: z.object({
     name: short(40).min(1, m`Trag einen Namen ein`),
     show: z.enum(['both', 'logo', 'name']),
-    accent: z
-      .string()
-      .regex(/^#[\da-f]{6}$/i, packText(m`Eine Farbe sieht so aus: ${'#2f81f7'}`))
-      .nullable(),
+    accent: paint.nullable(),
     corners: z.enum(['sharp', 'soft', 'round']),
     mode,
     dark: theme,
     light: theme,
     choice: z.boolean(),
+    own: z
+      .array(
+        z.object({
+          id: own,
+          title: short(40).min(1, m`Trag einen Namen ein`),
+          shade: z.enum(['dark', 'light']),
+          ground: paint,
+          accent: paint,
+          second: paint,
+          form: z.enum(FORM_IDS),
+          face: z.enum(FACE_IDS),
+          scene: z.enum(SCENE_IDS),
+        }),
+      )
+      .max(24, m`Höchstens 24 eigene Themes`)
+      .default([]),
     door: z.object({
       design: z.enum(DOOR_IDS),
       title: short(80),
       text: short(300),
-      back: z.enum(['world', 'picture', 'none']),
+      back: z.enum(['world', 'picture', 'scene', 'none']),
       seed: short(60),
       dim: z.number().int().min(0).max(90),
     }),
@@ -315,7 +337,130 @@ export const settingsInput = z.object({
       }),
     )
     .max(20),
+  note: z.string().trim().max(4000).default(''),
+  macros: z
+    .array(
+      z.object({
+        label: z
+          .string()
+          .trim()
+          .min(1, m`Hier fehlt der Name`)
+          .max(40),
+        commands: z
+          .string()
+          .trim()
+          .min(1, m`Hier fehlt etwas`)
+          .max(2000),
+      }),
+    )
+    .max(20)
+    .default([]),
+  replies: z
+    .array(
+      z
+        .object({
+          word: z
+            .string()
+            .trim()
+            .regex(/^\S{2,30}$/, m`Ein Wort ohne Leerzeichen, zum Beispiel !discord`),
+          answer: z.string().trim().max(500),
+          command: z.string().trim().max(500),
+          to: z.enum(['all', 'one']),
+          pause: z.coerce.number().int().min(0).max(3600),
+        })
+        .refine(({ answer, command }) => answer !== '' || command !== '', {
+          message: m`Gib eine Antwort oder einen Befehl an`,
+          path: ['answer'],
+        }),
+    )
+    .max(50)
+    .default([]),
+  rewards: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-z0-9]{6,20}$/),
+        hours: z.coerce
+          .number()
+          .min(0.1, m`Nimm mindestens 0,1 Stunden`)
+          .max(100_000),
+        again: z.boolean(),
+        command: z
+          .string()
+          .trim()
+          .min(1, m`Hier fehlt etwas`)
+          .max(2000),
+        say: z.string().trim().max(300),
+      }),
+    )
+    .max(30)
+    .default([]),
 }) satisfies z.ZodType<ServerSettings>
+
+const paintColor = z.string().regex(/^#[\da-f]{6}$/i, packText(m`Eine Farbe sieht so aus: ${'#2f81f7'}`))
+const playerName = z.string().regex(/^[.*]?\w{1,16}$/, m`So heißt kein Spieler`)
+export const announceInput = z.object({
+  way: z.enum(WAY_IDS),
+  text: z
+    .string()
+    .trim()
+    .min(1, m`Hier fehlt etwas`)
+    .max(300, m`Höchstens 300 Zeichen`),
+  under: z.string().trim().max(200).default(''),
+  colors: z.array(paintColor).min(1).max(MOST_COLORS),
+  bold: z.boolean().default(false),
+  italic: z.boolean().default(false),
+  seconds: z.coerce
+    .number()
+    .int()
+    .min(1, m`Mindestens eine Sekunde`)
+    .max(3600),
+  bar: z.enum(BARS).default('white'),
+}) satisfies z.ZodType<Announcement>
+export const callInput = z.object({ announce: announceInput, player: playerName.nullable().default(null) })
+export const speakInput = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1, m`Hier fehlt etwas`)
+    .max(256, m`Höchstens 256 Zeichen`),
+})
+export const macroInput = z.object({ label: z.string().max(40) })
+export const pollInput = z.object({
+  question: line,
+  options: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1, m`Hier fehlt etwas`)
+        .max(80),
+    )
+    .min(2, m`Gib mindestens zwei Antworten vor`)
+    .max(6),
+  minutes: z.coerce
+    .number()
+    .int()
+    .min(1, m`Mindestens eine Minute`)
+    .max(24 * 60),
+})
+const spot = {
+  world: z.string().min(1).max(100),
+  dimension: z.string().regex(/^[a-z0-9_.-]+:[a-z0-9_./-]+$/),
+  x: z.coerce.number().int().min(-30_000_000).max(30_000_000),
+  y: z.coerce.number().int().min(-2048).max(2048).nullable().default(null),
+  z: z.coerce.number().int().min(-30_000_000).max(30_000_000),
+}
+export const spotInput = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, m`Trag einen Namen ein`)
+    .max(60, m`Höchstens 60 Zeichen`),
+  color: paintColor,
+  ...spot,
+})
+export const bringInput = z.object({ player: playerName, ...spot })
+export const readyInput = z.object({ version })
 
 export const paths = z.array(z.string().min(1).max(1000)).min(1).max(1000)
 export const pathsInput = z.object({ paths })
@@ -412,6 +557,7 @@ const step = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('backup') }),
   z.object({ kind: z.literal('start') }),
   z.object({ kind: z.literal('update') }),
+  z.object({ kind: z.literal('announce'), announce: announceInput }),
   z.object({ kind: z.literal('restart'), warn }),
   z.object({ kind: z.literal('stop'), warn }),
 ])
@@ -564,7 +710,7 @@ export const buttonInput = z.object({ label: z.string(), player: z.string().rege
 export const updateInput = z.object({ paths: z.array(z.string().max(1000)).max(1000) })
 
 export const planInput = z.object({
-  settings: settingsInput.omit({ name: true, group: true, port: true, extraPorts: true, memory: true, listed: true }),
+  settings: settingsInput.omit({ name: true, group: true, port: true, extraPorts: true, memory: true, listed: true, note: true }),
   properties: propertiesInput,
   content: z.array(z.object({ source, project, title: z.string().max(200) })).max(500),
   tasks: z.array(taskInput).max(100),

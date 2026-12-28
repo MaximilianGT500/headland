@@ -57,6 +57,7 @@ const SERVER_PAGES: { path: string; title: string | ((server: Server) => string)
   { path: '', title: t`Konsole` },
   { path: '/netzwerk', title: t`Netzwerk`, area: 'settings', shown: ({ software }) => SOFTWARE_INFO[software].proxy },
   { path: '/spieler', title: t`Spieler` },
+  { path: '/chat', title: t`Chat`, shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
   { path: '/karte', title: t`Karte`, shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
   { path: '/inhalte', title: contentTitle, area: 'content', shown: ({ software }) => SOFTWARE_INFO[software].content !== null },
   { path: '/welten', title: t`Welten`, area: 'worlds', shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
@@ -65,6 +66,7 @@ const SERVER_PAGES: { path: string; title: string | ((server: Server) => string)
   { path: '/backups', title: t`Backups`, area: 'backups' },
   { path: '/aufgaben', title: t`Aufgaben`, area: 'tasks' },
   { path: '/leistung', title: t`Leistung` },
+  { path: '/rueckblick', title: t`Rückblick`, shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
   { path: '/einstellungen', title: t`Einstellungen`, area: 'settings' },
 ]
 

@@ -241,6 +241,19 @@ export async function startDocker(
       }
       return
     }
+    if (first === 'tellraw') return
+    if (first === 'title') return tell(container, `Showing new ${rest[0]} for ${name}`)
+    if (first === 'bossbar') return tell(container, `Custom bossbar [${rest[0]}] has changed`)
+    if (first === 'execute' && line.includes(' run tp ')) return tell(container, `Teleported ${line.split(' run tp ')[1]!.split(' ')[0]}`)
+    if (first === 'give') {
+      const item = rest[0]!.replace(/^.*:/, '').replaceAll('_', ' ')
+      return tell(container, `Gave ${rest[1] ?? 1} [${item.replace(/\b\w/g, (letter) => letter.toUpperCase())}] to ${name}`)
+    }
+    if (first === 'tp') return tell(container, `Teleported ${name} to ${rest.join(', ')}`)
+    if (first === 'time') return tell(container, `Set the time to ${rest.join(' ')}`)
+    if (first === 'weather') return tell(container, `Set the weather to ${name}`)
+    if (first === 'kill') return tell(container, 'No entity was found')
+    if (first === 'testchat') return info(container, `<${name}> ${rest.join(' ')}`)
     if (first === 'stop' || first === 'end') {
       info(container, 'Stopping server')
       for (const player of container.online) {

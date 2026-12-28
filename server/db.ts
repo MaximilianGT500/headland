@@ -130,6 +130,20 @@ const STEPS = [
     PRIMARY KEY (day, user_id, service)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  CREATE TABLE places (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, title TEXT NOT NULL, color TEXT NOT NULL,
+    world TEXT NOT NULL, dimension TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER, z INTEGER NOT NULL, by_name TEXT NOT NULL, at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX places_by_server ON places (server_id, at);
+  CREATE TABLE rewarded (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, uuid TEXT NOT NULL, reward TEXT NOT NULL, mark INTEGER NOT NULL,
+    PRIMARY KEY (server_id, uuid, reward)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE polls (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, at INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY (server_id, at)
+  ) STRICT, WITHOUT ROWID;
+  `,
 ]
 
 export type Database = ReturnType<typeof openDatabase>

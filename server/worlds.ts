@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { inner, m, type Text } from '../shared/speech.ts'
 import type { Datapack, Dimension, MapInfo, NewWorld, TrimResult, World } from '../shared/types.ts'
+import { heightIn } from './anvil.ts'
 import type { Backups } from './backups.ts'
 import { filesBelow } from './backups.ts'
 import type { Config } from './config.ts'
@@ -111,6 +112,9 @@ export async function dimensionsOf(root: string, world: string): Promise<Dimensi
   return found.sort((a, b) => (order.indexOf(a.id) + 1 || 9) - (order.indexOf(b.id) + 1 || 9) || a.id.localeCompare(b.id))
 }
 
+export type TileKind = keyof typeof TILE
+const TILE = { whole: '', small: '.klein', heights: '.hoch' } as const
+
 export function placesOf(root: string, world: string): WorldPlaces {
   const base = join(root, world)
   const modern =
@@ -126,7 +130,7 @@ export const titleOf = (dimension: string): Text => {
   return dimension.startsWith('minecraft:') ? (TITLES[name] ?? m`${name}`) : m`${dimension}`
 }
 
-const readFileNbt = (path: string): Promise<Compound | null> =>
+export const readFileNbt = (path: string): Promise<Compound | null> =>
   readFile(path).then(
     (data) => {
       try {
@@ -274,7 +278,8 @@ export function createWorlds(tools: {
   return {
     placesOf: async (server: string) => {
       const { root } = need(server)
-      return placesOf(root, await activeName(root))
+      const world = await activeName(root)
+      return { ...placesOf(root, world), world }
     },
     async list(server: string): Promise<World[]> {
       const { root } = need(server)
@@ -571,7 +576,7 @@ export function createWorlds(tools: {
       live.changed(`servers/${server}/map`)
     },
 
-    async tile(server: string, world: string, dimension: string, x: number, z: number, small: boolean): Promise<string | null> {
+    async tile(server: string, world: string, dimension: string, x: number, z: number, kind: TileKind): Promise<string | null> {
       const { root } = need(server)
       await known(root, world)
       const place = (await dimensionsOf(root, world)).find(({ id }) => id === dimension)
@@ -580,7 +585,7 @@ export function createWorlds(tools: {
       const info = await stat(region).catch(() => null)
       if (!info || info.size <= 8192) return null
       const target = join(config.folders.cache, DRAWN, server, world, dimension.replace(':', '~'), `${x}.${z}`)
-      const file = `${target}${small ? '.klein' : ''}.png`
+      const file = `${target}${TILE[kind]}.png`
       const drawn = await stat(file).catch(() => null)
       if (drawn && drawn.mtimeMs >= info.mtimeMs) return file
       let work = painting.get(target)
@@ -590,6 +595,12 @@ export function createWorlds(tools: {
       }
       await work
       return file
+    },
+
+    async heightAt(server: string, world: string, dimension: string, x: number, z: number): Promise<number | null> {
+      const [column, row] = [Math.floor(x), Math.floor(z)]
+      const file = await this.tile(server, world, dimension, column >> 9, row >> 9, 'heights').catch(() => null)
+      return file ? heightIn(await readFile(file), column & 511, row & 511) : null
     },
   }
 }

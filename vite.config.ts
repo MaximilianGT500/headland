@@ -44,6 +44,7 @@ export default defineConfig({
     outDir: resolve(import.meta.dirname, 'dist'),
     emptyOutDir: true,
     target: 'es2024',
+    assetsInlineLimit: 0,
     rolldownOptions: {
       output: {
         codeSplitting: {

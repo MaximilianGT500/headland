@@ -212,6 +212,8 @@ Alles liegt im Ordner `data` neben der `compose.yaml`:
 | Spielzeit und letzte IP-Adresse der Spieler | bis du den Server löschst               |
 | Anmeldungen mit Gerät und IP-Adresse        | 30 Tage nach dem letzten Besuch         |
 | Passkeys und verbundene Konten              | bis du sie löschst                      |
+| Orte auf der Karte                          | bis du sie löschst                      |
+| Umfragen                                    | die letzten 20 je Server                |
 | Protokoll der Änderungen                    | ein Jahr                                |
 | Gespräche mit der KI                        | 12 Stunden, nur im Arbeitsspeicher      |
 | Wie oft die KI gefragt wurde, je Person     | 90 Tage                                 |

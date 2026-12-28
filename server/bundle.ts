@@ -17,6 +17,9 @@ const TABLES = {
   visits: ['server_id', 'uuid', 'joined_at', 'left_at'],
   events: ['server_id', 'at', 'kind', 'player', 'text'],
   metrics: ['server_id', 'at', 'cpu', 'used', 'tick', 'players'],
+  places: ['id', 'server_id', 'title', 'color', 'world', 'dimension', 'x', 'y', 'z', 'by_name', 'at'],
+  rewarded: ['server_id', 'uuid', 'reward', 'mark'],
+  polls: ['server_id', 'at', 'record'],
   backups: ['id', 'server_id', 'at', 'note', 'reason', 'size', 'added', 'files', 'kept', 'checked_at', 'damaged', 'away_at'],
 } as const
 type Table = keyof typeof TABLES
@@ -67,7 +70,7 @@ export function createBundles({
     const unit = servers.adopt(stored)
     db.tx(() => {
       for (const table of ALL)
-        for (const row of tables[table])
+        for (const row of tables[table] ?? [])
           db.run(
             `INSERT INTO ${table} (${TABLES[table].join(', ')}) VALUES (${TABLES[table].map(() => '?').join(', ')})`,
             ...TABLES[table].map((column) => row[column] ?? null),

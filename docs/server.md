@@ -9,10 +9,13 @@ Hier steht, wie du einen Minecraft-Server anlegst und was du danach mit ihm mach
 - [Mods und Plugins](#mods-und-plugins)
 - [Welten und Karte](#welten-und-karte)
 - [Spieler](#spieler)
+- [Chat, Ansagen und Umfragen](#chat-ansagen-und-umfragen)
+- [Rückblick](#rückblick)
 - [Konsole und Protokoll](#konsole-und-protokoll)
 - [Dateien und SFTP](#dateien-und-sftp)
 - [Datenbanken](#datenbanken)
 - [Aufgaben](#aufgaben)
+- [Text in der Serverliste und Notiz](#text-in-der-serverliste-und-notiz)
 - [Leistung](#leistung)
 - [Schlafen und Wartung](#schlafen-und-wartung)
 - [Mehrere Server verbinden](#mehrere-server-verbinden)
@@ -93,9 +96,20 @@ Unter **Mods** oder **Plugins** siehst du jede Datei mit Version, Quelle und ob 
 
 Headland warnt, wenn etwas fehlt, doppelt im Ordner liegt oder nur auf den Client gehört.
 
+### Vor einem Wechsel der Version
+
+Unter **Einstellungen › Version** fragt **Für … prüfen** bei Modrinth und CurseForge nach, ob es zu jedem deiner Mods oder Plugins schon eine Datei für die neue Version gibt. So weißt du vor dem Wechsel, was danach fehlt. Bei Dateien, die aus keinem der beiden Kataloge stammen, steht das dabei.
+
 ## Welten und Karte
 
-**Karte** zeichnet deine Welt von oben, ab Minecraft 1.13, mit den Spielern darauf. Markierst du einen Ausschnitt, holst du ihn aus einem Backup zurück oder lässt ihn neu erzeugen. Der Rest der Welt bleibt, wie er ist.
+**Karte** zeigt deine Welt, ab Minecraft 1.13, mit den Spielern darauf. Oben schaltest du um:
+
+- **Flach** ist die Karte von oben. Markierst du einen Ausschnitt, holst du ihn aus einem Backup zurück oder lässt ihn neu erzeugen. Der Rest der Welt bleibt, wie er ist.
+- **3D** baut die Welt mit ihren Bergen und Tälern auf. Ziehen bewegt, mit der rechten Maustaste drehst und kippst du, auf dem Handy mit zwei Fingern. **Rundflug** fliegt von allein um die Stelle herum. Dein Browser braucht dafür WebGL 2.
+
+Beide Ansichten speicherst du als Bild, die flache auch als ganze Karte.
+
+**Orte** merkst du dir mit Namen und Farbe, zum Beispiel den Hafen oder das Dorf. Alle, die den Server sehen dürfen, finden sie auf der Karte. Auf Wunsch zeigt sie auch Betten und die Stelle, an der jemand zuletzt gestorben ist. Wer gerade spielt, lässt sich von dort an jede Stelle teleportieren.
 
 Gezeichnet wird, was auf der Festplatte steht. Minecraft speichert alle paar Minuten von selbst, mit **Jetzt speichern und neu zeichnen** geht es sofort. Wo jemand steht, fragt Headland den laufenden Server etwa alle zehn Sekunden, solange die Karte offen ist. Im Protokoll des Servers siehst du dann den Befehl `data get entity`.
 
@@ -115,10 +129,30 @@ Hier stehen alle, die je da waren. Ein Klick zeigt Inventar, Endertruhe, Statist
 - **Früherer Stand** holt Inventar, Erfahrung und Ort aus einem Backup zurück, wenn jemand alles verloren hat.
 - **Abbau** zeigt, wie viel Erz jemand je 1.000 Blöcke findet. Hohe Werte sind ein Hinweis auf Röntgenblick, kein Beweis.
 - **Eigene Knöpfe** legst du unter **Einstellungen › Server** an. Sie führen einen Befehl für den Spieler aus.
+- **Zeiten** zeigt, an welchen Tagen und zu welcher Uhrzeit am meisten los ist, und wann ein Neustart am wenigsten stört.
+- **Belohnungen** führen einen Befehl aus, sobald jemand lange genug gespielt hat, einmal oder immer wieder. Headland prüft das jede Minute.
+
+## Chat, Ansagen und Umfragen
+
+Unter **Chat** liest du mit, was die Spieler schreiben, und antwortest aus dem Panel. Im Spiel steht dein Name mit dem Zusatz `[Panel]` davor. Mitlesen dürfen alle, die den Server sehen, schreiben alle mit dem Recht **Spieler**.
+
+- **Ansage:** Im Chat, groß in der Mitte, über der Leiste oder als Balken oben, der sichtbar abläuft. Mit eigenen Farben und Verläufen, an alle oder an eine Person. Die Vorschau zeigt, wie es im Spiel aussieht. Dieselbe Ansage gibt es als Schritt in den [Aufgaben](#aufgaben).
+- **Umfragen:** Eine Frage und bis zu sechs Antworten. Abgestimmt wird im Chat mit der Zahl vor der Antwort. Das Ergebnis steht danach im Spiel und im Panel.
+- **Chatbefehle:** Schreibt jemand zum Beispiel `!discord`, antwortet der Server oder führt einen Befehl aus. `{player}`, `{players}` und `{server}` füllt Headland aus.
+
+Ansagen brauchen Minecraft ab 1.13. Freie Farben gibt es ab 1.16, davor nimmt Headland die nächste der 16 festen Farben.
+
+## Rückblick
+
+**Rückblick** erzählt, was in einem Jahr auf dem Server los war: gespielte Stunden, wer da war und wer neu kam, der vollste Tag, der längste Besuch und die längste Serie. Dazu die Zahlen aus den Statistiken von Minecraft. Mit **Als Bild speichern** bekommst du eine Karte zum Teilen.
+
+Gezählt sind nur Besuche, die Headland selbst gesehen hat.
 
 ## Konsole und Protokoll
 
 Die Konsole läuft in Echtzeit mit. Tab ergänzt Befehle, die Pfeiltasten holen alte zurück, und oben filterst du nach Warnungen, Fehlern und Chat.
+
+**Schnellbefehle** stehen als Knöpfe über der Eingabe. Jeder führt mehrere Befehle nacheinander aus, zum Beispiel Tag machen und den Regen beenden. Du legst sie dort selbst an.
 
 Startet ein Server nicht oder stürzt er ab, liest Headland das Protokoll und sagt, woran es liegt: zu wenig Arbeitsspeicher, die falsche Java-Version, ein fehlender Mod, ein belegter Port. Oft steht ein Knopf daneben, der es behebt.
 
@@ -156,7 +190,11 @@ Eine SQL-Datei von einem anderen Server spielst du dort ein, und jede Datenbank 
 Eine Aufgabe besteht aus einem Zeitpunkt oder Ereignis und beliebig vielen Schritten, zum Beispiel jede Nacht um vier: Backup anlegen, fünf Minuten vorher warnen, neu starten.
 
 - **Wann:** täglich, wöchentlich, alle paar Stunden, in festem Abstand, mit eigenem Cron-Ausdruck, oder wenn etwas passiert: Der Server startet, stoppt, stürzt ab oder ruckelt, jemand kommt oder geht, niemand ist mehr da.
-- **Schritte:** Befehl ausführen, Spielern schreiben, warten, Backup anlegen, neu starten, stoppen, starten, benachrichtigen, Mods und Plugins aktualisieren.
+- **Schritte:** Befehl ausführen, Spielern schreiben, eine [Ansage](#chat-ansagen-und-umfragen) machen, warten, Backup anlegen, neu starten, stoppen, starten, benachrichtigen, Mods und Plugins aktualisieren.
+
+## Text in der Serverliste und Notiz
+
+Unter **Einstellungen › Spiel** gestaltest du die zwei Zeilen, die Spieler in ihrer Serverliste sehen, mit Farben, Verlauf und mittig gesetzt. Die Vorschau zeigt sie so wie im Spiel. Unter **Einstellungen › Server** hinterlässt du eine **Notiz** für alle, die mithelfen. Sie steht auf der Seite des Servers.
 
 ## Leistung
 

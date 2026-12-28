@@ -2,6 +2,7 @@ import type { AiSettings } from '@shared/ai.ts'
 import type { Brand, Look } from '@shared/look.ts'
 import type { Role } from '@shared/rights.ts'
 import { inner, m, type Language, type Text } from '@shared/speech.ts'
+import type { Announcement, Poll } from '@shared/stage.ts'
 import type {
   Backup,
   BackupsState,
@@ -16,11 +17,15 @@ import type {
   InstallPreview,
   LogHits,
   MainNode,
+  MapInfo,
   NodeInfo,
   NoticePlace,
   Passkey,
+  PlaceInput,
+  PlacesState,
   PlayerAction,
   PlayersState,
+  PollsState,
   PowerAction,
   Realm,
   Release,
@@ -41,6 +46,8 @@ import { changed, echo, generate, happen, isUp, letBack, patch, print, sendAway,
 
 export const NOTE = m`Das ist nur eine Demo, hier wird nichts gespeichert.`
 const MB = 1024 * 1024
+const MINUTE = 60_000
+const VOTE = 1500
 const DAY = 86_400_000
 const HITS = 200
 const REST = 3200
@@ -108,6 +115,7 @@ function command(id: string, { text }: { text: string }) {
   if (first === 'say') return print(id, `[Not Secure] [Server] ${line.slice(4)}`)
   if (first === 'time') return print(id, `Set the time to ${rest.join(' ')}`)
   if (first === 'weather') return print(id, `Set the weather to ${name}`)
+  if (first === 'kill') return print(id, 'No entity was found')
   if (first === 'gamerule') return print(id, `Game rule ${name} is now set to ${rest.join(' ')}`)
   if (first === 'kick' && server.online.includes(name)) {
     print(id, `Kicked ${name}: ${rest.join(' ') || 'Kicked by an operator'}`)
@@ -290,6 +298,78 @@ function useWorld(id: string, world: string) {
   for (const entry of replyOf<World[]>(`servers/${id}/worlds`)) entry.active = entry.name === world
 }
 
+const needRunning = (id: string) => {
+  if (serverOf(id).state !== 'running') throw new Refused(409, m`Der Server läuft gerade nicht`)
+}
+const me = () => replyOf<Session>('session').me!.name
+
+function runMacro(id: string, { label }: { label: string }) {
+  needRunning(id)
+  const macro = detailOf(id).settings.macros.find((entry) => entry.label === label)
+  for (const line of macro?.commands.split('\n') ?? []) if (line.trim()) command(id, { text: line.trim() })
+}
+
+const pollsOf = (id: string) => replyOf<PollsState>(`servers/${id}/polls`)
+let ending: ReturnType<typeof setTimeout>[] = []
+
+function endPoll(id: string) {
+  const state = pollsOf(id)
+  ending.forEach(clearTimeout)
+  if (!state.now) return
+  state.past.unshift({ ...state.now, over: true, endsAt: Date.now() })
+  state.now = null
+  changed(`servers/${id}/polls`)
+}
+
+function askPoll(id: string, { question, options, minutes }: { question: string; options: string[]; minutes: number }): Poll {
+  needRunning(id)
+  const state = pollsOf(id)
+  if (state.now) throw new Refused(409, m`Es läuft schon eine Umfrage`)
+  const poll: Poll = {
+    question,
+    options,
+    votes: options.map(() => 0),
+    startedAt: Date.now(),
+    endsAt: Date.now() + minutes * MINUTE,
+    over: false,
+  }
+  state.now = poll
+  ending = [
+    ...serverOf(id).online.map((name, index) =>
+      setTimeout(
+        () => {
+          const choice = Math.floor(Math.random() * options.length)
+          poll.votes[choice]!++
+          print(id, `<${name}> ${choice + 1}`)
+          happen(id, 'chat', name, m`${choice + 1}`)
+          changed(`servers/${id}/polls`)
+        },
+        VOTE * (index + 1) + Math.random() * VOTE,
+      ),
+    ),
+    setTimeout(() => endPoll(id), minutes * MINUTE),
+  ]
+  return poll
+}
+
+const placesOf = (id: string) => replyOf<PlacesState>(`servers/${id}/places`)
+
+function keepPlace(id: string, input: PlaceInput, place?: string) {
+  const { places } = placesOf(id)
+  const known = places.find((entry) => entry.id === place)
+  if (known) return Object.assign(known, input)
+  const made = { ...input, id: newId(), by: me(), at: Date.now() }
+  places.push(made)
+  return made
+}
+
+function bring(id: string, { player, dimension, x, y, z }: { player: string } & Omit<PlaceInput, 'title' | 'color'>) {
+  const spot = replyOf<MapInfo>(`servers/${id}/map`).players.find(({ name }) => name === player)
+  if (!spot) throw new Refused(409, m`${player} spielt gerade nicht`)
+  Object.assign(spot, { dimension, x, y: y ?? spot.y, z })
+  changed(`servers/${id}/map`)
+}
+
 const usersOf = () => replyOf<User[]>('users')
 const rolesOf = () => replyOf<Role[]>('roles')
 const templatesOf = () => replyOf<Template[]>('templates')
@@ -347,6 +427,23 @@ const WRITES: Record<string, Work> = {
     generate(id!, radius, { overworld: 'world', the_nether: 'world_nether', the_end: 'world_the_end' }[realm]),
   'PUT servers/*/generate': ({ action }: { action: 'pause' | 'continue' | 'cancel' }, id) => steer(id!, action),
   'POST servers/*/map/save': () => pause(400),
+  'POST servers/*/announce': (_: { announce: Announcement }, id) => needRunning(id!),
+  'POST servers/*/chat': ({ text }: { text: string }, id) => {
+    needRunning(id!)
+    happen(id!, 'chat', `[Panel] ${me()}`, m`${text}`)
+  },
+  'POST servers/*/macro': (input: { label: string }, id) => runMacro(id!, input),
+  'POST servers/*/polls': (input: { question: string; options: string[]; minutes: number }, id) => askPoll(id!, input),
+  'POST servers/*/polls/stop': (_: unknown, id) => endPoll(id!),
+  'DELETE servers/*/polls/*': (_: unknown, id, at) => {
+    pollsOf(id!).past = pollsOf(id!).past.filter(({ startedAt }) => startedAt !== Number(at))
+  },
+  'POST servers/*/places': (input: PlaceInput, id) => keepPlace(id!, input),
+  'POST servers/*/places/bring': (input: { player: string } & Omit<PlaceInput, 'title' | 'color'>, id) => bring(id!, input),
+  'PUT servers/*/places/*': (input: PlaceInput, id, place) => keepPlace(id!, input, place),
+  'DELETE servers/*/places/*': (_: unknown, id, place) => {
+    placesOf(id!).places = placesOf(id!).places.filter((entry) => entry.id !== place)
+  },
   'POST servers/*/maintenance': ({ on }: { on: boolean }, id) => {
     if (on) {
       stop(id!)

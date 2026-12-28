@@ -12,6 +12,7 @@ import { Button } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Progress, StatusMark } from '../ui/marks.tsx'
 import { complain, notify } from '../ui/overlay.tsx'
+import { Ambient } from './ambient.tsx'
 import { BrandMark } from './brand.tsx'
 import { ADMIN, adminPages, inAdmin, lowerPages, mainPages, serverIdIn, serverPages, titleFor, type NavPage } from './nav.ts'
 import { NoticeBar } from './notices.tsx'
@@ -37,6 +38,9 @@ function PageLinks({ pages, onPick }: { pages: NavPage[]; onPick?: (() => void) 
               to={page.to}
               onClick={onPick}
               aria-current={active ? 'page' : undefined}
+              activeOptions={{ exact: true }}
+              data-ui="nav"
+              data-on={active || undefined}
               className={cx(
                 '-mx-2.5 flex h-8 items-center rounded-md px-2.5 text-sm max-lg:h-10 max-lg:text-base',
                 active ? 'bg-raise font-medium text-ink' : 'text-soft hover:text-ink',
@@ -85,7 +89,11 @@ function JobList() {
   const cancel = useSend((job: Job) => send('DELETE', `jobs/${job.id}`), [])
   if (jobs.length === 0) return null
   return (
-    <ul aria-label={t`Laufende Vorgänge`} className="sticky bottom-0 mt-auto -mb-5 grid gap-3 border-t border-line bg-ground pt-4 pb-5">
+    <ul
+      aria-label={t`Laufende Vorgänge`}
+      data-ui="jobs"
+      className="sticky bottom-0 mt-auto -mb-5 grid gap-3 border-t border-line bg-ground pt-4 pb-5"
+    >
       {jobs.slice(0, 4).map((job) => (
         <li key={job.id} className="min-w-0 text-xs">
           <div className="flex items-center gap-2">
@@ -169,7 +177,8 @@ function Frame() {
   }, [])
 
   return (
-    <div className="lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+    <div data-frame className="relative lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+      <Ambient />
       <LiveLink servers={servers.data ?? []} />
       <a
         href="#inhalt"
@@ -177,7 +186,10 @@ function Frame() {
       >
         {t`Zum Inhalt springen`}
       </a>
-      <aside className="no-bar sticky top-0 hidden h-dvh flex-col gap-6 overflow-y-auto border-r border-line px-6 pt-7 pb-5 *:shrink-0 lg:flex">
+      <aside
+        data-ui="side"
+        className="no-bar sticky top-0 hidden h-dvh flex-col gap-6 overflow-y-auto border-r border-line px-6 pt-7 pb-5 *:shrink-0 lg:flex"
+      >
         <Brand />
         <button
           type="button"

@@ -2,6 +2,32 @@
 
 Alle wichtigen Änderungen an Headland stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.3.0 (2026-12-29)
+
+Headland bekommt fünfzehn neue Themes, die nicht nur die Farben ändern, sondern alles: Form, Schrift und Hintergrund. Dazu ein Chat mit Ansagen und Umfragen, eine Karte in 3D und ein Rückblick auf das Jahr.
+
+### Neu
+
+- **Themes mit eigener Form**: Im **Nether** brodelt unten ein Lavasee, in der **Neonnacht** leuchten die Knöpfe, das **Skizzenbuch** ist mit der Hand gezogen. Dazu Blockwelt, Das Ende, Tiefes Dunkel, Polarlicht, Glühwürmchen, Röhre, Blaupause, Goldader, Wolkenhimmel, Kirschgarten, Comic und Altes Büro. Mit den bisherigen sind es 26
+- **Eigene Themes**: Farben, Form, Schrift und Hintergrund frei mischen, mit Vorschau. Text und Linien berechnet Headland so, dass alles lesbar bleibt. [So geht es](docs/verwaltung.md#marke-themes-und-anmeldung)
+- **Chat**: Mitlesen und aus dem Panel antworten. **Ansagen** erscheinen im Chat, groß in der Mitte, über der Leiste oder als Balken, der abläuft, auf Wunsch mit Farbverlauf und auch als Schritt in einer Aufgabe. [Mehr dazu](docs/server.md#chat-ansagen-und-umfragen)
+- **Umfragen**: Die Spieler stimmen im Chat mit einer Zahl ab, das Ergebnis steht im Spiel und im Panel
+- **Chatbefehle**: Schreibt jemand `!discord`, antwortet der Server oder führt einen Befehl aus
+- **Karte in 3D**: Mit Bergen und Tälern, drehen, kippen und Rundflug. Beide Ansichten lassen sich als Bild speichern. [Mehr dazu](docs/server.md#welten-und-karte)
+- **Orte** auf der Karte, dazu Betten und die Stelle, an der jemand zuletzt gestorben ist. Wer spielt, lässt sich von dort teleportieren
+- **Rückblick**: Gespielte Stunden, der vollste Tag, der längste Besuch und die längste Serie eines Jahres, mit einem Bild zum Teilen
+- **Zeiten**: Wann am meisten los ist und wann ein Neustart am wenigsten stört
+- **Belohnungen** für Spielzeit, einmal oder immer wieder
+- **Schnellbefehle** in der Konsole: Ein Knopf, mehrere Befehle
+- **Machen deine Mods mit?** Vor dem Wechsel der Version sagt Headland, welche Mods und Plugins schon eine passende Datei haben
+- **Text in der Serverliste** gestalten, mit Farben, Verlauf und Vorschau
+- **Notiz** je Server für alle, die mithelfen
+
+### Geändert
+
+- Die Vorschau der Themes zeigt jetzt die echte Oberfläche in klein
+- Bewegte Hintergründe stehen still, wenn dein Gerät weniger Bewegung wünscht, und lassen sich unter **Konto** abschalten
+
 ## 0.2.0 (2026-12-27)
 
 Headland erklärt jetzt Fehler in der Konsole und behebt sie, wenn du zustimmst. Und du bestimmst, was auf welchem Rechner läuft: alles zusammen, nur das Panel oder nur Minecraft-Server.

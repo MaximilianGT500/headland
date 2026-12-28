@@ -28,3 +28,30 @@ export const WORLD = {
 } as const
 
 export const ACCENTS = [null, '#2f81f7', '#8f73ff', '#e5679e', '#e5484d', '#f08c2e', '#d9b01c', '#3fa86b', '#1fa5a5'] as const
+
+export const DAYLIGHT = {
+  black: '#000000',
+  white: '#ffffff',
+  torch: '#ffbe5a',
+  flame: '#ffe28c',
+  halo: '#fff4be',
+  sun: '#ffee96',
+  core: '#fffad6',
+  earth: '#966f4c',
+  stone: '#8a8a8a',
+  meadow: '#74a85c',
+  field: '#609450',
+} as const
+
+export const GRADIENTS = [
+  ['#ffd23f', '#ff7a18'],
+  ['#ff4bc8', '#28d7ff'],
+  ['#56e6a4', '#3f8cff'],
+  ['#ff5555', '#ffaa00', '#ffff55', '#55ff55', '#55ffff'],
+  ['#ff2d2d', '#ffb347'],
+  ['#c084fc', '#f0abfc'],
+  ['#8de1ff', '#ffffff'],
+  ['#ffffff'],
+  ['#55ff55'],
+  ['#ff5555'],
+] as const

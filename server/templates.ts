@@ -46,7 +46,16 @@ export function createTemplates({ db, servers, content, tasks }: { db: Database;
       const { stored } = servers.need(server)
       if (!stored.ready || stored.software === 'custom')
         throw new Refusal(409, m`Aus diesem Server wird keine Vorlage. Headland kennt seine Software nicht.`)
-      const { name: _name, group: _group, port: _port, extraPorts: _extra, memory, listed: _listed, ...settings } = stored.settings
+      const {
+        name: _name,
+        group: _group,
+        port: _port,
+        extraPorts: _extra,
+        memory,
+        listed: _listed,
+        note: _note,
+        ...settings
+      } = stored.settings
       const { proxy, content: kind } = SOFTWARE_INFO[stored.software]
       const properties = proxy ? {} : await readProperties(servers.folderOf(server))
       const files = kind ? (await content.list(server)).files : []

@@ -1,7 +1,7 @@
 import { replaceOutside } from '../../web/src/lib/api.ts'
 import { t } from '../../web/src/lib/i18n.ts'
 import { notify } from '../../web/src/ui/overlay.tsx'
-import { recording } from './data.ts'
+import { addressOf, recording } from './data.ts'
 import { NOTE, replay } from './replay.ts'
 import { Wire } from './wire.ts'
 
@@ -59,7 +59,7 @@ export function buildFrame() {
             .replace(/([?&])at=\d+&?/, '$1')
             .replace(/[?&]$/, '')
         ]
-      return name ? `data/${name}` : NOWHERE
+      return name ? addressOf(name) : NOWHERE
     },
     save: () => notify(t`Das ist nur eine Demo`, t`Downloads gibt es erst in deiner eigenen Installation.`),
   })

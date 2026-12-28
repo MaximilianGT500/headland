@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const project = resolve(import.meta.dirname, '..')
@@ -14,4 +14,8 @@ async function run(...args: string[]) {
 rmSync(data, { recursive: true, force: true })
 mkdirSync(data, { recursive: true })
 await Promise.all(['de', 'en'].map((language) => run('demo/record.ts', language)))
+const pictures = readdirSync(data)
+  .filter((name) => name.endsWith('.png'))
+  .map((name) => [name, `data:image/png;base64,${readFileSync(join(data, name), 'base64')}`])
+writeFileSync(join(data, 'pictures.js'), `globalThis.pictures=${JSON.stringify(Object.fromEntries(pictures))}`)
 await run('node_modules/vite/bin/vite.js', 'build', '-c', 'demo/vite.config.ts')

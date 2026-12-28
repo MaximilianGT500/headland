@@ -24,6 +24,7 @@ export function Palette({ open, onClose, servers }: { open: boolean; onClose: ()
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-veil" />
         <Dialog.Popup
           data-sheet="dialog"
+          data-ui="sheet"
           className="fixed top-[12dvh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-lg border border-edge bg-sheet outline-hidden transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0"
         >
           <Dialog.Title className="sr-only">{t`Springen zu`}</Dialog.Title>

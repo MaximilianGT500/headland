@@ -156,10 +156,13 @@ The question, the log since the last start, the list of mods and plugins and the
 Under **Administration › Appearance** you turn Headland into your own page:
 
 - **Brand:** Name, logo, browser icon, accent colour, corners and links such as a legal notice or Discord. If your colour is too faint in a theme, Headland adjusts its brightness.
-- **Themes:** Seven dark and four light ones. You set the starting point for everyone and whether each person may choose under **Account**. Text size always stays free.
+- **Themes:** There are 26. Some only change the colours, others also shape, font and background, for example **Nether** with a lava lake or **Sketchbook** on squared paper. You set the starting point for everyone and whether each person may choose under **Account**. Text size always stays free.
+- **Custom themes:** With **Build a theme** you mix colours, shape, font and background yourself. Headland works out text and lines so that everything stays readable. After that everyone can choose them, up to 24.
 - **Sign-in:** Five designs with your own texts. The background is a landscape your browser draws from a seed, or your own image.
 - **Status page:** Heading and text for `/status`
 - **Custom CSS** for everything else. If you break something with it, open `https://panel.example.com/?schlicht` and it stays out.
+
+Moving backgrounds stand still if your device asks for less motion. Under **Account** you can switch them off completely with **Moving background**, then they need no power.
 
 Logo, icon and image can be fetched without signing in, because the sign-in page shows them.
 

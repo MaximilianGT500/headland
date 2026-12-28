@@ -66,7 +66,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'es2024',
-    assetsInlineLimit: (path) => /-latin-wght-normal\.woff2$/.test(path),
+    assetsInlineLimit: (path) => /\/geist(-mono)?-latin-wght-normal\.woff2$/.test(path),
     cssCodeSplit: false,
     modulePreload: false,
     chunkSizeWarningLimit: 2000,

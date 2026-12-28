@@ -51,7 +51,10 @@ export function Combo({
       </Combobox.InputGroup>
       <Combobox.Portal>
         <Combobox.Positioner sideOffset={6} className="z-60 outline-hidden">
-          <Combobox.Popup className="w-(--anchor-width) rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
+          <Combobox.Popup
+            data-ui="sheet"
+            className="w-(--anchor-width) rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0"
+          >
             <Combobox.Empty className="px-3 py-2 text-soft empty:hidden">{t`Dazu gibt es nichts.`}</Combobox.Empty>
             <Combobox.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto overscroll-contain">
               {(option: Option<string>) => (

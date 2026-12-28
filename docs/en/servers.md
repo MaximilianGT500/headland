@@ -9,10 +9,13 @@ This is how you create a Minecraft server and what you can do with it afterwards
 - [Mods and plugins](#mods-and-plugins)
 - [Worlds and map](#worlds-and-map)
 - [Players](#players)
+- [Chat, announcements and polls](#chat-announcements-and-polls)
+- [Look back](#look-back)
 - [Console and logs](#console-and-logs)
 - [Files and SFTP](#files-and-sftp)
 - [Databases](#databases)
 - [Tasks](#tasks)
+- [Text in the server list and note](#text-in-the-server-list-and-note)
 - [Performance](#performance)
 - [Sleep and maintenance](#sleep-and-maintenance)
 - [Connecting several servers](#connecting-several-servers)
@@ -93,9 +96,20 @@ Under **Mods** or **Plugins** you see every file with its version, its source an
 
 Headland warns you when something is missing, sits in the folder twice or only belongs on the client.
 
+### Before changing the version
+
+Under **Settings › Version**, **Check for …** asks Modrinth and CurseForge whether each of your mods or plugins already has a file for the new version. That way you know before the change what will be missing afterwards. Files that come from neither catalogue are marked as such.
+
 ## Worlds and map
 
-**Map** draws your world from above, from Minecraft 1.13, with the players on it. Mark a section and you can bring it back from a backup or have it generated again. The rest of the world stays as it is.
+**Map** shows your world, from Minecraft 1.13, with the players on it. At the top you switch between:
+
+- **Flat** is the map from above. Mark a section and you can bring it back from a backup or have it generated again. The rest of the world stays as it is.
+- **3D** builds the world with its mountains and valleys. Drag to move, use the right mouse button to turn and tilt, or two fingers on a phone. **Fly around** circles the spot by itself. Your browser needs WebGL 2 for this.
+
+You can save both views as an image, the flat one also as a whole map.
+
+You can remember **places** with a name and a colour, for example the harbour or the village. Everyone who may see the server finds them on the map. If you like, it also shows beds and the spot where somebody last died. Anyone who is playing can be teleported to any spot from there.
 
 It draws what is on disk. Minecraft saves by itself every few minutes, and **Save now and redraw** does it at once. While the map is open, Headland asks the running server about every ten seconds where everyone is. The server’s log then shows the command `data get entity`.
 
@@ -115,10 +129,30 @@ Everyone who has ever been there is listed here. A click shows inventory, ender 
 - **Earlier state** brings back inventory, experience and place from a backup when someone has lost everything.
 - **Mining** shows how much ore somebody finds per 1,000 blocks. High values hint at X-ray, they do not prove it.
 - **Your own buttons** are created under **Settings › Server**. They run a command for the player.
+- **Times** shows on which days and at what time it is busiest, and when a restart disturbs the fewest people.
+- **Rewards** run a command as soon as somebody has played long enough, once or every time. Headland checks this every minute.
+
+## Chat, announcements and polls
+
+Under **Chat** you follow what players write and answer from the panel. In the game your name appears with `[Panel]` in front. Everyone who sees the server may read along, everyone with the right **Players** may write.
+
+- **Announcement:** In the chat, large in the middle, above the hotbar or as a bar at the top that visibly runs down. With your own colours and gradients, to everyone or to one person. A preview shows what it looks like in the game. The same announcement is available as a step in [tasks](#tasks).
+- **Polls:** One question and up to six answers. People vote in the chat with the number in front of the answer. The result then appears in the game and in the panel.
+- **Chat commands:** When somebody writes `!discord`, for example, the server answers or runs a command. Headland fills in `{player}`, `{players}` and `{server}`.
+
+Announcements need Minecraft 1.13 or newer. Free colours are available from 1.16, before that Headland takes the closest of the 16 fixed colours.
+
+## Look back
+
+**Look back** tells you what happened on the server in one year: hours played, who was there and who was new, the busiest day, the longest visit and the longest streak. It adds the numbers from Minecraft’s own statistics. **Save as image** gives you a card to share.
+
+Only visits that Headland itself has seen are counted.
 
 ## Console and logs
 
 The console follows in real time. Tab completes commands, the arrow keys bring back old ones, and at the top you filter for warnings, errors and chat.
+
+**Quick commands** are buttons above the input. Each one runs several commands in a row, for example making it day and ending the rain. You create them right there.
 
 If a server does not start or crashes, Headland reads the log and says why: too little memory, the wrong Java version, a missing mod, a port in use. Often there is a button next to it that fixes the problem.
 
@@ -156,7 +190,11 @@ You can load an SQL file from another server there, and download every database 
 A task consists of a time or an event and any number of steps, for example every night at four: make a backup, warn five minutes ahead, restart.
 
 - **When:** daily, weekly, every few hours, at a fixed interval, with your own cron expression, or when something happens: the server starts, stops, crashes or lags, somebody comes or goes, nobody is there any more.
-- **Steps:** run a command, write to players, wait, make a backup, restart, stop, start, notify, update mods and plugins.
+- **Steps:** run a command, write to players, make an [announcement](#chat-announcements-and-polls), wait, make a backup, restart, stop, start, notify, update mods and plugins.
+
+## Text in the server list and note
+
+Under **Settings › Game** you design the two lines players see in their server list, with colours, a gradient and centred text. The preview shows them as in the game. Under **Settings › Server** you leave a **note** for everyone who helps. It appears on the server’s page.
 
 ## Performance
 

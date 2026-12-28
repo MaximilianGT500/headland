@@ -232,7 +232,13 @@ function FileForm({
           />
         )}
       </Drawer>
-      <Editor name={file.path} value={text} onChange={setText} onSave={store} className="h-[calc(100dvh-16rem)] min-h-96" />
+      <Editor
+        name={file.path}
+        value={text}
+        onChange={setText}
+        onSave={store}
+        className="h-[calc(100dvh-16rem-var(--room,0rem))] min-h-96"
+      />
     </>
   )
 }

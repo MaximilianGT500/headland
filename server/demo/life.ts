@@ -221,6 +221,9 @@ export function createLife(): Play & { close: () => void } {
         case 'demo-join':
           join_(container, name, stage, Date.now() - Number(text) * MINUTE)
           return true
+        case 'kill':
+          stage.tell(container, 'No entity was found')
+          return true
         case 'demo-rest':
           stage.print(container, `[${clockOf(lastRestart() + NAP)}] [Server thread/INFO]: Stopping server`)
           setTimeout(() => stage.exit(container, 0), 5)

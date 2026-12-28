@@ -12,7 +12,7 @@ import {
   type InputHTMLAttributes,
   type ReactElement,
   type ReactNode,
-  type TextareaHTMLAttributes,
+  type ComponentProps,
 } from 'react'
 import { cx } from './cx.ts'
 import { t } from '../lib/i18n.ts'
@@ -40,6 +40,8 @@ export function Button({ look = 'line', busy = false, icon, children, className,
       type="button"
       disabled={disabled || busy}
       aria-busy={busy || undefined}
+      data-ui="button"
+      data-look={look}
       className={cx(
         'inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors duration-100 select-none',
         LOOKS[look],
@@ -100,6 +102,8 @@ export function Select<T extends string>({
     <BaseSelect.Root items={options} value={value} onValueChange={(next) => next !== null && onChange(next as T)}>
       <BaseSelect.Trigger
         id={id}
+        data-ui={quiet ? undefined : 'button'}
+        data-look="line"
         aria-label={label}
         className={cx(
           'inline-flex h-8 items-center justify-between gap-2 rounded-md px-3 text-sm whitespace-nowrap select-none data-popup-open:bg-raise',
@@ -114,7 +118,10 @@ export function Select<T extends string>({
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner align="start" sideOffset={6} alignItemWithTrigger={false} className="z-50 outline-hidden">
-          <BaseSelect.Popup className="max-h-(--available-height) min-w-(--anchor-width) origin-(--transform-origin) overflow-y-auto rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0">
+          <BaseSelect.Popup
+            data-ui="sheet"
+            className="max-h-(--available-height) min-w-(--anchor-width) origin-(--transform-origin) overflow-y-auto rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
+          >
             <BaseSelect.List>
               {options.map((option) => (
                 <BaseSelect.Item
@@ -151,7 +158,7 @@ export function Segments<T extends string>({
   label: string
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex h-8 items-center rounded-md border border-edge p-0.5">
+    <div role="group" aria-label={label} data-ui="segments" className="inline-flex h-8 items-center rounded-md border border-edge p-0.5">
       {options.map((option) => (
         <button
           key={option.value}
@@ -259,6 +266,7 @@ export function SearchField({
       <SearchIcon size={14} className="pointer-events-none absolute left-2.5 text-faint" />
       <input
         type="search"
+        data-ui="field"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         placeholder={placeholder}
@@ -295,6 +303,7 @@ export function Switch({
 }) {
   return (
     <BaseSwitch.Root
+      data-ui="switch"
       id={id}
       checked={checked}
       onCheckedChange={onChange}
@@ -385,16 +394,18 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
     <input
       spellCheck={false}
       autoComplete="off"
+      data-ui="field"
       className={cx(INPUT, 'pr-3', lacks(className, 'h-') && 'h-9', lacks(className, 'w-') && 'w-full', className)}
       {...props}
     />
   )
 }
 
-export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Textarea({ className, ...props }: ComponentProps<'textarea'>) {
   return (
     <textarea
       spellCheck={false}
+      data-ui="field"
       className={cx(INPUT, 'block w-full resize-y py-2 pr-3 leading-5', lacks(className, 'min-h-') && 'min-h-20', className)}
       {...props}
     />
@@ -410,6 +421,7 @@ export function SecretInput({ stored, className, ...props }: InputHTMLAttributes
         autoComplete="new-password"
         type={shown ? 'text' : 'password'}
         placeholder={stored ? t`Gespeichert, zum Ändern neu eingeben` : undefined}
+        data-ui="field"
         className={cx(INPUT, 'h-9 w-full pr-10', className)}
         {...props}
       />

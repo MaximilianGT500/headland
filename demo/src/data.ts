@@ -20,6 +20,7 @@ export let recording: Recording
 interface Shelf {
   recorded?: string
   catalog?: Record<string, string>
+  pictures?: Record<string, string>
 }
 export const shelf = globalThis as Shelf
 
@@ -37,6 +38,7 @@ export async function loadRecording(language: Language) {
   await loadScript(`data/${language === 'de' ? 'de' : 'en'}.js`)
   recording = JSON.parse(shelf.recorded!) as Recording
   delete shelf.recorded
+  if (location.protocol === 'file:') await loadScript('data/pictures.js')
   return recording
 }
 
@@ -46,6 +48,7 @@ export function keyOf(path: string, query: URLSearchParams): string {
   return `${path}${sorted.size > 0 ? `?${sorted}` : ''}`
 }
 
+export const addressOf = (name: string) => shelf.pictures?.[name] ?? `data/${name}`
 export const replyOf = <T>(key: string) => recording.replies[key] as T
 export const servers = () => replyOf<Server[]>('servers')
 export const serverOf = (id: string) => servers().find((server) => server.id === id)!
