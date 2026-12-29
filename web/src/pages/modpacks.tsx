@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { SOFTWARE_INFO, type Software } from '@shared/software.ts'
+import type { Software } from '@shared/software.ts'
 import type { GameVersion, Hit, PackPreview, Release } from '@shared/types.ts'
 import { has } from '../app/nav.ts'
 import { Creators, useMe } from '../app/session.tsx'

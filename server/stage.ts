@@ -1,5 +1,17 @@
 import { SOFTWARE_INFO, compareVersions } from '../shared/software.ts'
-import { announceCommands, type Announcement, BAR, clean, componentOf, HEX_SINCE, STAGE_SINCE } from '../shared/stage.ts'
+import {
+  announceCommands,
+  type Announcement,
+  BAR,
+  clean,
+  componentOf,
+  HEX_SINCE,
+  setCommands,
+  type Setting,
+  SILENT_ANSWER,
+  SILENT_SINCE,
+  STAGE_SINCE,
+} from '../shared/stage.ts'
 import { m } from '../shared/speech.ts'
 import { Refusal } from './errors.ts'
 import type { History } from './history.ts'
@@ -9,16 +21,20 @@ export type Stage = ReturnType<typeof createStage>
 
 export const PLAYER_NAME = /^[.*]?\w{1,16}$/
 const PANEL = '#9aa4b2'
-const NOISE =
-  /^(?:Created custom bossbar|Removed custom bossbar|Custom bossbar |Nothing changed\. That bossbar|Showing new (?:title|subtitle|actionbar)|Changed title display times)/
+const DISCORD = '#7c87f8'
+const NOISE = new RegExp(
+  `^(?:Created custom bossbar|Removed custom bossbar|Custom bossbar |No bossbar exists|Nothing changed\\. (?:That's already the|The bossbar is|Those players are)|Showing new (?:title|subtitle|actionbar)|Changed title display times)|${SILENT_ANSWER.source}`,
+)
 
 export function createStage({ servers, history }: { servers: Servers; history: History }) {
   const bars = new Map<string, NodeJS.Timeout>()
+  const claimed = new Set<string>()
   const knows = ({ stored }: Unit, since: string) =>
     stored.software === 'custom' || stored.version === '' || compareVersions(stored.version, since) >= 0
 
   const quietly = (server: string, commands: string[]) =>
     void servers.ask(server, commands, NOISE, commands.length, 1500).catch(() => undefined)
+  const settings = (unit: Unit, list: Setting[]) => setCommands(list, knows(unit, SILENT_SINCE))
 
   const ready = (server: string) => {
     const unit = servers.need(server)
@@ -38,8 +54,9 @@ export function createStage({ servers, history }: { servers: Servers; history: H
     const end = Date.now() + seconds * 1000
     const timer = setInterval(() => {
       const left = Math.ceil((end - Date.now()) / 1000)
-      if (servers.units.get(server)?.state !== 'running') return lower(server, false)
-      if (left > 0) return quietly(server, [`bossbar set ${BAR} value ${left}`])
+      const unit = servers.units.get(server)
+      if (unit?.state !== 'running') return lower(server, false)
+      if (left > 0) return quietly(server, settings(unit, [{ bar: BAR, value: left }]))
       lower(server)
       ended()
     }, 1000)
@@ -71,10 +88,27 @@ export function createStage({ servers, history }: { servers: Servers; history: H
       )
       history.write(server, 'chat', `[Panel] ${name}`, message)
     },
+    bridge(server: string, name: string, text: string) {
+      const unit = ready(server)
+      const exact = knows(unit, HEX_SINCE)
+      const message = clean(text)
+      servers.send(
+        server,
+        `tellraw @a ${componentOf([
+          { text: '[Discord] ', color: exact ? DISCORD : 'blue' },
+          { text: `${clean(name)}: `, color: exact ? PANEL : 'gray' },
+          { text: message, color: 'white' },
+        ])}`,
+      )
+      history.write(server, 'chat', `[Discord] ${name}`, message)
+    },
     whisper(server: string, to: string, text: string, color = 'yellow') {
       for (const line of text.split('\n')) servers.send(server, `tellraw ${to} ${componentOf([{ text: clean(line), color }])}`)
     },
     ready,
+    settings,
+    claim: (server: string, on: boolean) => void (on ? claimed.add(server) : claimed.delete(server)),
+    claimed: (server: string) => claimed.has(server),
     close: () => bars.forEach((timer) => clearInterval(timer)),
   }
 }

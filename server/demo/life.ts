@@ -181,6 +181,14 @@ export function createLife(): Play & { close: () => void } {
         )
         state.timers.add(timer)
       }
+      const contest = ['hl.way', 'hl.contest']
+        .map((id) => container.objectives.get(id))
+        .find((entry) => entry && entry.criterion !== 'dummy')
+      if (contest && container.online.size > 0 && Math.random() < 0.22) {
+        const name = [...container.online][Math.floor(Math.random() * container.online.size)]!
+        const more = contest.criterion.endsWith('_cm') ? 400 + Math.round(Math.random() * 1800) : 1
+        contest.values.set(name, (contest.values.get(name) ?? 0) + more)
+      }
       if (now > state.next && !isProxy(container, stage)) {
         state.next = now + 5000 + Math.random() * 14_000
         happen(container, state, stage)

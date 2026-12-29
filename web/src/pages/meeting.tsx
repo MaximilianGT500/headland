@@ -1,16 +1,17 @@
 import { CalendarPlus, Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { type DateWish, type Meeting, type MeetingDate, nextOf, type PublicPage, slugOf } from '@shared/meeting.ts'
+import { type DateWish, type Meeting, type MeetingDate, nextOf, NO_PAGE, PACK_FOLDERS, type PublicPage, slugOf } from '@shared/meeting.ts'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import type { Server, ServerDetail } from '@shared/types.ts'
 import { ServerPage } from '../app/server.tsx'
+import { HabitSettings, Moment, nextEvening } from '../app/when.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { ago, dateTime } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { useFilters } from '../lib/search.ts'
 import { settingsOf, useSettings } from '../lib/settings.ts'
-import { Button, CopyButton, Field, Input, Select, Switch, Textarea } from '../ui/controls.tsx'
+import { Button, Checkbox, CopyButton, Field, Input, Select, Switch, Textarea } from '../ui/controls.tsx'
 import { Empty, Loaded, SaveBar, Section, Setting, Tabs } from '../ui/layout.tsx'
 import { StatusMark } from '../ui/marks.tsx'
 import { complain, complainOutsideFields, Confirm, Dialog, notify } from '../ui/overlay.tsx'
@@ -20,25 +21,14 @@ const LENGTHS = [60, 120, 180, 240, 360, 1440, 2880].map((minutes) => ({
   label: minutes < 1440 ? (minutes === 60 ? t`1 Stunde` : t`${minutes / 60} Stunden`) : minutes === 1440 ? t`Den ganzen Tag` : t`Zwei Tage`,
 }))
 
-const local = (at: number) => {
-  const date = new Date(at)
-  const two = (value: number) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`
-}
-const nextEvening = () => {
-  const date = new Date()
-  if (date.getHours() >= 19) date.setDate(date.getDate() + 1)
-  return date.setHours(20, 0, 0, 0)
-}
-
 function DateDialog({ server, date, onClose }: { server: string; date: MeetingDate | null; onClose: () => void }) {
   const [wish, setWish] = useState<DateWish>(
-    date ?? { title: '', text: '', at: nextEvening(), minutes: 120, weekly: false, remind: true, wake: false },
+    date ?? { title: '', text: '', at: nextEvening(), minutes: 120, weekly: false, remind: true, wake: false, game: null },
   )
   const area = `servers/${server}/meeting`
   const save = useSend(() => {
-    const { title, text, at, minutes, weekly, remind, wake } = wish
-    const body = { title, text, at, minutes, weekly, remind, wake }
+    const { title, text, at, minutes, weekly, remind, wake, game } = wish
+    const body = { title, text, at, minutes, weekly, remind, wake, game }
     return date ? send('PUT', `${area}/dates/${date.id}`, body) : send('POST', `${area}/dates`, body)
   }, [area])
   const problems = fieldsOf(save.error)
@@ -64,15 +54,7 @@ function DateDialog({ server, date, onClose }: { server: string; date: MeetingDa
         </Field>
         <div className="grid gap-5 sm:grid-cols-2">
           <Field label={t`Wann`} error={problems.at ?? null}>
-            {(id) => (
-              <Input
-                id={id}
-                type="datetime-local"
-                value={local(wish.at)}
-                onChange={(event) => event.target.value && set({ at: new Date(event.target.value).getTime() })}
-                className="num"
-              />
-            )}
+            {(id) => <Moment id={id} value={wish.at} onChange={(at) => set({ at })} />}
           </Field>
           <Field label={t`Wie lange`} error={problems.minutes ?? null}>
             {(id) => (
@@ -94,17 +76,10 @@ function DateDialog({ server, date, onClose }: { server: string; date: MeetingDa
         <Field label={t`Worum geht es`} error={problems.text ?? null}>
           {(id) => <Textarea id={id} rows={3} maxLength={1000} value={wish.text} onChange={(event) => set({ text: event.target.value })} />}
         </Field>
-        <div className="border-t border-line">
-          <Setting title={t`Jede Woche`} hint={t`Immer am selben Tag zur selben Zeit`}>
-            {(id) => <Switch id={id} label={t`Jede Woche`} checked={wish.weekly} onChange={(weekly) => set({ weekly })} />}
-          </Setting>
-          <Setting title={t`Vorher erinnern`} hint={t`Eine Stunde und 15 Minuten vorher im Chat, zu Beginn groß im Bild`}>
-            {(id) => <Switch id={id} label={t`Vorher erinnern`} checked={wish.remind} onChange={(remind) => set({ remind })} />}
-          </Setting>
-          <Setting title={t`Server dafür starten`} hint={t`Zehn Minuten vorher, falls er aus ist oder schläft`}>
-            {(id) => <Switch id={id} label={t`Server dafür starten`} checked={wish.wake} onChange={(wake) => set({ wake })} />}
-          </Setting>
-        </div>
+        <HabitSettings wish={wish} onChange={set} />
+        {wish.game && (
+          <p className="text-sm text-soft">{t`Hier beginnt ein Wettbewerb. Disziplin und Preise änderst du in der Spielleitung unter Wettbewerbe.`}</p>
+        )}
         <div className="flex justify-end">
           <Button type="submit" look="solid" busy={save.isPending}>
             {date ? t`Speichern` : t`Eintragen`}
@@ -136,6 +111,7 @@ function Dates({ server, meeting }: { server: ServerDetail; meeting: Meeting }) 
         <span className="flex flex-wrap gap-x-4 text-xs text-faint">
           {date.weekly && <span>{t`Jede Woche`}</span>}
           {date.wake && <span>{t`Startet den Server`}</span>}
+          {date.game && <span>{t`Mit Wettbewerb`}</span>}
         </span>
       </span>
       {manage && (
@@ -264,7 +240,7 @@ function Requests({ server, meeting }: { server: ServerDetail; meeting: Meeting 
 }
 
 function PublicSettings({ server }: { server: ServerDetail }) {
-  const stored = settingsOf(server).page
+  const stored = { ...NO_PAGE, ...settingsOf(server).page }
   const [draft, setDraft] = useState<PublicPage | null>(null)
   const others = useApi<Server[]>('servers').data ?? []
   const save = useSettings(server)
@@ -332,6 +308,43 @@ function PublicSettings({ server }: { server: ServerDetail }) {
             {page.map && (
               <Setting title={t`Orte auf der Karte`} hint={t`Alle Orte, die ihr auf der Karte gemerkt habt`}>
                 {(id) => <Switch id={id} label={t`Orte auf der Karte`} checked={page.places} onChange={(places) => set({ places })} />}
+              </Setting>
+            )}
+          </>
+        )}
+        {SOFTWARE_INFO[server.software].content === 'mod' && (
+          <>
+            <Setting
+              title={t`Modpack für Mitspieler`}
+              hint={
+                server.packInfo?.project
+                  ? t`Zeigt, mit welchem Modpack und in welcher Version dieser Server läuft.`
+                  : t`Headland packt die Mods dieses Servers für deine Mitspieler zusammen. Ändert sich etwas, steht unter demselben Link die neue Fassung.`
+              }
+            >
+              {(id) => <Switch id={id} label={t`Modpack für Mitspieler`} checked={page.pack} onChange={(pack) => set({ pack })} />}
+            </Setting>
+            {page.pack && !server.packInfo?.project && (
+              <Setting
+                title={t`Ordner mitnehmen`}
+                hint={t`Jeder kann die Datei laden. Nimm config nur mit, wenn darin keine Passwörter stehen. Mods, die es bei Modrinth nicht gibt, liegen selbst im Paket. Prüf, ob ihre Lizenz das erlaubt.`}
+              >
+                {() => (
+                  <div className="grid gap-2.5">
+                    {PACK_FOLDERS.map((folder) => (
+                      <label key={folder} className="flex cursor-pointer items-center justify-end gap-2.5 font-mono text-xs">
+                        {folder}
+                        <Checkbox
+                          label={folder}
+                          checked={page.packFolders.includes(folder)}
+                          onChange={(on) =>
+                            set({ packFolders: on ? [...page.packFolders, folder] : page.packFolders.filter((entry) => entry !== folder) })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
               </Setting>
             )}
           </>

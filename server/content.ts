@@ -3,7 +3,7 @@ import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { SOFTWARE_INFO, type ContentKind } from '../shared/software.ts'
 import { inner, m } from '../shared/speech.ts'
-import type { ContentFile, ContentState, ReadyFile, Side, Source } from '../shared/types.ts'
+import type { ConfigFile, ContentFile, ContentState, ReadyFile, Side, Source } from '../shared/types.ts'
 import type { Backups } from './backups.ts'
 import type { Database } from './db.ts'
 import type { Swap } from './detective.ts'
@@ -16,6 +16,7 @@ import type { FullRelease, Market, ProjectInfo } from './market.ts'
 import type { Pool } from './pool.ts'
 import { readProperties } from './properties.ts'
 import type { Servers, Unit } from './servers.ts'
+import { configsOf } from './tuning.ts'
 import { inParallel, type Web } from './web.ts'
 import type { Worlds } from './worlds.ts'
 
@@ -327,7 +328,16 @@ export function createContent(tools: {
     throw missing(m`Diese Datei`)
   }
 
+  const configs = async (server: string, path: string): Promise<ConfigFile[]> => {
+    const { root, kind } = placeOf(server)
+    const file = (await scan(server)).find((entry) => entry.path === path)
+    if (!file) throw missing(m`Diese Datei`)
+    const { id, name } = file.known.jar
+    return configsOf(root, kind, [...new Set([id, name].filter((entry) => entry !== null))])
+  }
+
   return {
+    configs,
     list,
     async checkUpdates(server: string) {
       const { unit, loaders } = placeOf(server)

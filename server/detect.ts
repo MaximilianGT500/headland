@@ -18,8 +18,6 @@ export interface Detected {
 export const guessJava = (version: string) =>
   atLeast(version, '26.1') ? 25 : atLeast(version, '1.20.5') ? 21 : atLeast(version, '1.17') ? 17 : 8
 
-const byAge = (a: string, b: string) => compareVersions(a, b) || compareVersions(a.split('-')[1] ?? '', b.split('-')[1] ?? '')
-
 export async function flatten(folder: string) {
   const entries = await readdir(folder, { withFileTypes: true })
   const [only] = entries

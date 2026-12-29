@@ -1,7 +1,9 @@
 import ssh from 'ssh2'
 import { z, type ZodError } from 'zod'
 import { AI_KINDS } from '../shared/ai.ts'
-import { type DateWish, NO_PAGE } from '../shared/meeting.ts'
+import { type ContestWish, type Game, GAME_IDS, GAMES, PLACES } from '../shared/contests.ts'
+import type { DiscordWish } from '../shared/discord.ts'
+import { type DateWish, NO_PAGE, PACK_FOLDERS } from '../shared/meeting.ts'
 import { type Gift, LEVELS_OF, MOST_GIVEN, NO_SCORES, SCORE_IDS, TIMES, WEATHERS, type DayTime } from '../shared/gifts.ts'
 import { type Announcement, BARS, MOST_COLORS, WAY_IDS } from '../shared/stage.ts'
 import { DOOR_IDS, FACE_IDS, FORM_IDS, SCENE_IDS, THEME_IDS } from '../shared/look.ts'
@@ -282,7 +284,8 @@ export const everywhereInput = z.object({
   reason: z.string().max(200).default(''),
   until: z.number().int().nullable().default(null),
 })
-export const commandInput = z.object({ text: line })
+export const commandInput = z.object({ text: line, echo: z.boolean().default(false) })
+export const bridgeInput = z.object({ name: z.string().trim().min(1).max(40), text: line })
 export const propertiesInput = z.record(z.string().regex(/^[\w.-]{1,80}$/), z.string().max(4000))
 export const ruleInput = z.object({ name: z.string(), value: z.string() })
 export const sayInput = z.object({ text: line, servers: z.array(z.string()).max(200) })
@@ -453,6 +456,8 @@ export const settingsInput = z.object({
       places: z.boolean(),
       requests: z.boolean(),
       question: z.string().trim().max(200),
+      pack: z.boolean().default(false),
+      packFolders: z.array(z.enum(PACK_FOLDERS)).max(PACK_FOLDERS.length).default([]),
     })
     .refine(({ on, slug }) => !on || slug !== '', { message: m`Gib der Seite eine Adresse`, path: ['slug'] })
     .default(NO_PAGE),
@@ -554,6 +559,28 @@ export const borderInput = z.object({
     .min(16, m`Mindestens 16 Blöcke`)
     .max(59_999_968, m`Höchstens 59.999.968 Blöcke`),
 })
+const kitRef = z.string().regex(/^(?:[a-z0-9]{6,20})?$/)
+const gameInput = z
+  .object({
+    kind: z.enum(GAME_IDS),
+    what: z
+      .string()
+      .trim()
+      .max(100)
+      .regex(/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$|^$/, m`Das ist kein Name aus dem Spiel`),
+    prizes: z.array(kitRef).max(PLACES),
+    everyone: kitRef,
+  })
+  .refine(({ kind, what }) => !GAMES[kind].needs || what !== '', { path: ['what'], error: m`Such etwas aus` }) satisfies z.ZodType<Game>
+export const contestInput = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, m`Trag einen Namen ein`)
+    .max(30, m`Höchstens 30 Zeichen`),
+  minutes: z.number().int().min(1).max(1440),
+  game: gameInput,
+}) satisfies z.ZodType<ContestWish>
 export const dateInput = z.object({
   title: z
     .string()
@@ -574,6 +601,7 @@ export const dateInput = z.object({
   weekly: z.boolean(),
   remind: z.boolean(),
   wake: z.boolean(),
+  game: gameInput.nullable().default(null),
 }) satisfies z.ZodType<DateWish>
 export const requestInput = z.object({
   name: playerName,
@@ -739,6 +767,22 @@ export const networkInput = z.object({
   first: z.string().nullable(),
   far: z.custom<FarMember[]>(Array.isArray).default([]),
 })
+const snowflake = z.string().regex(/^\d{15,22}$/, m`Hier fehlt etwas`)
+export const discordInput = z.object({
+  token: z
+    .string()
+    .trim()
+    .regex(/^[\w-]{20,40}\.[\w-]{5,10}\.[\w-]{25,60}$/, m`So sieht kein Bot-Token aus. Er hat drei Teile mit Punkten dazwischen.`),
+})
+export const discordLinkInput = z.object({
+  guild: snowflake,
+  channel: snowflake,
+  chat: z.boolean(),
+  events: eventIds,
+  board: z.union([z.literal(''), snowflake]),
+  crew: z.array(snowflake).max(20),
+  chiefs: z.array(snowflake).max(20),
+}) satisfies z.ZodType<DiscordWish>
 export const hookInput = z
   .object({
     name,

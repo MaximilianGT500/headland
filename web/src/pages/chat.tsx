@@ -1,10 +1,11 @@
 import { Plus, Send, Trash2 } from 'lucide-react'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { may } from '@shared/rights.ts'
 import type { Announcement, ChatReply, Poll } from '@shared/stage.ts'
 import type { EventKind, GameEvent, PollsState, ServerDetail } from '@shared/types.ts'
 import { AnnounceFields, FRESH_CALL } from '../app/announce.tsx'
 import { ServerPage } from '../app/server.tsx'
+import { Left } from '../app/when.tsx'
 import { fieldsOf, send, useApi, usePages, useSend } from '../lib/api.ts'
 import { ago, date, percent, plural, time } from '../lib/format.ts'
 import { rich, say, t } from '../lib/i18n.ts'
@@ -198,16 +199,6 @@ function Result({ poll }: { poll: Poll }) {
       })}
     </ul>
   )
-}
-
-function Left({ until }: { until: number }) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  const seconds = Math.max(0, Math.round((until - now) / 1000))
-  return <span className="num">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`}</span>
 }
 
 function Polls({ server }: { server: ServerDetail }) {

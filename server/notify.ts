@@ -92,13 +92,21 @@ export function createNotify({
     )
   }
 
-  const tell = (event: NotifyEvent, unit: Unit | null, title: Text, text: Text = '', player: string | null = null) => {
+  const tell = (
+    event: NotifyEvent,
+    unit: Unit | null,
+    title: Text,
+    text: Text = '',
+    player: string | null = null,
+    ref: string | null = null,
+  ) => {
     const message = { event, title: inOwn(title), text: inOwn(text), player }
     const server = unit ? { id: unit.stored.id, name: unit.stored.name } : null
     for (const hook of hooks)
       if (hook.events.includes(event) && (hook.servers.length === 0 || !server || hook.servers.includes(server.id)))
         enqueue(hook, { ...message, server })
-    const told: Told = { event, server, title: message.title, text: message.text }
+    const face = (player && unit?.online.get(player)?.uuid) || null
+    const told: Told = { event, server, title: message.title, text: message.text, player, face, ref }
     listener(told)
     live.publish('told', told)
   }
@@ -120,6 +128,8 @@ export function createNotify({
     tell('leave', unit, m`${player} ist weg`, m`${unit.online.size} von ${unit.slots} online`, player),
   )
   servers.bus.on('chatted', (unit, player, text) => tell('chat', unit, m`${player}`, m`${text}`, player))
+  servers.bus.on('died', (unit, player, text) => tell('death', unit, m`${player} ${text}`, '', player))
+  servers.bus.on('achieved', (unit, player, feat) => tell('feat', unit, m`${player} hat „${feat}“ geschafft`, '', player))
   backups.onResult((unit, problem, backup) => {
     if (problem) tell('backup', unit, m`Backup von ${unit.stored.name} ist gescheitert`, problem)
     else if (backup && backup.reason !== 'restore') tell('backup', unit, m`Backup von ${unit.stored.name} ist fertig`)
@@ -142,7 +152,6 @@ export function createNotify({
     }
   }
 
-  const place = () => db.readSetting<string>('name')
   const timer = setInterval(() => {
     if (!hooks.some(({ events }) => events.includes('resources'))) return
     for (const unit of servers.units.values()) {
@@ -189,7 +198,7 @@ export function createNotify({
     lateBackup,
     listen: (work: (told: Told) => void) => void (listener = work),
     meet: (unit: Unit, title: Text, text: Text) => tell('date', unit, title, text),
-    wish: (unit: Unit, title: Text, text: Text) => tell('request', unit, title, text),
+    wish: (unit: Unit, title: Text, text: Text, ref: string) => tell('request', unit, title, text, null, ref),
     weekly: (unit: Unit, title: Text, text: Text) => tell('weekly', unit, title, text),
     list: () => hooks.map(show),
     all: () => hooks,

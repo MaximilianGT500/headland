@@ -130,7 +130,7 @@ export function createRecords({
     }
   }
   servers.bus.on('joined', (unit, player) => {
-    if (PLAYER_NAME.test(player)) setTimeout(() => deliver(unit, player), 4000).unref()
+    if (PLAYER_NAME.test(player)) servers.later(4000, () => deliver(unit, player))
   })
   servers.bus.on('chatted', (unit, player, said) => {
     const { id, settings } = unit.stored
@@ -158,7 +158,7 @@ export function createRecords({
       servers.need(server)
       return db
         .all<Row>(
-          'SELECT id, kind, text, by_name, at, until FROM remarks WHERE server_id = ? AND uuid = ? ORDER BY at DESC, id LIMIT ?',
+          'SELECT id, kind, text, by_name, at, until FROM remarks WHERE server_id = ? AND uuid = ? ORDER BY at DESC, rowid DESC LIMIT ?',
           server,
           uuid,
           MOST,

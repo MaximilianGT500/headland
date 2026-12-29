@@ -136,13 +136,13 @@ docker compose exec headland headland password emi
 Under **Administration › Notifications**, Headland reports to Discord, Telegram, Slack, ntfy or your own address when
 
 - a server starts, stops or crashes,
-- somebody comes, goes or writes in the chat,
+- somebody comes, goes, dies, completes an advancement or writes in the chat,
 - a backup is finished or has failed,
 - CPU, memory or disk space run short,
 - an [event](servers.md#meeting-point-and-public-page) is coming up or somebody wants to join in,
 - a week is over: on Mondays at nine, who played for how long and whether the server crashed.
 
-On Discord, a status message also keeps track of which servers are on and who is playing. Your own address gets every event as JSON by `POST`. The header `x-headland-signature` contains the signature with HMAC-SHA256, so that your program can check whether the message is genuine.
+On Discord, a status message also keeps track of which servers are on and who is playing. If the chat should go the other way too, connect a [bot of your own](administration.md#discord). Your own address gets every event as JSON by `POST`. The header `x-headland-signature` contains the signature with HMAC-SHA256, so that your program can check whether the message is genuine.
 
 ### On your phone and computer
 
@@ -228,6 +228,8 @@ Everything is in the `data` folder next to `compose.yaml`:
 | Events and decided requests                 | 60 days afterwards                   |
 | Devices for notifications                   | until you turn them off              |
 | Polls                                       | the last 20 per server               |
+| Contests                                    | the last 40 per server               |
+| Bot token and connected channels on Discord | until you disconnect them            |
 | Activity log                                | one year                             |
 | Conversations with the AI                   | 12 hours, only in memory             |
 | How often the AI was asked, per person      | 90 days                              |
@@ -247,11 +249,12 @@ Headland sends no usage data to us or anyone else. It only connects to the outsi
 | GitHub, project `misode/mcmeta`                            | Names of items, biomes and advancements, commands to complete           |
 | Discord, GitHub, Google or your sign-in service            | Only if you set it up under **Administration › Sign-in**                |
 | mclo.gs                                                    | Only if you share a log                                                 |
+| Discord, for the bot                                       | Only if you connect it under **Administration › Discord**               |
 | The provider of your AI                                    | Only if you connect one under **Administration › AI** and somebody asks |
 | Discord, Telegram, Slack, ntfy, your S3 storage or machine | Only if you set it up                                                   |
 | Google, Mozilla, Apple, Microsoft                          | Only if you turn on notifications on a device, encrypted                |
 
-The browser loads everything from Headland itself, including fonts and pictures.
+The browser loads everything from Headland itself, including fonts and pictures. The heads of the players next to their messages in the Discord channel are fetched by Discord from mc-heads.net.
 
 ## Removing
 

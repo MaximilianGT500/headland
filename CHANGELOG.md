@@ -2,6 +2,28 @@
 
 Alle wichtigen Änderungen an Headland stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.5.0 (2026-12-29)
+
+Deine Server kommen nach Discord, im Spiel gibt es Wettbewerbe mit Preisen, und Plugins stellst du in einem Formular ein statt in einer Textdatei.
+
+### Neu
+
+- **Discord-Bot**: Der Chat läuft in beide Richtungen, eine Nachricht im Kanal zeigt immer, wer spielt, und mit `/status`, `/start` oder `/befehl` bedient ihr den Server von dort. Wer das darf, bestimmen die Rollen, die du aussuchst. Anfragen zum Mitspielen nimmst du mit einem Knopf an. [So geht es](docs/verwaltung.md#discord)
+- **Wettbewerbe**: Wettfischen, Monsterjagd, Bootsrennen und elf weitere Disziplinen. Der Stand steht rechts im Spiel, am Ende verteilt Headland die Preise. Sofort oder an einem Termin, auch jede Woche. [Mehr dazu](docs/server.md#wettbewerbe)
+- **Einstellungen als Formular**: Schalter, Zahlen und Listen für Plugins und Mods, mit den Erklärungen aus der Datei. Das geht mit YAML, TOML, JSON, HOCON, `.properties` und `.cfg`, und Kommentare bleiben stehen. [Mehr dazu](docs/server.md#einstellungen-als-formular)
+- **Modpack für Mitspieler**: Die öffentliche Seite bietet die Mods an, die man zum Mitspielen braucht, immer in der Fassung, mit der der Server gerade läuft
+- **Sprachchat**: Simple Voice Chat mit einem Klick, samt eigenem Port. [So geht es](docs/server.md#sprachchat)
+- **Meldungen**, wenn jemand stirbt oder einen Fortschritt schafft, für jeden Kanal unter **Benachrichtigungen**
+
+### Geändert
+
+- Anzeigetafel und Balken stellt Headland jetzt so, dass Operatoren im Chat nichts davon mitlesen. Das geht ab Minecraft 1.15
+
+### Behoben
+
+- Wöchentliche Termine bleiben im Kalender auch nach der Zeitumstellung bei ihrer Uhrzeit
+- Blöcke, die es nicht als Gegenstand gibt, heißen jetzt auch wie im Spiel
+
 ## 0.4.0 (2026-12-29)
 
 Die Karte wird zur Zeitmaschine, du leitest das Spiel aus dem Browser, und deine Spieler bekommen eine eigene Seite. Startet ein Server nicht, findet Headland den Mod, der schuld ist.

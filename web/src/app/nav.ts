@@ -37,6 +37,7 @@ const ADMIN_PAGES: { path: string; title: string; right: Right | 'admin' | null 
   { path: '/aussehen', title: t`Aussehen`, right: 'look' },
   { path: '/hinweise', title: t`Hinweise`, right: 'look' },
   { path: '/melden', title: t`Benachrichtigungen`, right: 'settings' },
+  { path: '/discord', title: 'Discord', right: 'settings' },
   { path: '/ki', title: t`KI`, right: 'settings' },
   { path: '/fernsicherung', title: t`Fernsicherung`, right: 'settings' },
   { path: '/protokoll', title: t`Protokoll`, right: 'audit' },

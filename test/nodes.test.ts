@@ -4,10 +4,15 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { WebSocket } from 'ws'
+import { BOT_TOKEN } from '../server/demo/discord.ts'
+import { zipOf } from '../server/demo/services.ts'
+import type { Contests } from '../shared/contests.ts'
+import type { DiscordInfo } from '../shared/discord.ts'
 import { type Meeting, NO_PAGE, type PublicView } from '../shared/meeting.ts'
 import type {
   AuditEntry,
   Backup,
+  ConfigFile,
   ConsoleLine,
   GameEvent,
   Host,
@@ -280,6 +285,75 @@ test('die öffentliche Seite und die Meldungen aufs Handy gibt es auch für Serv
     remind: true,
     wake: false,
   })
+})
+
+test('Wettbewerb, Einstellungen und Modpack gehen auch auf einem Node', async () => {
+  const area = `servers/${far}`
+  await main.emi.post(`${area}/contests`, { title: 'Wettlauf', minutes: 5, game: { kind: 'jump', what: '', prizes: [], everyone: '' } })
+  assert.equal((await main.emi.get<Contests>(`${area}/contests`)).running?.title, 'Wettlauf')
+  assert.equal((await main.visitor().get<PublicView>('public/fern')).contest?.kind, 'jump')
+  await main.emi.post(`${area}/contests/stop`, { on: true })
+  assert.equal((await main.emi.get<Contests>(`${area}/contests`)).past.length, 1)
+
+  const mods = await farServer({ name: 'Mods', software: 'fabric' })
+  const folder = node.folderOf(mods)
+  await mkdir(join(folder, 'mods'), { recursive: true })
+  await mkdir(join(folder, 'config'), { recursive: true })
+  await writeFile(
+    join(folder, 'mods/kran.jar'),
+    await zipOf([{ name: 'fabric.mod.json', from: Buffer.from('{"schemaVersion":1,"id":"kran","version":"1"}') }]),
+  )
+  await writeFile(join(folder, 'config/kran.toml'), 'an = true\n')
+  const configs = await main.emi.get<ConfigFile[]>(`servers/${mods}/content/configs?path=mods/kran.jar`)
+  assert.deepEqual(
+    configs.map(({ path }) => path),
+    ['config/kran.toml'],
+  )
+  const { settings } = await main.emi.get<ServerDetail>(`servers/${mods}`)
+  await main.emi.call('PUT', `servers/${mods}`, { ...settings, page: { ...NO_PAGE, on: true, slug: 'mods', pack: true } })
+  const pack = await until(async () => {
+    const answer = await main.visitor().raw('GET', 'public/mods/modpack.mrpack')
+    return answer.status === 200 && answer
+  }, 'das Modpack')
+  assert.equal((await pack.arrayBuffer()).byteLength, Number(pack.headers.get('content-length')))
+  await main.emi.call('DELETE', `servers/${mods}`)
+})
+
+test('Discord erreicht auch Server auf einem Node', async () => {
+  const { discord } = globalThis.fetch === main.services.fetch ? main.services : node.services
+  Object.assign(main.panel.discord!.pace, { haste: 40 })
+  const guild = discord.guild('Freunde', { roles: ['Helfer'] })
+  const channel = discord.channel(guild, 'minecraft')
+  const emily = discord.person(guild, 'Emily', ['Helfer'])
+  await main.emi.call('PUT', 'discord', { token: BOT_TOKEN })
+  await until(async () => (await main.emi.get<DiscordInfo>('discord')).guilds.length > 0, 'die Verbindung')
+  await main.emi.call('PUT', `discord/links/${far}`, {
+    guild: guild.id,
+    channel,
+    chat: true,
+    events: ['request'],
+    board: '',
+    crew: [discord.role(guild, 'Helfer')],
+    chiefs: [],
+  })
+  node.panel.servers.send(far, 'testchat Emi Hallo aus dem Keller')
+  const said = await until(() => discord.in(channel).find(({ body }) => body.content === 'Hallo aus dem Keller'), 'die Zeile auf Discord')
+  assert.equal(said.body.username, 'Emi')
+  discord.say(guild, channel, emily, 'Hallo zurück')
+  await until(
+    async () =>
+      (await main.emi.get<GameEvent[]>(`servers/${far}/events`)).some(
+        ({ player, text }) => player === '[Discord] Emily' && german(text) === 'Hallo zurück',
+      ),
+    'die Zeile im Spiel',
+  )
+  await main.visitor().post('public/fern/requests', { name: 'Lotte', text: '' })
+  const card = await until(() => discord.in(channel).find(({ body }) => JSON.stringify(body).includes('Lotte')), 'die Anfrage')
+  await discord.click(guild, emily, card, 'Annehmen')
+  const { requests } = await main.emi.get<Meeting>(`servers/${far}/meeting`)
+  assert.deepEqual([requests[0]!.name, requests[0]!.state, requests[0]!.by], ['Lotte', 'yes', 'Emily (Discord)'])
+  await main.emi.call('DELETE', `servers/${far}/meeting/requests/${requests[0]!.id}`)
+  await main.emi.call('DELETE', 'discord')
 })
 
 test('ohne Verbindung bleibt der Server sichtbar und kommt von selbst zurück', async () => {

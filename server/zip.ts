@@ -7,7 +7,6 @@ import { promisify } from 'node:util'
 import { crc32, createDeflateRaw, createInflateRaw, deflateRaw, inflateRaw } from 'node:zlib'
 import { m } from '../shared/speech.ts'
 import { Refusal } from './errors.ts'
-import { untar } from './tar.ts'
 import { inParallel } from './web.ts'
 
 const inflate = promisify(inflateRaw)

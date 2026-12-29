@@ -33,7 +33,7 @@ const LOADERS: Record<string, Software> = {
   neoforge: 'neoforge',
   'neo-forge': 'neoforge',
 }
-const PACK_LOADER: Partial<Record<Software, string>> = {
+export const PACK_LOADER: Partial<Record<Software, string>> = {
   fabric: 'fabric-loader',
   quilt: 'quilt-loader',
   forge: 'forge',
@@ -402,7 +402,7 @@ export function createPacks(tools: {
       })
     },
 
-    async export(server: string, input: { name: string; number: string; folders: string[] }) {
+    async export(server: string, input: { name: string; number: string; folders: string[] }, players = false) {
       const { stored } = servers.need(server)
       const loaderName = PACK_LOADER[stored.software]
       if (!loaderName)
@@ -411,9 +411,11 @@ export function createPacks(tools: {
           m`Aus einem Server mit ${inner(SOFTWARE_INFO[stored.software].title)} entsteht kein Modpack. Das geht mit Fabric, Quilt, Forge und NeoForge.`,
         )
       const root = servers.folderOf(server)
-      const found = (await content.known(server)).filter(({ name }) => !name.endsWith('.disabled'))
-      await content.identify(server, found)
-      const releases = await market.byHashes(found.map(({ known }) => known.sha1)).catch(() => new Map<string, FullRelease>())
+      const present = (await content.known(server)).filter(({ name }) => !name.endsWith('.disabled'))
+      await content.identify(server, present)
+      const found = players ? present.filter(({ known }) => known.side !== 'server') : present
+      const asked = await market.byHashes(found.map(({ known }) => known.sha1)).catch(() => null)
+      const releases = asked ?? new Map<string, FullRelease>()
       const env = (side: Side) => ({
         client: side === 'server' ? 'unsupported' : 'required',
         server: side === 'client' ? 'unsupported' : 'required',
@@ -445,6 +447,7 @@ export function createPacks(tools: {
         name: `${input.name} ${input.number}.mrpack`,
         body: Readable.from(zipParts(packings())),
         bundled: found.length - listed.length,
+        complete: asked !== null,
       }
     },
 

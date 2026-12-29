@@ -40,12 +40,28 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
     <td>Kits, effects and leaderboards without a single command</td>
   </tr>
   <tr>
-    <td><img src="docs/bilder/en/public-page.webp" alt="Public page of a server with its address, three players and the next events"></td>
+    <td><img src="docs/bilder/en/public-page.webp" alt="Public page of a server with its address, three players and the standings of a fishing contest"></td>
     <td><img src="docs/bilder/en/mods.webp" alt="List of mods, above it the note that one update was left out because the server does not start with it"></td>
   </tr>
   <tr>
     <td>A page for your players, with events and requests for the whitelist</td>
     <td>Test updates in a copy first and find the mod to blame</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/en/contests.webp" alt="A fishing contest with 18 minutes left, Lea is ahead of Emi and Mia, below it the next contest that is planned"></td>
+    <td><img src="docs/bilder/en/form.webp" alt="The config.yml of a plugin as a form, with number fields and the explanations from the file"></td>
+  </tr>
+  <tr>
+    <td>Contests with live standings in the game and prizes at the end</td>
+    <td>Set up plugins and mods in a form instead of YAML</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/en/discord.webp" alt="The Discord bot is connected to a server, below it all commands and who may use them"></td>
+    <td><img src="docs/bilder/en/join.webp" alt="Public page of a server with mods: address, modpack with its version and the voice chat"></td>
+  </tr>
+  <tr>
+    <td>A Discord bot of your own with chat in both directions and commands for your roles</td>
+    <td>Address, modpack and voice chat, everything new players need on one page</td>
   </tr>
   <tr>
     <td><img src="docs/bilder/en/chat.webp" alt="An announcement with a colour gradient, next to it a preview of how it stands large in the middle of the game"></td>
@@ -83,12 +99,13 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 
 - **Servers:** Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity or your own `.jar`. Each runs in its own container with a fixed limit for memory and CPU.
 - **Modpacks:** From the catalogues of Modrinth and CurseForge or from a file. Updates keep what you changed yourself.
-- **Mods and plugins:** Search, install with dependencies, update and switch off. If you like, updates run in a copy of the server first. If it does not start, Headland finds the mod that is to blame. Plus data packs, resource packs and Bedrock players through Geyser.
+- **Mods and plugins:** Search, install with dependencies, update and switch off. If you like, updates run in a copy of the server first. If it does not start, Headland finds the mod that is to blame. You change their settings in a form, and the voice chat is set up with one click. Plus data packs, resource packs and Bedrock players through Geyser.
 - **Map:** In 3D and from above, by day and night, with places, biomes and the world border. Travel through the backups, compare then with now, turn it into a video and find the nearest village.
 - **Worlds:** New worlds, import and export, game rules, reset the Nether and the End. Delete unused chunks or bring back a section from a backup.
 - **Players:** Whitelist, operators and bans, on all servers at once if you like. Inventory, statistics, visits and rankings, plus an earlier state from a backup, rewards for playtime, advancements, timed bans, a record for each person and when it is busiest.
-- **Game master:** Items, effects, weather and time of day without commands, kits to fetch in the chat and leaderboards on the scoreboard.
-- **Meeting point:** Events with reminders in the game, a public page for each server with map and calendar, and requests for the whitelist.
+- **Game master:** Items, effects, weather and time of day without commands, kits to fetch in the chat and leaderboards on the scoreboard. Contests in 14 disciplines, with standings in the game and prizes.
+- **Meeting point:** Events with reminders in the game, a public page for each server with map, calendar and the matching modpack, and requests for the whitelist.
+- **Discord:** A bot of your own that carries the chat in both directions, always shows who is playing and starts or stops the server on command. Your roles decide who may do that.
 - **Chat:** Read along and answer, announcements with colour gradients, polls, your own chat commands and messages for everyone who is away.
 - **Look back:** What happened on the server in a year, with an image to share.
 - **Console:** In real time, with completion for commands, quick commands and a search through old logs. After a crash it says in plain words what went wrong, often with a button to fix it.

@@ -60,6 +60,7 @@ export interface Letter {
 export const MOST_COLORS = 5
 export const HEX_SINCE = '1.16'
 export const STAGE_SINCE = '1.13'
+export const SILENT_SINCE = '1.15'
 
 const parts = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)) as [number, number, number]
 const toHex = (values: number[]) => `#${values.map((value) => Math.round(value).toString(16).padStart(2, '0')).join('')}`
@@ -110,6 +111,26 @@ export const componentOf = (letters: Letter[], { bold = false, italic = false }:
   })
 
 export const BAR = 'headland:ansage'
+
+export type Setting = { player: string; objective: string; value: number } | { bar: string; value: number }
+const ONE = 'headland:zahl'
+export const SILENT_ANSWER = /^(?:Storage headland:zahl has the following contents|eins in storage headland:zahl after scale factor)/
+export function setCommands(settings: Setting[], silent: boolean): string[] {
+  if (settings.length === 0) return []
+  if (!silent)
+    return settings.map((entry) =>
+      'bar' in entry
+        ? `bossbar set ${entry.bar} value ${entry.value}`
+        : `scoreboard players set ${entry.player} ${entry.objective} ${entry.value}`,
+    )
+  return [
+    `execute store success storage ${ONE} eins int 1 run data get storage ${ONE}`,
+    ...settings.map(
+      (entry) =>
+        `execute store result ${'bar' in entry ? `bossbar ${entry.bar} value` : `score ${entry.player} ${entry.objective}`} run data get storage ${ONE} eins ${entry.value}`,
+    ),
+  ]
+}
 
 export function announceCommands(wish: Announcement, target: string, exact: boolean): string[] {
   const paint = (text: string) => componentOf(lettersOf(clean(text), wish.colors, exact), wish)

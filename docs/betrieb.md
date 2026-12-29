@@ -136,13 +136,13 @@ docker compose exec headland headland password emi
 Unter **Verwaltung › Benachrichtigungen** meldet Headland an Discord, Telegram, Slack, ntfy oder eine eigene Adresse, wenn
 
 - ein Server startet, stoppt oder abstürzt,
-- jemand kommt, geht oder etwas im Chat schreibt,
+- jemand kommt, geht, stirbt, einen Fortschritt schafft oder etwas im Chat schreibt,
 - ein Backup fertig oder gescheitert ist,
 - CPU, Arbeitsspeicher oder Speicherplatz knapp werden,
 - ein [Termin](server.md#treffpunkt-und-öffentliche-seite) ansteht oder jemand mitspielen möchte,
 - eine Woche vorbei ist: montags um neun, wer wie lange gespielt hat und ob der Server abgestürzt ist.
 
-Bei Discord hält eine Statusnachricht außerdem laufend fest, welche Server an sind und wer spielt. Eine eigene Adresse bekommt jedes Ereignis als JSON per `POST`. Der Kopf `x-headland-signature` enthält die Unterschrift mit HMAC-SHA256, damit dein Programm prüfen kann, ob die Nachricht echt ist.
+Bei Discord hält eine Statusnachricht außerdem laufend fest, welche Server an sind und wer spielt. Soll der Chat auch in die andere Richtung gehen, verbinde einen [eigenen Bot](verwaltung.md#discord). Eine eigene Adresse bekommt jedes Ereignis als JSON per `POST`. Der Kopf `x-headland-signature` enthält die Unterschrift mit HMAC-SHA256, damit dein Programm prüfen kann, ob die Nachricht echt ist.
 
 ### Auf dem Handy und am Rechner
 
@@ -228,6 +228,8 @@ Alles liegt im Ordner `data` neben der `compose.yaml`:
 | Termine und entschiedene Anfragen           | 60 Tage danach                          |
 | Geräte für Benachrichtigungen               | bis du sie ausschaltest                 |
 | Umfragen                                    | die letzten 20 je Server                |
+| Wettbewerbe                                 | die letzten 40 je Server                |
+| Bot-Token und verbundene Kanäle bei Discord | bis du sie trennst                      |
 | Protokoll der Änderungen                    | ein Jahr                                |
 | Gespräche mit der KI                        | 12 Stunden, nur im Arbeitsspeicher      |
 | Wie oft die KI gefragt wurde, je Person     | 90 Tage                                 |
@@ -247,11 +249,12 @@ Headland schickt keine Nutzungsdaten an uns oder andere. Verbindungen nach drau�
 | GitHub, Projekt `misode/mcmeta`                               | Namen von Gegenständen, Biomen und Fortschritten, Befehle zum Ergänzen      |
 | Discord, GitHub, Google oder dein Anmeldedienst               | Nur, wenn du ihn unter **Verwaltung › Anmeldung** einrichtest               |
 | mclo.gs                                                       | Nur, wenn du ein Protokoll teilst                                           |
+| Discord, für den Bot                                          | Nur, wenn du ihn unter **Verwaltung › Discord** verbindest                  |
 | Der Anbieter deiner KI                                        | Nur, wenn du unter **Verwaltung › KI** einen verbindest und jemand fragt    |
 | Discord, Telegram, Slack, ntfy, dein S3-Speicher oder Rechner | Nur, wenn du es einrichtest                                                 |
 | Google, Mozilla, Apple, Microsoft                             | Nur, wenn du Benachrichtigungen auf einem Gerät einschaltest, verschlüsselt |
 
-Der Browser lädt alles von Headland selbst, auch Schriften und Bilder.
+Der Browser lädt alles von Headland selbst, auch Schriften und Bilder. Die Köpfe der Spieler, die im Discord-Kanal neben ihren Nachrichten stehen, holt sich Discord bei mc-heads.net.
 
 ## Entfernen
 

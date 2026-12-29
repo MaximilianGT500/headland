@@ -1,25 +1,22 @@
 import { createReadStream, existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadable } from 'node:stream/web'
 import { upgradeWebSocket } from '@hono/node-server'
-import { getConnInfo } from '@hono/node-server/conninfo'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
-import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
-import { ZodError } from 'zod'
 import { BRAND_FILES, type Brand } from '../shared/look.ts'
 import type { PublicView } from '../shared/meeting.ts'
 import { may, WHOLE, type Access, type Quota } from '../shared/rights.ts'
 import { SOFTWARE, SOFTWARE_INFO, type Software } from '../shared/software.ts'
-import { inner, m, packText, unpackText, type Phrase, type Text, type Value } from '../shared/speech.ts'
+import { inner, m, packText, unpackText } from '../shared/speech.ts'
 import {
   type AdminOverview,
-  type AuditEntry,
+  doorOf,
   type ErrorBody,
   type FarMember,
   type GameEvent,
@@ -35,7 +32,6 @@ import {
   type Server,
   type ServerDetail,
   type Session,
-  type Source,
   type TemplateSource,
 } from '../shared/types.ts'
 import { createTalks } from './ai/talks.ts'
@@ -43,16 +39,12 @@ import { SCRIPTS } from './parcel.ts'
 import { isStaff, type Who } from './auth.ts'
 import { readUpTo } from './brand.ts'
 import { findChecks } from './checks.ts'
-import { DockerError } from './docker.ts'
 import { missing, Refusal } from './errors.ts'
 import { badge, metrics } from './figures.ts'
 import * as input from './input.ts'
 import { answerError, createKit, type Ctx, type Env, failure, type Note, QUIET } from './kit.ts'
 import type { Panel } from './panel.ts'
-import { MANAGED } from '../shared/properties.ts'
-import { readProperties, writeProperties } from './properties.ts'
 import { ACTS, serverRoutes } from './serverapi.ts'
-import { isUp } from './servers.ts'
 import { createShell, spokenIn } from './shell.ts'
 import { inOwn, ownLanguage } from './speech.ts'
 import { squeeze } from './squeeze.ts'
@@ -104,7 +96,7 @@ export function createApp(panel: Panel, webRoot: string) {
   }
   const nameOf = (server: string) => servers.units.get(server)?.stored.name ?? nodes.nameOf(server)
   const kit = createKit(panel, audit)
-  const { beforeOf, body, idOf, ipOf, need, needAdmin, needPerson, needRight, note, picture, started, visible } = kit
+  const { beforeOf, body, idOf, ipOf, need, needAdmin, needPerson, needRight, note, picture, started } = kit
 
   const signedIn = (c: Context, secret: string) =>
     setCookie(c, COOKIE, secret, {
@@ -320,7 +312,7 @@ export function createApp(panel: Panel, webRoot: string) {
         online: online.length,
         slots,
         players: listed === 'names' ? online : null,
-        address: proxy || !address ? '' : port === 25565 ? address : `${address}:${port}`,
+        address: doorOf({ address, port, proxy }),
         page,
       })),
       200,
@@ -363,7 +355,6 @@ export function createApp(panel: Panel, webRoot: string) {
     wishes.set(ip, [...recent, now])
     if (wishes.size > 5000) for (const [key, times] of wishes) if (times.every((at) => at < now - HOUR)) wishes.delete(key)
   }
-  const doorOf = ({ address, port, proxy }: Server) => (proxy || !address ? '' : port === 25565 ? address : `${address}:${port}`)
   api.get('/public/:slug', async (c) => {
     const server = await openServer(c.req.param('slug'))
     const answer = await passOn(await asGuest('GET', `servers/${server.id}/public`), 10)
@@ -375,6 +366,9 @@ export function createApp(panel: Panel, webRoot: string) {
   })
   api.get('/public/:slug/icon', async (c) =>
     passOn(await asGuest('GET', `servers/${(await openServer(c.req.param('slug'))).id}/icon`), 300),
+  )
+  api.get('/public/:slug/modpack.mrpack', async (c) =>
+    passOn(await asGuest('GET', `servers/${(await openServer(c.req.param('slug'))).id}/public/pack`), 60),
   )
   api.get('/public/:slug/map', async (c) =>
     passOn(await asGuest('GET', `servers/${(await openServer(c.req.param('slug'))).id}/public/map`), 30),
@@ -455,6 +449,7 @@ export function createApp(panel: Panel, webRoot: string) {
     jobOf: (id) => jobs.find(id) ?? nodes.jobHolder(id)?.jobs.get(id) ?? null,
   })
   panel.onClose(talks.close)
+  panel.discord?.serve(reach)
 
   api.get(
     '/live',
@@ -1027,6 +1022,35 @@ export function createApp(panel: Panel, webRoot: string) {
     const title = panel.providers.remove(c.req.param('entry'))
     live.changed('session', 'settings')
     note(c, m`Anmeldung entfernt`, m`${title}`)
+    return c.json({ ok: true })
+  })
+  const bot = () => {
+    if (!panel.discord) throw missing(m`Diese Adresse`)
+    return panel.discord
+  }
+  api.get('/discord', needRight('settings'), (c) => c.json(bot().info()))
+  api.put('/discord', needRight('settings'), needPerson, async (c) => {
+    const { token } = await body(c, input.discordInput)
+    const { name } = await bot().connect(token)
+    note(c, m`Discord verbunden`, m`${name}`)
+    return c.json({ ok: true })
+  })
+  api.delete('/discord', needRight('settings'), needPerson, async (c) => {
+    await bot().forget()
+    note(c, m`Discord getrennt`)
+    return c.json({ ok: true })
+  })
+  api.put('/discord/links/:id', needRight('settings'), needPerson, async (c) => {
+    const id = idOf(c)
+    const name = nameOf(id)
+    if (name === null) throw missing(m`Den Server`)
+    bot().link(id, await body(c, input.discordLinkInput))
+    note(c, m`Server mit Discord verbunden`, '', id)
+    return c.json({ ok: true })
+  })
+  api.delete('/discord/links/:id', needRight('settings'), needPerson, async (c) => {
+    await bot().unlink(idOf(c))
+    note(c, m`Server von Discord getrennt`, '', idOf(c))
     return c.json({ ok: true })
   })
   api.post('/settings/hooks', async (c) => {

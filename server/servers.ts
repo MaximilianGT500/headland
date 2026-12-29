@@ -23,7 +23,7 @@ import type {
   ServerState,
 } from '../shared/types.ts'
 import type { Config } from './config.ts'
-import { createConsole, readRoll, readSignal, ROLL, type Console, type Signal } from './console.ts'
+import { createConsole, readLine, readRoll, readSignal, ROLL, type Console, type Signal } from './console.ts'
 import type { Database } from './db.ts'
 import { diagnose } from './diagnose.ts'
 import { demux, DockerError, type Docker } from './docker.ts'
@@ -105,6 +105,8 @@ export interface ServerEvents {
   joined: [Unit, string]
   left: [Unit, string]
   chatted: [Unit, string, string]
+  died: [Unit, string, string]
+  achieved: [Unit, string, string]
   behind: [Unit, number]
   generating: [Unit, GenerateSignal]
 }
@@ -364,6 +366,8 @@ export function createServers(tools: {
         return
       default:
         history.write(id, signal.kind, signal.player, signal.text)
+        if (signal.kind === 'death') bus.emit('died', unit, signal.player, signal.text)
+        if (signal.kind === 'advancement') bus.emit('achieved', unit, signal.player, signal.text)
     }
   }
 
@@ -606,6 +610,17 @@ export function createServers(tools: {
     return answer
   }
 
+  const echo = async (id: string, command: string, wait = 1000) => {
+    const { console: screen } = need(id)
+    const before = screen.tail(1)[0]?.seq ?? 0
+    send(id, command)
+    await new Promise((done) => setTimeout(done, wait))
+    return screen
+      .tail()
+      .filter(({ seq }) => seq > before)
+      .map(({ text }) => readLine(text).text)
+  }
+
   const rollCall = async (unit: Unit) => {
     const { id, software, version } = unit.stored
     unit.rolledAt = Date.now()
@@ -619,6 +634,11 @@ export function createServers(tools: {
     }
     for (const name of [...unit.online.keys()]) if (!present.has(name)) depart(unit, name)
   }
+
+  const later = (wait: number, work: () => void) =>
+    void setTimeout(() => {
+      if (!closing) work()
+    }, wait).unref()
 
   const settled = (id: string, wait: number): Promise<ServerState> =>
     new Promise((done) => {
@@ -810,6 +830,7 @@ export function createServers(tools: {
     start,
     stop,
     send,
+    later,
     settled,
     maintain,
     freePort,
@@ -849,6 +870,7 @@ export function createServers(tools: {
     },
 
     ask,
+    echo,
 
     add(input: { name: string; software: Software; version: string; memory: number; port: number }): Unit {
       if (portTaken(input.port, 'tcp', null))

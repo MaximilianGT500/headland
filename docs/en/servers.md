@@ -9,6 +9,8 @@ This is how you create a Minecraft server and what you can do with it afterwards
 - [Mods and plugins](#mods-and-plugins)
 - [Worlds and map](#worlds-and-map)
 - [Players](#players)
+- [Game master](#game-master)
+- [Meeting point and public page](#meeting-point-and-public-page)
 - [Chat, announcements and polls](#chat-announcements-and-polls)
 - [Look back](#look-back)
 - [Console and logs](#console-and-logs)
@@ -107,6 +109,25 @@ Your server and your worlds stay untouched: the copy has a new world, no open po
 
 Under **Settings › Version**, **Check for …** asks Modrinth and CurseForge whether each of your mods or plugins already has a file for the new version. That way you know before the change what will be missing afterwards. Files that come from neither catalogue are marked as such.
 
+### Settings as a form
+
+Many plugins and mods have a file with settings. Headland turns it into a form with switches, numbers and lists and shows what the author explains about each of them in the file. You open it at the plugin or mod under **Settings**, or under **Files** with **Form**.
+
+- Only the line in question is changed. Comments and order stay as they are.
+- It works with YAML, TOML, JSON, HOCON, `.properties` and `.cfg`. Whatever can only be changed in the text is listed below the form.
+- Most of it only takes effect from the next start.
+
+### Voice chat
+
+With [Simple Voice Chat](https://modrepo.de/minecraft/voicechat/wiki), players who stand close to each other in the game can hear each other.
+
+1. Open the tab **Voice chat** under **Plugins** or **Mods** and click **Set up voice chat**. Headland installs it and gives it a port of its own, a different one for each server if there are several.
+2. Restart the server.
+3. Forward the port shown there in your router, usually `24454`, and do it as **UDP**. The Minecraft port is not enough for this.
+4. Anyone who wants to talk installs the same mod in their own Minecraft. Everyone else plays as usual.
+
+Whether somebody can be reached is something you check in the game with `/voicechat test Emi`. Behind a proxy you set up the voice chat on every server behind it, not on the proxy. If such a server runs on a different machine than the proxy, enter the address of its machine as `voice_host` in the settings of the mod.
+
 ## Worlds and map
 
 **Map** shows your world, from Minecraft 1.13, with the players on it. At the top you switch between:
@@ -160,11 +181,23 @@ Here you step in without typing commands:
 
 Headland takes items, effects and enchantments from the data of the Minecraft version your server runs. The numbers on the scoreboard come from Minecraft’s statistics and change when the server saves the world.
 
+### Contests
+
+Who catches the most fish in 30 minutes? Under **Game master › Contests** you pick one of 14 disciplines, for example hunting monsters, mining a certain block, racing in the water or flying with elytra. Headland keeps count, shows the standings on the right of the screen and the time in a bar at the top, and announces the best at the end.
+
+- **Prizes** are [kits](#game-master), for the first three places and, if you like, for everyone with points. If there is a tie, both get the same prize. Anyone who is not there at the end gets it on the next visit.
+- **Start right away** or on a date, also every week. The contest then also appears at the [meeting point](#meeting-point-and-public-page), and Headland reminds players beforehand.
+- **If the server restarts in between**, it continues with the same standings. The clock keeps running meanwhile.
+- The public page shows the contest that is running, with names only if you allow names there.
+
+What counts is what happens from the beginning. Contests need Minecraft 1.13 or newer.
+
 ## Meeting point and public page
 
 - **Events:** Building night, dragon fight or a move, once or every week. Headland reminds players in the chat an hour and 15 minutes ahead, shows the beginning large on screen and starts the server ten minutes earlier if you like.
 - **Public page:** A page for your players at an address like `panel.example.com/s/survival`, without signing in. It shows the address to join, who is online, the next events with a link for the calendar and your own text. The map is added if you want, flat and in 3D. It does not show players, seed or beds there.
 - **Requests:** Anyone who wants to join enters their player name on the page and answers your question. If you accept, the person is on the whitelist right away.
+- **Modpack for players:** For a server with mods, the page offers what your players need. If it runs a modpack from the catalogue, the page leads to exactly that version. Otherwise Headland packs the mods that belong on the client, for the Modrinth launcher, Prism and ATLauncher. When something changes, the new version is available under the same link.
 
 Whether names, only a number or nothing about the players appears there depends on **Settings › Server**, as with the [status page](operations.md#status-page-and-badges).
 
@@ -211,7 +244,7 @@ In the menu you can search all old logs of the server or put the current one on 
 
 ## Files and SFTP
 
-Under **Files** you open, change, move and unpack everything in the server’s folder. **History** shows earlier versions of a file from your backups and what has changed.
+Under **Files** you open, change, move and unpack everything in the server’s folder. If you like, Headland shows settings of plugins and mods [as a form](#settings-as-a-form). **History** shows earlier versions of a file from your backups and what has changed.
 
 For many files, use SFTP. An administrator turns it on under **Administration › Settings**. The server shows you the access details under **Files**. Your name and password from Headland apply, or an SSH key you add under **Account**. You only see the servers you may manage, including those on other nodes.
 

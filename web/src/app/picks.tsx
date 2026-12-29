@@ -5,10 +5,12 @@ import { NOTICES } from '../lib/words.ts'
 import { Checkbox } from '../ui/controls.tsx'
 
 export function EventPicks({
+  only,
   chosen,
   onChange,
   problem,
 }: {
+  only?: NotifyEvent[]
   chosen: NotifyEvent[]
   onChange: (events: NotifyEvent[]) => void
   problem?: string | null | undefined
@@ -17,7 +19,7 @@ export function EventPicks({
     <div className="grid gap-2 text-sm">
       <span className="font-medium">{t`Ereignisse`}</span>
       <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
-        {NOTICES.map(({ value: event, label }) => (
+        {NOTICES.filter(({ value }) => only?.includes(value) ?? true).map(({ value: event, label }) => (
           <span key={event} className="flex items-center gap-2.5">
             <Checkbox
               label={label}

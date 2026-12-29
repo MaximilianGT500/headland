@@ -13,7 +13,7 @@ export const sortedNames = (names: Record<string, string> | undefined) =>
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label))
 
-const withOwn = (options: { value: string; label: string }[], value: string, nameOf: (id: string) => string) =>
+export const withOwn = (options: { value: string; label: string }[], value: string, nameOf: (id: string) => string) =>
   options.some((option) => option.value === value) ? options : [{ value, label: nameOf(value) }, ...options]
 
 export const summaryOf = (gifts: Gift[], nameOf: Names['nameOf']) =>

@@ -172,6 +172,13 @@ const STEPS = [
     endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, record TEXT NOT NULL, at INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  CREATE TABLE contests (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, date_id TEXT, date_at INTEGER,
+    at INTEGER NOT NULL, record TEXT NOT NULL, state TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX contests_by_server ON contests (server_id, at);
+  `,
 ]
 
 export type Database = ReturnType<typeof openDatabase>

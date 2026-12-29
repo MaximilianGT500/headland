@@ -3,10 +3,23 @@ import { type DateWish, type JoinRequest, type Meeting, type MeetingDate, nextOf
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import { m, type Text } from '@shared/speech.ts'
 import type { Storage, Waste, Weight } from '@shared/storage.ts'
-import type { Border, ContentState, Found, MapInfo, PlacesState, PlayersState, PushDevice, Remark, Verdict, Words } from '@shared/types.ts'
+import type {
+  Border,
+  ContentState,
+  Found,
+  MapInfo,
+  PlacesState,
+  PlayersState,
+  PushDevice,
+  Remark,
+  Verdict,
+  VoiceState,
+  Words,
+} from '@shared/types.ts'
 import { say } from '../../web/src/lib/i18n.ts'
 import { me, needRunning, newId, NOTE, Refused, type Work } from './base.ts'
 import { detailOf, recording, replyOf, serverOf, servers } from './data.ts'
+import { contestFor } from './contests.ts'
 import { changed, happen, print, work } from './wire.ts'
 
 const MINUTE = 60_000
@@ -73,6 +86,7 @@ export function showPage(slug: string): PublicView {
     motd: (recording.replies[`servers/${id}/properties`] as Record<string, string> | undefined)?.motd ?? '',
     software: `${say(title)} ${version}`,
     bedrock: null,
+    voice: (recording.replies[`servers/${id}/voice`] as VoiceState | undefined)?.open ?? false,
     state,
     online: online.length,
     slots,
@@ -86,8 +100,10 @@ export function showPage(slug: string): PublicView {
     requests: page.requests,
     question: page.question,
     whitelist,
+    pack: page.pack ? ((recording.replies[`public/${slug}`] as PublicView | undefined)?.pack ?? null) : null,
+    contest: contestFor(id, words(id)),
     dates: meetingOf(id)
-      .dates.map((date) => ({ ...date, next: nextOf(date, now) }))
+      .dates.map((date) => ({ ...date, next: nextOf(date, now), game: date.game !== null }))
       .filter(({ next, minutes }) => next + minutes * MINUTE > now)
       .slice(0, SHOWN),
   }

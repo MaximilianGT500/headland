@@ -2,7 +2,7 @@ import type { Words } from '@shared/types.ts'
 import { useApi } from './api.ts'
 import { wanted } from './i18n.ts'
 
-type Kind = Exclude<keyof Words, 'version' | 'advancement'>
+type Kind = Exclude<keyof Words, 'version' | 'placed' | 'advancement'>
 
 const plain = (id: string) => {
   const text = id.replace(/^[\w.-]+:/, '').replaceAll('_', ' ')
@@ -20,7 +20,8 @@ export function useNames(server: string, on = true): Names {
     words,
     nameOf: (kind, id) => {
       const key = id.replace(/^minecraft:/, '')
-      return words?.[kind][key] ?? (kind === 'item' ? words?.block[key] : undefined) ?? plain(id)
+      const other = kind === 'item' ? 'block' : kind === 'block' ? 'item' : kind
+      return words?.[kind][key] ?? words?.[other][key] ?? plain(id)
     },
   }
 }

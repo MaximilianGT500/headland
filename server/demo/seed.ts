@@ -1,5 +1,7 @@
 import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import type { Game } from '../../shared/contests.ts'
+import { DISCORD_USUAL, type DiscordInfo } from '../../shared/discord.ts'
 import { m } from '../../shared/speech.ts'
 import { centered, faded } from '../../shared/stage.ts'
 import type { Hono } from 'hono'
@@ -7,6 +9,7 @@ import type { BackupsState, EventKind, Job, Server, ServerDetail, Verdict } from
 import type { Env } from '../kit.ts'
 import type { Panel } from '../panel.ts'
 import { age, coresOf, createLot, DAY, HOUR, lastRestart, loadOf, memoryShareOf, MINUTE, NAP, ONLINE } from './past.ts'
+import { BOT_TOKEN, type FakeDiscord } from './discord.ts'
 import { idOf, PEOPLE, savePerson, type Person } from './people.ts'
 import { either } from './words.ts'
 import { createWorld } from './world.ts'
@@ -53,26 +56,35 @@ storage:
   address: datenbank:3306
 `,
 )
-const LAND = either(
-  `flaeche:
+const LAND = `# ${either('Wie viel Land jemand schützen darf', 'How much land someone may protect')}
+land:
+  # ${either('Blöcke, die es zum ersten Besuch gibt', 'Blocks you get on your first visit')}
   start: 100
-  je-stunde: 60
-  hoechstens: 20000
-schaufel: golden_shovel
-schutz:
-  tiere: true
-  feuer: true
-`,
-  `area:
-  start: 100
+  # ${either('Blöcke, die mit jeder gespielten Stunde dazukommen', 'Blocks added for every hour played')}
+  # Range: 0 ~ 500
   per-hour: 60
-  at-most: 20000
-shovel: golden_shovel
+  # ${either('Mehr kann niemand ansammeln', 'Nobody can collect more than this')}
+  limit: 20000
+tool:
+  # ${either('Damit steckst du die Ecken ab', 'Used to mark the corners')}
+  # Values: golden_shovel, stick, feather
+  item: golden_shovel
+  particles: true
 protect:
+  # ${either('Tiere auf einem Grundstück kann nur schlagen, wem es gehört', 'Animals on a plot can only be hit by the owner')}
   animals: true
   fire: true
-`,
-)
+  # ${either('Gemeint sind Creeper, TNT und Betten im Nether', 'Creepers, TNT and beds in the Nether')}
+  explosions: true
+  # ${either('Diese Blöcke darf trotzdem jeder benutzen', 'Everyone may still use these blocks')}
+  except:
+    - oak_door
+    - lever
+    - ender_chest
+messages:
+  enter: '${either('&7Du bist jetzt bei &a%name%', '&7You are now at &a%name%')}'
+  leave: '${either('&7Dieses Land gehört niemandem', '&7Nobody owns this land')}'
+`
 const MARKS = either('plugins/Wegpunkte/wege.json', 'plugins/Waymarks/marks.json')
 const marksWith = (harbour: number) =>
   `${JSON.stringify(
@@ -129,10 +141,13 @@ export interface Seed {
   town: string
 }
 
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
 export async function seedDemo(
   panel: Panel,
   app: Hono<Env>,
   node: { address: string; port: number; join: (secret: string) => Promise<Panel> },
+  discord: FakeDiscord,
 ) {
   const { config, db, servers } = panel
   let cookie = ''
@@ -147,7 +162,6 @@ export async function seedDemo(
     if (!response.ok) throw new Error(`${method} ${path}: ${answer.error}`)
     return answer
   }
-  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
   const until = async (id: string, ...states: string[]) => {
     for (let count = 0; count < 1200; count++) {
       const server = await api<ServerDetail>('GET', `servers/${id}`)
@@ -159,6 +173,7 @@ export async function seedDemo(
   const finished = async ({ job }: { job: Job | null }) => {
     for (let count = 0; job && count < 1200; count++) {
       const found = panel.jobs.find(job.id)
+      if (found?.state === 'failed') throw new Error(JSON.stringify(found.error))
       if (found && found.state !== 'running') return
       await pause(25)
     }
@@ -347,8 +362,8 @@ export async function seedDemo(
       on: true,
       slug: 'survival',
       text: either(
-        '# Was ist das hier\nWir bauen seit dem Sommer an einem Dorf mit Hafen. Kein Wettbewerb, kein PvP, dafür viel Zeit.\n\n# Regeln\n- Fremde Häuser bleiben stehen\n- Löcher von Creepern bitte wieder zumachen\n- Redstone-Uhren ausschalten, wenn du gehst',
-        '# What this is\nSince the summer we have been building a village with a harbour. No competition, no PvP, plenty of time.\n\n# Rules\n- Other people’s houses stay standing\n- Please fill in creeper holes\n- Switch off redstone clocks when you leave',
+        '# Was ist das hier\nWir bauen seit dem Sommer an einem Dorf mit Hafen. Kein PvP, dafür viel Zeit.\n\n# Regeln\n- Fremde Häuser bleiben stehen\n- Löcher von Creepern bitte wieder zumachen\n- Redstone-Uhren ausschalten, wenn du gehst',
+        '# What this is\nSince the summer we have been building a village with a harbour. No PvP, plenty of time.\n\n# Rules\n- Other people’s houses stay standing\n- Please fill in creeper holes\n- Switch off redstone clocks when you leave',
       ),
       map: true,
       places: true,
@@ -399,6 +414,19 @@ export async function seedDemo(
     at.setDate(at.getDate() + (weekday === null ? days : (weekday - at.getDay() + 7) % 7 || 7))
     await api('POST', `servers/${survival}/meeting/dates`, { ...date, at: at.getTime() })
   }
+  const friday = new Date()
+  friday.setHours(20, 0, 0, 0)
+  friday.setDate(friday.getDate() + ((5 - friday.getDay() + 7) % 7 || 7))
+  await api('POST', `servers/${survival}/meeting/dates`, {
+    title: either('Monsterjagd', 'Monster hunt'),
+    text: '',
+    at: friday.getTime(),
+    minutes: 45,
+    weekly: true,
+    remind: true,
+    wake: true,
+    game: { kind: 'mobs', what: '', prizes: ['demokit002'], everyone: 'demokit001' },
+  })
   for (const [name, text] of [
     ['Lea_B', either('Emily hat mir den Leuchtturm gezeigt', 'Emily showed me the lighthouse')],
     [
@@ -439,7 +467,25 @@ export async function seedDemo(
       JSON.stringify({ question, options, votes, startedAt: at, endsAt: at + 5 * MINUTE, over: true }),
     )
   }
-  await adjust(town, { group: either('Freunde', 'Friends'), sleep: NAP / MINUTE })
+  await finished(await api('POST', `servers/${town}/voice`))
+  await adjust(town, {
+    group: either('Freunde', 'Friends'),
+    sleep: NAP / MINUTE,
+    page: {
+      on: true,
+      slug: either('zahnradstadt', 'cogtown'),
+      text: either(
+        'Eine Stadt, in der sich alles dreht. Neue bekommen einen Platz am Bahnhof.',
+        'A town where everything turns. Newcomers get a spot by the station.',
+      ),
+      map: false,
+      places: false,
+      requests: true,
+      question: '',
+      pack: true,
+      packFolders: [],
+    },
+  })
 
   for (const [name, tables] of [
     [either('rechtebuch', 'rulebook'), either('gruppen spieler rechte', 'groups players permissions').split(' ')],
@@ -480,6 +526,7 @@ export async function seedDemo(
     events: ['start', 'crash', 'join', 'backup'],
     servers: [],
   })
+  await befriend(discord, api, survival)
   await api('PUT', 'settings/ai/services', {
     kind: 'custom',
     title: either('Beispiel-KI', 'Sample AI'),
@@ -637,6 +684,98 @@ export async function seedDemo(
   lookBack(panel, now)
   panel.tasks.load(survival)
   await api('POST', `servers/${survival}/content/check`, {})
+  await compete(panel, survival, now)
+}
+
+async function compete({ db, contests, servers }: Panel, survival: string, now: number) {
+  const past = (
+    days: number,
+    title: string,
+    minutes: number,
+    game: Pick<Game, 'kind' | 'what'>,
+    what: string,
+    values: [(typeof PEOPLE)[number], number][],
+  ) => {
+    const startedAt = new Date(now - days * DAY).setHours(20, 0, 0, 0)
+    const record = {
+      title,
+      minutes,
+      game: { ...game, prizes: ['demokit002'], everyone: '' },
+      startedAt,
+      endsAt: startedAt + minutes * MINUTE,
+      ranks: values.map(([name, value]) => ({ uuid: idOf(name), name, value })),
+      what,
+      since: 0,
+      due: [],
+    }
+    db.run(
+      'INSERT INTO contests (id, server_id, at, record, state) VALUES (?, ?, ?, ?, ?)',
+      `demowett${days}`,
+      survival,
+      startedAt,
+      JSON.stringify(record),
+      'over',
+    )
+  }
+  past(
+    9,
+    either('Diamantenrausch', 'Diamond rush'),
+    60,
+    { kind: 'mine', what: 'deepslate_diamond_ore' },
+    either('Tiefenschiefer-Diamanterz', 'Deepslate Diamond Ore'),
+    [
+      ['Mia', 17],
+      ['Emi', 12],
+      ['Emily', 12],
+      ['Lea', 5],
+    ],
+  )
+  past(16, either('Wettfliegen', 'Flying race'), 30, { kind: 'fly', what: '' }, '', [
+    ['Emily', 18_240],
+    ['Lea', 15_310],
+    ['Emi', 9870],
+  ])
+  await contests.begin(
+    survival,
+    {
+      title: either('Wettfischen', 'Fishing contest'),
+      minutes: 30,
+      game: { kind: 'fish', what: '', prizes: ['demokit002'], everyone: '' },
+    },
+    { id: 'demo', at: now - 11 * MINUTE },
+  )
+  for (const [name, fish] of [
+    ['Lea', 7],
+    ['Emi', 5],
+    ['Mia', 2],
+  ])
+    servers.send(survival, `teststat ${name} minecraft.custom:minecraft.fish_caught ${fish}`)
+  await contests.step(survival)
+}
+
+async function befriend(
+  discord: FakeDiscord,
+  api: <T = unknown>(method: string, path: string, body?: unknown) => Promise<T>,
+  survival: string,
+) {
+  const guild = discord.guild(either('Dorfplatz', 'Village square'), {
+    roles: either('Spieler Baumeister Moderation', 'Players Builders Moderation').split(' '),
+    channels: either('allgemein minecraft status baupläne', 'general minecraft status blueprints').split(' '),
+  })
+  await api('PUT', 'discord', { token: BOT_TOKEN })
+  for (let count = 0; count < 200; count++) {
+    if ((await api<DiscordInfo>('GET', 'discord')).guilds.length > 0) break
+    await pause(20)
+  }
+  await api('PUT', `discord/links/${survival}`, {
+    guild: guild.id,
+    channel: discord.channel(guild, 'minecraft'),
+    chat: true,
+    events: DISCORD_USUAL,
+    board: discord.channel(guild, 'status'),
+    crew: [discord.role(guild, 'Moderation')],
+    chiefs: [],
+  })
 }
 
 function rememberQuestions({ db, ai }: Panel, user: string, now: number) {

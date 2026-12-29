@@ -40,12 +40,28 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
     <td>Kits, Effekte und Bestenlisten ohne einen einzigen Befehl</td>
   </tr>
   <tr>
-    <td><img src="docs/bilder/treffpunkt.webp" alt="Öffentliche Seite eines Servers mit Adresse, drei Spielern und den nächsten Terminen"></td>
+    <td><img src="docs/bilder/treffpunkt.webp" alt="Öffentliche Seite eines Servers mit Adresse, drei Spielern und dem Stand im Wettfischen"></td>
     <td><img src="docs/bilder/mods.webp" alt="Liste der Mods, darüber der Hinweis, dass ein Update ausgelassen wurde, weil der Server damit nicht startet"></td>
   </tr>
   <tr>
     <td>Eine Seite für deine Spieler, mit Terminen und Anfragen für die Whitelist</td>
     <td>Updates zuerst in einer Kopie testen und schuldige Mods finden</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/wettbewerbe.webp" alt="Wettfischen läuft noch 18 Minuten, Lea führt vor Emi und Mia, darunter der nächste geplante Wettbewerb"></td>
+    <td><img src="docs/bilder/formular.webp" alt="Die config.yml eines Plugins als Formular, mit Zahlenfeldern und den Erklärungen aus der Datei"></td>
+  </tr>
+  <tr>
+    <td>Wettbewerbe, deren Stand live im Spiel steht, mit Preisen am Ende</td>
+    <td>Plugins und Mods im Formular einstellen statt in YAML</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/discord.webp" alt="Der Discord-Bot ist mit einem Server verbunden, darunter alle Befehle und wer sie benutzen darf"></td>
+    <td><img src="docs/bilder/mitspielen.webp" alt="Öffentliche Seite eines Servers mit Mods: Adresse, Modpack mit Version und der Sprachchat"></td>
+  </tr>
+  <tr>
+    <td>Ein eigener Discord-Bot mit Chat in beide Richtungen und Befehlen für eure Rollen</td>
+    <td>Adresse, Modpack und Sprachchat, alles für neue Mitspieler auf einer Seite</td>
   </tr>
   <tr>
     <td><img src="docs/bilder/chat.webp" alt="Eine Ansage mit Farbverlauf, daneben die Vorschau, wie sie im Spiel groß in der Mitte steht"></td>
@@ -83,12 +99,13 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 
 - **Server:** Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity oder deine eigene `.jar`. Jeder läuft im eigenen Container mit fester Grenze für Arbeitsspeicher und CPU.
 - **Modpacks:** Aus den Katalogen von Modrinth und CurseForge oder aus einer Datei. Updates behalten, was du selbst geändert hast.
-- **Mods und Plugins:** Suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten. Updates laufen auf Wunsch zuerst in einer Kopie des Servers. Startet er nicht, sucht Headland den Mod, der schuld ist. Dazu Datenpakete, Ressourcenpakete und Bedrock-Spieler über Geyser.
+- **Mods und Plugins:** Suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten. Updates laufen auf Wunsch zuerst in einer Kopie des Servers. Startet er nicht, sucht Headland den Mod, der schuld ist. Ihre Einstellungen änderst du in einem Formular, und der Sprachchat ist mit einem Klick eingerichtet. Dazu Datenpakete, Ressourcenpakete und Bedrock-Spieler über Geyser.
 - **Karte:** In 3D und von oben, bei Tag und Nacht, mit Orten, Biomen und Weltgrenze. Du reist durch die Backups, vergleichst damals mit heute, machst ein Video daraus und findest das nächste Dorf.
 - **Welten:** Neue Welten, Import und Export, Spielregeln, Nether und Ende zurücksetzen. Unbenutzte Chunks löschen oder einen Ausschnitt aus einem Backup zurückholen.
 - **Spieler:** Whitelist, Operatoren und Sperren, auch auf allen Servern zugleich. Inventar, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup, Belohnungen für Spielzeit, Fortschritte, Sperren auf Zeit, eine Akte je Person und wann am meisten los ist.
-- **Spielleitung:** Gegenstände, Effekte, Wetter und Tageszeit ohne Befehle, Kits zum Abholen im Chat und Bestenlisten auf der Anzeigetafel.
-- **Treffpunkt:** Termine mit Erinnerung im Spiel, eine öffentliche Seite je Server mit Karte und Kalender und Anfragen für die Whitelist.
+- **Spielleitung:** Gegenstände, Effekte, Wetter und Tageszeit ohne Befehle, Kits zum Abholen im Chat und Bestenlisten auf der Anzeigetafel. Wettbewerbe in 14 Disziplinen, mit dem Stand im Spiel und Preisen.
+- **Treffpunkt:** Termine mit Erinnerung im Spiel, eine öffentliche Seite je Server mit Karte, Kalender und dem passenden Modpack und Anfragen für die Whitelist.
+- **Discord:** Ein eigener Bot, der den Chat in beide Richtungen bringt, immer zeigt, wer spielt, und den Server auf Befehl startet oder stoppt. Wer das darf, bestimmen eure Rollen.
 - **Chat:** Mitlesen und antworten, Ansagen mit Farbverlauf, Umfragen, eigene Chatbefehle und Nachrichten für alle, die gerade nicht da sind.
 - **Rückblick:** Was in einem Jahr auf dem Server los war, mit einem Bild zum Teilen.
 - **Konsole:** In Echtzeit, mit Vervollständigung der Befehle, Schnellbefehlen und Suche in alten Protokollen. Nach einem Absturz steht dort in klaren Worten, woran es lag, oft mit einem Knopf zum Beheben.

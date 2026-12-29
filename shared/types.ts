@@ -138,6 +138,9 @@ export interface Server {
   generating: Generating | null
 }
 
+export const doorOf = ({ address, port, proxy }: Pick<Server, 'address' | 'port' | 'proxy'>) =>
+  proxy || !address ? '' : port === 25565 ? address : `${address}:${port}`
+
 export type Realm = 'overworld' | 'the_nether' | 'the_end'
 
 export interface Generating {
@@ -395,6 +398,19 @@ export interface ContentFile {
   needs: string[]
 }
 
+export interface VoiceState {
+  version: string | null
+  port: number
+  open: boolean
+  file: string | null
+}
+
+export interface ConfigFile {
+  path: string
+  size: number
+  changedAt: number
+}
+
 export interface ContentState {
   files: ContentFile[]
   missing: { id: string; by: string }[]
@@ -468,6 +484,7 @@ export interface Words {
   version: string
   item: Record<string, string>
   block: Record<string, string>
+  placed: string[]
   entity: Record<string, string>
   biome: Record<string, string>
   effect: Record<string, string>
@@ -1096,7 +1113,8 @@ export interface AuditEntry {
   ip: string
 }
 
-export type NotifyEvent = 'start' | 'stop' | 'crash' | 'join' | 'leave' | 'chat' | 'backup' | 'resources' | 'date' | 'request' | 'weekly'
+export type NotifyEvent =
+  'start' | 'stop' | 'crash' | 'join' | 'leave' | 'chat' | 'death' | 'feat' | 'backup' | 'resources' | 'date' | 'request' | 'weekly'
 
 export const NOTIFY_EVENT: Record<NotifyEvent, Text> = {
   start: m`Server gestartet`,
@@ -1105,6 +1123,8 @@ export const NOTIFY_EVENT: Record<NotifyEvent, Text> = {
   join: m`Jemand kommt`,
   leave: m`Jemand geht`,
   chat: m`Chat im Spiel`,
+  death: m`Jemand stirbt`,
+  feat: m`Jemand schafft einen Fortschritt`,
   backup: m`Backup fertig oder gescheitert`,
   resources: m`CPU, RAM oder Speicherplatz knapp`,
   date: m`Termin steht an`,

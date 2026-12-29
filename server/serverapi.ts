@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { MANAGED } from '../shared/properties.ts'
@@ -80,6 +81,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     if (busy) throw new Refusal(409, m`Gerade läuft „${inner(busy.title)}“. Warte, bis das fertig ist.`)
     note(c, m`Server gelöscht`, m`${name}`)
     panel.tasks.forget(idOf(c))
+    await panel.offers.forget(idOf(c))
     await servers.remove(idOf(c))
     return c.json({ ok: true })
   })
@@ -130,9 +132,16 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     return c.json(shared)
   })
   one.post('/command', need('console'), async (c) => {
-    const { text } = await body(c, input.commandInput)
-    servers.send(idOf(c), text.replace(/^\//, ''))
+    const { text, echo } = await body(c, input.commandInput)
+    const command = text.replace(/^\//, '')
     noted(c, m`Befehl ausgeführt`, m`${text}`)
+    if (echo) return c.json({ lines: await servers.echo(idOf(c), command) })
+    servers.send(idOf(c), command)
+    return c.json({ ok: true })
+  })
+  one.post('/bridge', need('players'), async (c) => {
+    const { name, text } = await body(c, input.bridgeInput)
+    panel.stage.bridge(idOf(c), name, text)
     return c.json({ ok: true })
   })
   one.get('/commands', need('console'), async (c) => c.json(await panel.commands.tree(idOf(c))))
@@ -239,6 +248,23 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   })
   one.get('/ranks', need(), async (c) => c.json(await panel.players.ranks(idOf(c))))
   one.get('/feats', need(), async (c) => c.json(await panel.feats.list(idOf(c))))
+  one.get('/contests', need(), (c) => c.json(panel.contests.state(idOf(c))))
+  one.post('/contests', need('players'), async (c) => {
+    const wish = await body(c, input.contestInput)
+    const id = await panel.contests.begin(idOf(c), wish)
+    noted(c, m`Wettbewerb gestartet`, m`${wish.title}`)
+    return c.json({ id }, 201)
+  })
+  one.post('/contests/stop', need('players'), async (c) => {
+    const { on } = await body(c, input.switchInput)
+    const title = await panel.contests.stop(idOf(c), on)
+    noted(c, on ? m`Wettbewerb gewertet` : m`Wettbewerb abgebrochen`, m`${title}`)
+    return c.json({ ok: true })
+  })
+  one.delete('/contests/:contest', need('players'), (c) => {
+    panel.contests.drop(idOf(c), c.req.param('contest'))
+    return c.json({ ok: true })
+  })
   one.post('/master/give', need('console'), async (c) => {
     const { to, gifts } = await body(c, input.giveInput)
     await panel.master.give(idOf(c), to, gifts)
@@ -285,6 +311,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   })
 
   one.get('/content', need('content'), async (c) => c.json(await panel.content.list(idOf(c))))
+  one.get('/content/configs', need('files'), async (c) => c.json(await panel.content.configs(idOf(c), c.req.query('path') ?? '')))
   one.post('/content/check', need('content'), async (c) => c.json({ count: await panel.content.checkUpdates(idOf(c)) }))
   one.post('/content/ready', need('content'), async (c) => {
     const { version } = await body(c, input.readyInput)
@@ -328,6 +355,16 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   one.post('/bedrock', need('content'), (c) => {
     noted(c, m`Geyser installiert`)
     return started(c, panel.content.bedrock(idOf(c)))
+  })
+  one.get('/voice', need('content'), async (c) => c.json(await panel.voice.show(idOf(c))))
+  one.post('/voice', need('content'), (c) => {
+    noted(c, m`Sprachchat eingerichtet`)
+    return started(c, panel.voice.install(idOf(c)))
+  })
+  one.post('/voice/port', need('content'), async (c) => {
+    await panel.voice.open(idOf(c))
+    noted(c, m`Port für den Sprachchat geöffnet`)
+    return c.json({ ok: true })
   })
 
   one.get('/pack/update', need('content'), async (c) => c.json(await panel.packs.updates(idOf(c))))
@@ -472,6 +509,10 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     c.text(panel.meetings.calendar(idOf(c), c.req.query('address') ?? ''), 200, { 'content-type': 'text/calendar; charset=utf-8' }),
   )
   one.get('/public/map', need(), async (c) => c.json(await panel.meetings.map(idOf(c))))
+  one.get('/public/pack', need(), async (c) => {
+    const { path, name, size } = await panel.offers.file(idOf(c))
+    return download(c, name, createReadStream(path), size)
+  })
   one.get('/public/map/:world/:dimension/:place', need(), async (c) => {
     const [, x, z] = /^(-?\d{1,6})\.(-?\d{1,6})$/.exec(c.req.param('place')) ?? []
     if (!x || !z || !(await panel.meetings.mapOpen(idOf(c), c.req.param('world')))) throw missing(m`Diese Kachel`)

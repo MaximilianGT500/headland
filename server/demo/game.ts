@@ -1,8 +1,8 @@
 import { either } from './words.ts'
 
-type Kind = 'item' | 'entity' | 'biome' | 'effect' | 'enchantment'
+type Kind = 'block' | 'item' | 'entity' | 'biome' | 'effect' | 'enchantment'
 
-const ITEMS = `
+const BLOCKS = `
 stone|Stein|Stone
 cobblestone|Bruchstein|Cobblestone
 deepslate|Tiefenschiefer|Deepslate
@@ -59,7 +59,6 @@ respawn_anchor|Seelenanker|Respawn Anchor
 scaffolding|Gerüst|Scaffolding
 rail|Schiene|Rail
 powered_rail|Antriebsschiene|Powered Rail
-minecart|Lore|Minecart
 hopper|Trichter|Hopper
 redstone|Redstone-Staub|Redstone Dust
 redstone_torch|Redstone-Fackel|Redstone Torch
@@ -74,6 +73,25 @@ lever|Hebel|Lever
 tnt|TNT|TNT
 slime_block|Schleimblock|Slime Block
 honey_block|Honigblock|Honey Block
+ancient_debris|Antiker Schrott|Ancient Debris
+diamond_ore|Diamanterz|Diamond Ore
+deepslate_diamond_ore|Tiefenschiefer-Diamanterz|Deepslate Diamond Ore
+iron_ore|Eisenerz|Iron Ore
+gold_ore|Golderz|Gold Ore
+emerald_ore|Smaragderz|Emerald Ore
+pumpkin|Kürbis|Pumpkin
+cake|Kuchen|Cake
+kelp|Seetang|Kelp
+cactus|Kaktus|Cactus
+bamboo|Bambus|Bamboo
+oak_sapling|Eichensetzling|Oak Sapling
+spruce_sapling|Fichtensetzling|Spruce Sapling
+white_wool|Weiße Wolle|White Wool
+red_wool|Rote Wolle|Red Wool
+blue_wool|Blaue Wolle|Blue Wool
+`
+const ITEMS = `
+minecart|Lore|Minecart
 coal|Kohle|Coal
 charcoal|Holzkohle|Charcoal
 raw_iron|Roheisen|Raw Iron
@@ -88,12 +106,6 @@ diamond|Diamant|Diamond
 emerald|Smaragd|Emerald
 netherite_scrap|Netheritplatten|Netherite Scrap
 netherite_ingot|Netheritbarren|Netherite Ingot
-ancient_debris|Antiker Schrott|Ancient Debris
-diamond_ore|Diamanterz|Diamond Ore
-deepslate_diamond_ore|Tiefenschiefer-Diamanterz|Deepslate Diamond Ore
-iron_ore|Eisenerz|Iron Ore
-gold_ore|Golderz|Gold Ore
-emerald_ore|Smaragderz|Emerald Ore
 quartz|Netherquarz|Nether Quartz
 amethyst_shard|Amethystscherbe|Amethyst Shard
 flint|Feuerstein|Flint
@@ -209,10 +221,8 @@ beetroot|Rote Bete|Beetroot
 wheat|Weizen|Wheat
 wheat_seeds|Weizenkörner|Wheat Seeds
 melon_slice|Melonenscheibe|Melon Slice
-pumpkin|Kürbis|Pumpkin
 pumpkin_pie|Kürbiskuchen|Pumpkin Pie
 cookie|Keks|Cookie
-cake|Kuchen|Cake
 honey_bottle|Honigflasche|Honey Bottle
 sugar|Zucker|Sugar
 sugar_cane|Zuckerrohr|Sugar Cane
@@ -220,14 +230,6 @@ egg|Ei|Egg
 milk_bucket|Milcheimer|Milk Bucket
 cocoa_beans|Kakaobohnen|Cocoa Beans
 sweet_berries|Süßbeeren|Sweet Berries
-kelp|Seetang|Kelp
-cactus|Kaktus|Cactus
-bamboo|Bambus|Bamboo
-oak_sapling|Eichensetzling|Oak Sapling
-spruce_sapling|Fichtensetzling|Spruce Sapling
-white_wool|Weiße Wolle|White Wool
-red_wool|Rote Wolle|Red Wool
-blue_wool|Blaue Wolle|Blue Wool
 black_dye|Schwarzer Farbstoff|Black Dye
 red_dye|Roter Farbstoff|Red Dye
 blue_dye|Blauer Farbstoff|Blue Dye
@@ -436,7 +438,14 @@ husbandry/fishy_business|Anglerglück|Fang einen Fisch|Fishy Business|Catch a fi
 husbandry/balanced_diet|Ausgewogene Ernährung|Iss alles, was sich essen lässt|A Balanced Diet|Eat everything there is to eat
 `
 
-const LISTS: Record<Kind, string> = { item: ITEMS, entity: ENTITIES, biome: BIOMES, effect: EFFECTS, enchantment: ENCHANTMENTS }
+const LISTS: Record<Kind, string> = {
+  block: BLOCKS,
+  item: ITEMS,
+  entity: ENTITIES,
+  biome: BIOMES,
+  effect: EFFECTS,
+  enchantment: ENCHANTMENTS,
+}
 const rowsOf = (text: string) =>
   text
     .trim()
@@ -444,8 +453,8 @@ const rowsOf = (text: string) =>
     .map((line) => line.split('|'))
 
 export const REGISTRIES = {
-  item: rowsOf(ITEMS).map(([id]) => id),
-  block: rowsOf(ITEMS).map(([id]) => id),
+  item: rowsOf(`${BLOCKS.trim()}\n${ITEMS.trim()}`).map(([id]) => id),
+  block: rowsOf(BLOCKS).map(([id]) => id),
   entity_type: rowsOf(ENTITIES).map(([id]) => id),
   'worldgen/biome': rowsOf(BIOMES).map(([id]) => id),
   mob_effect: rowsOf(EFFECTS).map(([id]) => id),

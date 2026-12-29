@@ -1,4 +1,4 @@
-import { Database, MoreHorizontal, Plus } from 'lucide-react'
+import { MoreHorizontal, Plus } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import type { DatabasesState, Job, ServerDatabase, ServerDetail } from '@shared/types.ts'
 import { ServerPage, useServerJob } from '../app/server.tsx'

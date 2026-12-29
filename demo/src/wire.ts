@@ -18,6 +18,7 @@ const muted = new Set<string>()
 const since = new Map<string, number>()
 const away = new Map<string, Map<string, number>>()
 const missed = new Set<string>()
+export const awake: ((id: string) => void)[] = []
 let count = 1_000_000
 
 export class Wire {
@@ -169,6 +170,7 @@ export function start(id: string) {
       patch(id, { state: 'running', cpu: 24 })
       happen(id, 'start')
       muted.delete(id)
+      for (const hook of awake) hook(id)
     },
     lines.at(-1)![0] + 60,
   )

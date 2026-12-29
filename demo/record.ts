@@ -33,6 +33,7 @@ const TEXTS = 40_000
 const KINDS: MarketKind[] = ['mod', 'plugin', 'modpack', 'datapack']
 const ORDERS = ['relevance', 'downloads', 'updated']
 const RANGES = [60, 360, 1440, 10_080, 43_200]
+const VOICE = '9eGKb6K1'
 const SOFTWARE = ['vanilla', 'paper', 'purpur', 'fabric', 'quilt', 'forge', 'neoforge', 'velocity']
 
 type Query = Record<string, string | number | undefined>
@@ -128,8 +129,9 @@ async function recordFiles(id: string, path = '', depth = 0): Promise<void> {
   }
 }
 
-async function recordServer({ id, software }: Server) {
+async function recordServer({ id, page, software }: Server) {
   const area = `servers/${id}`
+  if (page) await get(`public/${page}`)
   const proxy = software === 'velocity'
   await get(area)
   for (const part of [
@@ -151,6 +153,7 @@ async function recordServer({ id, software }: Server) {
     'meeting',
     'content/verdict',
     'storage',
+    'voice',
   ])
     await get(`${area}/${part}`).catch(() => undefined)
   for (const minutes of RANGES) {
@@ -174,7 +177,7 @@ async function recordServer({ id, software }: Server) {
   for (const kind of ['join', 'leave', 'chat', 'death', 'advancement', 'command', 'start', 'stop', 'crash'])
     await get(`${area}/events`, { kind })
   await get(`${area}/ranks`).catch(() => undefined)
-  for (const part of ['polls', 'rhythm', 'places']) await get(`${area}/${part}`)
+  for (const part of ['polls', 'rhythm', 'places', 'contests']) await get(`${area}/${part}`)
   for (const year of (await get<Review>(`${area}/review`)).years) await get(`${area}/review`, { year })
   for (const { id: version } of (await get<{ id: string }[]>(`catalog/${software}/versions`)).slice(0, 10))
     await ask(`${area}/content/ready`, { version })
@@ -197,8 +200,10 @@ async function recordServer({ id, software }: Server) {
     const moments = await get<PastMoment[]>(`${area}/map/past`, { world: map!.world, dimension })
     await tiles(area, map!, dimension, moments, ['', '&klein=1', '&hoch=1', '&schicht=1'])
   }
-  for (const { icon, source, project } of (replies[`${area}/content`] as ContentState | undefined)?.files ?? [])
+  for (const { icon, path, source, project } of (replies[`${area}/content`] as ContentState | undefined)?.files ?? []) {
     if (icon) await picture(`icons/${source}/${project}`)
+    await get(`${area}/content/configs`, { path })
+  }
 }
 
 async function recordMarket(servers: Server[]) {
@@ -216,8 +221,11 @@ async function recordMarket(servers: Server[]) {
           await get(`market/modrinth/${id}/releases`, place)
         }
       }
+  await get(`market/modrinth/${VOICE}`)
+  await get(`market/modrinth/${VOICE}/releases`)
+  await picture(`icons/modrinth/${VOICE}`)
   for (const { id, software } of servers)
-    for (const project of known.get(software === 'fabric' ? 'mod' : 'plugin') ?? [])
+    for (const project of [VOICE, ...(known.get(software === 'fabric' ? 'mod' : 'plugin') ?? [])])
       await ask(`servers/${id}/content/preview`, { source: 'modrinth', project, release: null })
   for (const project of known.get('modpack') ?? [])
     for (const { id: release } of await get<Release[]>(`market/modrinth/${project}/releases`))
@@ -354,6 +362,7 @@ try {
     'settings/entries',
     'settings/ai',
     'templates',
+    'discord',
   ])
     await get(path)
   for (const { id } of await get<{ id: string }[]>('users')) await get(`users/${id}/sessions`)

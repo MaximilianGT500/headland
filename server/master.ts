@@ -12,6 +12,7 @@ import {
 } from '../shared/gifts.ts'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { m, packText } from '../shared/speech.ts'
+import { type Setting, SILENT_ANSWER } from '../shared/stage.ts'
 import type { Database } from './db.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
 import type { Players } from './players.ts'
@@ -28,8 +29,9 @@ const NO =
   /^(?:Can't give more|No player was found|No entity was found|Unknown |Incorrect argument|Expected |Invalid |Malformed|Unable to apply|Whilst parsing)|<--\[HERE\]/
 const YES = /^(?:Gave |Applied |Removed |Set |Clock |Target |The difficulty|Changed )/
 const ANSWER = new RegExp(`${YES.source}|${NO.source}`)
-const NOISE =
-  /^(?:Created new objective|Set display slot|Set \[|Removed objective|Reset |Nothing changed\. That display slot|Changed the render type|Unknown scoreboard objective|An objective already exists|Set .+ for .+ to -?\d+$)/
+const NOISE = new RegExp(
+  `^(?:Created new objective|Set display slot|Set \\[|Removed objective|Reset |Nothing changed\\. That display slot|Changed the render type|Unknown scoreboard objective|An objective already exists|Set .+ for .+ to -?\\d+$)|${SILENT_ANSWER.source}`,
+)
 
 interface Board {
   shown: string
@@ -110,7 +112,7 @@ export function createMaster({ db, players, servers, stage }: { db: Database; pl
   servers.bus.on('joined', (unit, player) => {
     const kits = unit.stored.settings.kits.filter(({ first }) => first)
     if (kits.length === 0 || !PLAYER_NAME.test(player)) return
-    const timer = setTimeout(() => {
+    servers.later(3000, () => {
       const guest = unit.online.get(player)
       if (!guest || unit.state !== 'running') return
       const known = db.get<{ first_at: number }>(
@@ -124,8 +126,7 @@ export function createMaster({ db, players, servers, stage }: { db: Database; pl
           remember(unit.stored.id, guest.uuid, kit.id)
           void give(unit.stored.id, player, kit.items).catch(troubled(unit))
         }
-    }, 3000)
-    timer.unref()
+    })
   })
 
   const quietly = (server: string, commands: string[]) =>
@@ -158,18 +159,18 @@ export function createMaster({ db, players, servers, stage }: { db: Database; pl
   const feed = async (unit: Unit, board: Board, scores: Scores) => {
     const { id } = unit.stored
     const online = new Set(unit.online.keys())
-    const commands: string[] = []
+    const settings: Setting[] = []
+    const gone: string[] = []
     for (const kind of kindsOf(scores)) {
       if (kind === 'health') continue
       const next = await players.tops(id, kind, online)
       const sent = board.sent.get(kind) ?? new Map<string, number>()
       for (const [name, value] of next)
-        if (sent.get(name) !== value && PLAYER_NAME.test(name))
-          commands.push(`scoreboard players set ${name} ${objectiveOf(kind)} ${value}`)
-      for (const name of sent.keys()) if (!next.has(name)) commands.push(`scoreboard players reset ${name} ${objectiveOf(kind)}`)
+        if (sent.get(name) !== value && PLAYER_NAME.test(name)) settings.push({ player: name, objective: objectiveOf(kind), value })
+      for (const name of sent.keys()) if (!next.has(name)) gone.push(`scoreboard players reset ${name} ${objectiveOf(kind)}`)
       board.sent.set(kind, next)
     }
-    await quietly(id, commands)
+    await quietly(id, [...stage.settings(unit, settings), ...gone])
   }
   const tend = async (unit: Unit, now = Date.now()) => {
     const { id, settings, software } = unit.stored
@@ -191,6 +192,7 @@ export function createMaster({ db, players, servers, stage }: { db: Database; pl
       board.fed = now
       await feed(unit, board, scores)
     }
+    if (stage.claimed(id)) return void Object.assign(board, { turn: -1, turned: 0 })
     if (scores.side.length > 0 && (board.turn < 0 || (scores.side.length > 1 && now - board.turned >= scores.seconds * 1000))) {
       board.turn = (board.turn + 1) % scores.side.length
       board.turned = now

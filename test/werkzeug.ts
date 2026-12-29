@@ -181,6 +181,7 @@ export async function openBench(env: Record<string, string> = {}, images?: strin
       await panel.close()
       if (process.env.ABGELEHNT) for (const line of new Set(docker.refused)) console.log(`ABGELEHNT ${line}`)
       globalThis.fetch = realFetch
+      await services.discord.close()
       await docker.close()
       await folder.remove()
     },

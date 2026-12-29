@@ -6,6 +6,7 @@ import { Refusal } from './errors.ts'
 import type { Jobs } from './jobs.ts'
 import type { Nodes } from './nodes.ts'
 import { isUp, type Servers } from './servers.ts'
+import type { Offers } from './offers.ts'
 import type { Tasks } from './tasks.ts'
 
 const STOP_WITHIN = 180
@@ -18,12 +19,14 @@ export function createMover({
   nodes,
   jobs,
   bundles,
+  offers,
   tasks,
 }: {
   servers: Servers
   nodes: Nodes
   jobs: Jobs
   bundles: Bundles
+  offers: Offers
   tasks: Tasks
 }) {
   const stateAt = async (place: Place, id: string) =>
@@ -79,6 +82,7 @@ export function createMover({
         nodes.release(id)
       } else {
         tasks.forget(id)
+        await offers.forget(id)
         await servers.remove(id, true)
       }
       if (to) nodes.adopt(to, await nodes.json<Server>(to, 'GET', `servers/${id}`))

@@ -1,18 +1,20 @@
 import { useParams } from '@tanstack/react-router'
-import { CalendarPlus } from 'lucide-react'
+import { CalendarPlus, Download, ExternalLink } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { nextOf, type PublicView } from '@shared/meeting.ts'
+import { nextOf, type PackOffer, type PublicView } from '@shared/meeting.ts'
 import type { MapInfo } from '@shared/types.ts'
 import { Ambient } from '../app/ambient.tsx'
 import { BrandLinks } from '../app/door.tsx'
 import { WorldMap, type MapServer, type View } from '../app/flat.tsx'
 import { MotdText } from '../app/motd.tsx'
 import type { Pin } from '../app/pins.tsx'
+import { goalOf, Ranks } from '../app/ranks.tsx'
 import { ReliefMap } from '../app/relief.tsx'
+import { Left } from '../app/when.tsx'
 import { fieldsOf, pictureOf, saveFile, send, useApi, useSend } from '../lib/api.ts'
 import { useBrand } from '../lib/brand.ts'
-import { ago, dateTime, plural } from '../lib/format.ts'
-import { say, t } from '../lib/i18n.ts'
+import { ago, bytes, count, dateTime, plural } from '../lib/format.ts'
+import { rich, say, t } from '../lib/i18n.ts'
 import { presentTiles } from '../lib/tiles.ts'
 import { STATE } from '../lib/words.ts'
 import { Button, Choice, CopyButton, Field, Input, Segments, Textarea } from '../ui/controls.tsx'
@@ -183,6 +185,75 @@ function Ask({ view }: { view: PublicView }) {
   )
 }
 
+function PackPart({ slug, pack }: { slug: string; pack: PackOffer }) {
+  const { extras, loader, mods, number, size, title, url, version } = pack
+  const link = `${location.origin}/api/public/${slug}/modpack.mrpack`
+  return (
+    <Section title={t`Mods`} note={t`Minecraft ${version} mit ${loader}`}>
+      {mods === null ? (
+        <>
+          <p className="max-w-prose text-sm text-soft">
+            {rich(t`Hier läuft das Modpack <0/> in Version ${number ?? ''}. Installier genau diese Version in deinem Launcher.`, [
+              <strong key="title" className="font-medium text-ink">
+                {title}
+              </strong>,
+            ])}
+          </p>
+          {url && (
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-4 inline-flex items-center gap-2 text-sm underline underline-offset-4 hover:text-soft"
+            >
+              {t`Zum Modpack`}
+              <ExternalLink size={13} />
+            </a>
+          )}
+          {extras.length > 0 && (
+            <>
+              <p className="pt-5 pb-2 text-sm text-soft">{t`Dazu brauchst du noch:`}</p>
+              <ul className="border-t border-line text-sm">
+                {extras.map(({ name, page }) => (
+                  <li key={name} className="border-b border-line py-2">
+                    {page ? (
+                      <a href={page} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-soft">
+                        {name}
+                      </a>
+                    ) : (
+                      name
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      ) : mods === 0 ? (
+        <p className="max-w-prose text-sm text-soft">
+          {t`Zum Mitspielen brauchst du keine Mods. Dein normales Minecraft in Version ${version} reicht.`}
+        </p>
+      ) : (
+        <>
+          <p className="max-w-prose text-sm text-soft">
+            {t`Zum Mitspielen brauchst du dieselben Mods wie der Server, zurzeit ${count(mods)}. Öffne das Modpack im Modrinth-Launcher, in Prism oder ATLauncher. Daraus wird ein eigenes Profil, dein normales Minecraft bleibt, wie es ist.`}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 pt-4">
+            <Button icon={<Download size={14} />} onClick={() => saveFile(`public/${slug}/modpack.mrpack`)}>
+              {size === null ? t`Modpack herunterladen` : t`Modpack herunterladen, ${bytes(size)}`}
+            </Button>
+            <CopyButton text={link} label={t`Link kopieren`} />
+          </div>
+          <p className="max-w-prose pt-3 text-xs text-faint">
+            {t`Ändern sich die Mods, gibt es unter demselben Link die neue Fassung.`}
+            {number && ` ${t`Diese ist ${number}.`}`}
+          </p>
+        </>
+      )}
+    </Section>
+  )
+}
+
 function Body({ view }: { view: PublicView }) {
   const { address } = view
   const host = address.replace(/:\d+$/, '')
@@ -224,6 +295,7 @@ function Body({ view }: { view: PublicView }) {
           <p className="mt-2 max-w-prose text-sm text-soft">
             {t`In Minecraft unter Mehrspieler auf „Server hinzufügen“ und die Adresse einfügen.`}
             {view.bedrock !== null && ` ${t`Bedrock: ${host}, Port ${String(view.bedrock)}.`}`}
+            {view.voice && ` ${t`Mit dem Mod Simple Voice Chat redest du im Spiel mit allen in deiner Nähe.`}`}
             {view.whitelist &&
               ` ${view.requests ? t`Der Server hat eine Whitelist. Melde dich unten an.` : t`Der Server hat eine Whitelist.`}`}
           </p>
@@ -240,6 +312,13 @@ function Body({ view }: { view: PublicView }) {
               ))}
             </ul>
           )}
+        </Section>
+      )}
+      {view.pack && <PackPart slug={view.slug} pack={view.pack} />}
+      {view.contest && (
+        <Section title={view.contest.title} note={rich(t`Noch <0/>`, [<Left until={view.contest.endsAt} />])}>
+          <p className="pb-4 text-sm text-soft">{goalOf(view.contest.kind, view.contest.what)}</p>
+          {view.contest.ranks && <Ranks kind={view.contest.kind} ranks={view.contest.ranks} most={10} />}
         </Section>
       )}
       {dates.length > 0 && (
@@ -261,7 +340,10 @@ function Body({ view }: { view: PublicView }) {
                 <span className="min-w-0">
                   <span className="block font-medium break-words">{date.title}</span>
                   {date.text && <span className="block break-words whitespace-pre-line text-soft">{date.text}</span>}
-                  {date.weekly && <span className="text-xs text-faint">{t`Jede Woche`}</span>}
+                  <span className="flex flex-wrap gap-x-4 text-xs text-faint">
+                    {date.weekly && <span>{t`Jede Woche`}</span>}
+                    {date.game && <span>{t`Mit Wettbewerb`}</span>}
+                  </span>
                 </span>
               </li>
             ))}

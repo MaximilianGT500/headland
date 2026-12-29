@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { marksOf } from '../server/greeter.ts'
-import { encodePng, heightIn, heightsOf, packLayers, paintRegion } from '../server/anvil.ts'
+import { encodePng, heightIn, heightsOf } from '../server/anvil.ts'
 import { nbtOf, tag } from '../server/demo/region.ts'
 import { spotsIn } from '../server/places.ts'
 import { readNbt } from '../server/nbt.ts'
@@ -87,7 +87,8 @@ test('ein Balken läuft ab und verschwindet wieder', async () => {
   await bench.emi.post(`servers/${id}/announce`, { announce: wish({ way: 'bossbar', seconds: 2 }) })
   assert.ok(sent.some((line) => line === 'bossbar set headland:ansage max 2'))
   await until(() => sent.includes('bossbar remove headland:ansage'), 'das Ende des Balkens')
-  assert.ok(sent.includes('bossbar set headland:ansage value 1'))
+  assert.ok(sent.includes('execute store result bossbar headland:ansage value run data get storage headland:zahl eins 1'))
+  assert.ok(!bench.docker.of(id)!.heard.some((line) => line.includes('changed value to 1')))
   await assert.rejects(bench.emi.post(`servers/${id}/announce`, { announce: wish(), player: 'Mia' }), /spielt gerade nicht/)
   await assert.rejects(bench.emi.post(`servers/${id}/announce`, { announce: wish({ colors: ['rot'] }) }))
 })

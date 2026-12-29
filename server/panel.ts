@@ -15,12 +15,14 @@ import { createBundles } from './bundle.ts'
 import { createCommands } from './commands.ts'
 import { makeFolders, type Config } from './config.ts'
 import { createContent } from './content.ts'
+import { createContests } from './contests.ts'
 import { createCourier } from './courier.ts'
 import { createCreator } from './creator.ts'
 import { createDatabases } from './databases.ts'
 import { openDatabase } from './db.ts'
 import { createDetective } from './detective.ts'
 import { createDictionary } from './dictionary.ts'
+import { createDiscord } from './discord/bot.ts'
 import { createDocker } from './docker.ts'
 import { createDrives } from './drive.ts'
 import { reasonOf, Refusal } from './errors.ts'
@@ -40,6 +42,7 @@ import { createNetworks } from './network.ts'
 import { createNodes } from './nodes.ts'
 import { createNotices } from './notices.ts'
 import { createNotify } from './notify.ts'
+import { createOffers } from './offers.ts'
 import { createMeetings } from './meeting.ts'
 import { createPushes, type Told } from './push.ts'
 import { createParcel } from './parcel.ts'
@@ -65,6 +68,7 @@ import { createStats } from './stats.ts'
 import { createStorages } from './storage.ts'
 import { createTasks } from './tasks.ts'
 import { createTemplates } from './templates.ts'
+import { createVoice } from './voice.ts'
 import { createWeb } from './web.ts'
 import { createWorlds } from './worlds.ts'
 
@@ -116,9 +120,13 @@ export function createPanel(config: Config) {
   const greeter = createGreeter({ db, live, servers, stage })
   const places = createPlaces({ db, live, servers, worlds, stage })
   const master = createMaster({ db, players, servers, stage })
+  const dictionary = createDictionary({ config, servers, web })
   const feats = createFeats({ db, worlds })
   const records = createRecords({ db, live, players, servers, stage })
-  const meetings = createMeetings({ db, live, notify, places, records, servers, stage, worlds })
+  const contests = createContests({ db, dictionary, live, master, notify, servers, stage })
+  const offers = createOffers({ config, content, market, packs, servers })
+  const voice = createVoice({ content, jobs, live, servers })
+  const meetings = createMeetings({ contests, db, live, notify, offers, places, records, servers, stage, voice, worlds })
   const reviews = createReviews({ db, servers, worlds })
   const reports = createReports({ db, notify, servers })
   const tasks = createTasks({ db, servers, backups, notify, live, content, stage })
@@ -128,7 +136,6 @@ export function createPanel(config: Config) {
   const resources = createResources({ servers, files, pool })
   const storages = createStorages({ config, db, live, pool, servers })
   const commands = createCommands({ config, servers, web })
-  const dictionary = createDictionary({ config, servers, web })
   const nodes = createNodes({
     db,
     live,
@@ -141,11 +148,6 @@ export function createPanel(config: Config) {
   })
   const brand = createBrand({ db, config })
   const pushes = createPushes({ auth, contact: config.home, db, icon: () => brand.manifest().icons[0]!.src })
-  if (!config.nodeKey) {
-    const pass = (told: Told) => void pushes.tell(told).catch(() => undefined)
-    notify.listen(pass)
-    nodes.onTold(pass)
-  }
   const main = (): MainNode => ({
     name: '',
     place: '',
@@ -189,10 +191,19 @@ export function createPanel(config: Config) {
   const drives = createDrives(files)
   const sftp = createSftp({ config, db, auth, audit, drives, nodes, fleet })
   const board = config.nodeKey ? null : createBoard({ db, notify, fleet })
+  const discord = config.nodeKey ? null : createDiscord({ config, db, fleet, live })
+  if (discord) {
+    const pass = (told: Told) => {
+      void pushes.tell(told).catch(() => undefined)
+      discord.told(told)
+    }
+    notify.listen(pass)
+    nodes.onTold(pass)
+  }
   const bundles = createBundles({ config, databases, db, live, servers, tasks })
   const courier = createCourier({ backups, bundles, config, db, jobs, live, pool, servers, tasks })
   courier.onProblem(notify.lateBackup)
-  const move = createMover({ servers, nodes, jobs, bundles, tasks })
+  const move = createMover({ servers, nodes, jobs, bundles, offers, tasks })
   const advisor = createAdvisor({ db, servers, content })
   const generator = createGenerator({ servers, content })
   const brakes = createBrakes({ config, content, jobs, live, servers })
@@ -275,7 +286,10 @@ export function createPanel(config: Config) {
     master,
     feats,
     records,
+    contests,
     meetings,
+    offers,
+    voice,
     reviews,
     reports,
     commands,
@@ -304,6 +318,7 @@ export function createPanel(config: Config) {
     fleet,
     board,
     bundles,
+    discord,
     move,
     parcel,
     dismiss(user: string) {
@@ -322,6 +337,8 @@ export function createPanel(config: Config) {
       servers.know()
       await useDocker()
       await servers.load()
+      contests.open()
+      discord?.open()
       courier.open()
       void tidy().catch(() => undefined)
     },
@@ -335,12 +352,14 @@ export function createPanel(config: Config) {
       await drives.close()
       nodes.close()
       board?.close()
+      discord?.close()
       courier.close()
       tasks.close()
       greeter.close()
       master.close()
       records.close()
       meetings.close()
+      contests.close()
       reports.close()
       stage.close()
       notify.close()

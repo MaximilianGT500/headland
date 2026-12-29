@@ -17,6 +17,7 @@ const CODES: Record<Language, string> = {
   pl: 'pl_pl',
   pt: 'pt_br',
 }
+const SHAPE = 2
 const TABS = ['story', 'nether', 'end', 'adventure', 'husbandry']
 
 type Registries = Record<string, string[] | undefined>
@@ -33,10 +34,12 @@ export function buildWords(version: string, registries: Registries, lines: Lines
       }),
     )
   const item = named(registries.item, 'item', 'block')
+  const block = Object.entries(named(registries.block, 'block'))
   return {
     version,
     item,
-    block: Object.fromEntries(Object.entries(named(registries.block, 'block')).filter(([id]) => !item[id])),
+    block: Object.fromEntries(block.filter(([id]) => !item[id])),
+    placed: block.flatMap(([id]) => (item[id] ? [id] : [])),
     entity: named(registries.entity_type, 'entity'),
     biome: named(registries['worldgen/biome'] ?? registries.biome, 'biome'),
     effect: named(registries.mob_effect, 'effect'),
@@ -73,7 +76,7 @@ export function createDictionary({ config, servers, web }: { config: Config; ser
     let work = busy.get(key)
     if (!work) {
       work = (async () => {
-        const file = join(config.folders.cache, 'worte', `${key}.json`)
+        const file = join(config.folders.cache, 'worte', `${key}-${SHAPE}.json`)
         const saved = await readFile(file, 'utf8').catch(() => null)
         if (saved) return JSON.parse(saved) as Words
         const words = await build(version, language)

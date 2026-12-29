@@ -9,6 +9,8 @@ Hier steht, wie du einen Minecraft-Server anlegst und was du danach mit ihm mach
 - [Mods und Plugins](#mods-und-plugins)
 - [Welten und Karte](#welten-und-karte)
 - [Spieler](#spieler)
+- [Spielleitung](#spielleitung)
+- [Treffpunkt und öffentliche Seite](#treffpunkt-und-öffentliche-seite)
 - [Chat, Ansagen und Umfragen](#chat-ansagen-und-umfragen)
 - [Rückblick](#rückblick)
 - [Konsole und Protokoll](#konsole-und-protokoll)
@@ -107,6 +109,25 @@ Dein Server und deine Welten bleiben unberührt: Die Kopie hat eine neue Welt, k
 
 Unter **Einstellungen › Version** fragt **Für … prüfen** bei Modrinth und CurseForge nach, ob es zu jedem deiner Mods oder Plugins schon eine Datei für die neue Version gibt. So weißt du vor dem Wechsel, was danach fehlt. Bei Dateien, die aus keinem der beiden Kataloge stammen, steht das dabei.
 
+### Einstellungen als Formular
+
+Viele Plugins und Mods haben eine Datei mit Einstellungen. Headland macht daraus ein Formular mit Schaltern, Zahlen und Listen und zeigt daneben, was der Autor in der Datei dazu erklärt. Du öffnest es beim Plugin oder Mod unter **Einstellungen**, oder unter **Dateien** mit **Formular**.
+
+- Geändert wird nur die Zeile, um die es geht. Kommentare und Reihenfolge bleiben, wie sie sind.
+- Es geht mit YAML, TOML, JSON, HOCON, `.properties` und `.cfg`. Was sich nur im Text ändern lässt, steht unter dem Formular.
+- Das meiste gilt erst ab dem nächsten Start.
+
+### Sprachchat
+
+Mit [Simple Voice Chat](https://modrepo.de/minecraft/voicechat/wiki) hören sich Spieler, die im Spiel nah beieinander stehen.
+
+1. Öffne unter **Plugins** oder **Mods** den Reiter **Sprachchat** und klick auf **Sprachchat einrichten**. Headland installiert ihn und gibt ihm einen eigenen Port, bei mehreren Servern jedem einen anderen.
+2. Starte den Server neu.
+3. Leite den angezeigten Port im Router weiter, meistens `24454`, und zwar als **UDP**. Der Port von Minecraft reicht dafür nicht.
+4. Wer mitreden will, installiert denselben Mod im eigenen Minecraft. Alle anderen spielen normal mit.
+
+Ob jemand erreichbar ist, prüfst du im Spiel mit `/voicechat test Emi`. Hinter einem Proxy richtest du den Sprachchat auf jedem Server dahinter ein, nicht auf dem Proxy. Läuft so ein Server auf einem anderen Rechner als der Proxy, trag in den Einstellungen des Mods bei `voice_host` die Adresse seines Rechners ein.
+
 ## Welten und Karte
 
 **Karte** zeigt deine Welt, ab Minecraft 1.13, mit den Spielern darauf. Oben schaltest du um:
@@ -160,11 +181,23 @@ Hier greifst du ein, ohne Befehle zu tippen:
 
 Gegenstände, Effekte und Verzauberungen kennt Headland aus den Daten der Minecraft-Version, die der Server hat. Die Zahlen der Anzeigetafel stammen aus der Statistik von Minecraft und ändern sich, wenn der Server die Welt speichert.
 
+### Wettbewerbe
+
+Wer fängt in 30 Minuten die meisten Fische? Unter **Spielleitung › Wettbewerbe** suchst du eine von 14 Disziplinen aus, zum Beispiel Monster jagen, einen bestimmten Block abbauen, um die Wette schwimmen oder mit Elytren fliegen. Headland zählt mit, zeigt den Stand rechts im Bild und die Zeit im Balken oben und ruft am Ende die Besten aus.
+
+- **Preise** sind [Kits](#spielleitung), für die ersten drei Plätze und auf Wunsch für alle mit Punkten. Bei Gleichstand bekommen beide denselben Preis. Wer am Ende nicht da ist, bekommt ihn beim nächsten Besuch.
+- **Gleich anfangen** oder an einem Termin, auch jede Woche. Dann steht der Wettbewerb auch beim [Treffpunkt](#treffpunkt-und-öffentliche-seite), und Headland erinnert vorher daran.
+- **Startet der Server zwischendurch neu**, geht es mit demselben Stand weiter. Die Uhr läuft dabei weiter.
+- Die öffentliche Seite zeigt den laufenden Wettbewerb, mit Namen nur, wenn du Namen dort erlaubst.
+
+Es zählt, was ab dem Anfang passiert. Wettbewerbe brauchen Minecraft ab 1.13.
+
 ## Treffpunkt und öffentliche Seite
 
 - **Termine:** Bauabend, Drachenkampf oder Umzug, einmal oder jede Woche. Headland erinnert eine Stunde und 15 Minuten vorher im Chat, zeigt den Beginn groß im Bild und startet den Server auf Wunsch zehn Minuten vorher.
 - **Öffentliche Seite:** Eine Seite für deine Spieler unter einer Adresse wie `panel.example.com/s/survival`, ohne Anmeldung. Darauf stehen die Adresse zum Beitreten, wer online ist, die nächsten Termine mit Link für den Kalender und dein eigener Text. Die Karte kommt dazu, wenn du es willst, flach und in 3D. Spieler, Seed und Betten zeigt sie dort nicht.
 - **Anfragen:** Wer mitspielen möchte, trägt auf der Seite den Spielernamen ein und beantwortet deine Frage. Nimmst du an, steht die Person sofort auf der Whitelist.
+- **Modpack für Mitspieler:** Bei einem Server mit Mods bietet die Seite an, was deine Mitspieler brauchen. Läuft dort ein Modpack aus dem Katalog, führt sie genau zu dieser Version. Sonst packt Headland die Mods zusammen, die auf den Client gehören, für den Modrinth-Launcher, Prism und ATLauncher. Ändert sich etwas, steht unter demselben Link die neue Fassung.
 
 Ob dort Namen, nur eine Zahl oder nichts zu den Spielern steht, richtet sich nach **Einstellungen › Server**, wie bei der [Statusseite](betrieb.md#statusseite-und-abzeichen).
 
@@ -211,7 +244,7 @@ Antworten können falsch sein. Lies einen Vorschlag, bevor du ihn übernimmst. G
 
 ## Dateien und SFTP
 
-Unter **Dateien** öffnest, änderst, verschiebst und entpackst du alles im Ordner des Servers. **Verlauf** zeigt frühere Fassungen einer Datei aus deinen Backups und was sich geändert hat.
+Unter **Dateien** öffnest, änderst, verschiebst und entpackst du alles im Ordner des Servers. Einstellungen von Plugins und Mods zeigt Headland auf Wunsch [als Formular](#einstellungen-als-formular). **Verlauf** zeigt frühere Fassungen einer Datei aus deinen Backups und was sich geändert hat.
 
 Für viele Dateien nimmst du SFTP. Ein Administrator schaltet es unter **Verwaltung › Einstellungen** ein. Den Zugang zeigt dir der Server unter **Dateien**, es gelten dein Name und dein Passwort von Headland oder ein SSH-Schlüssel, den du unter **Konto** hinterlegst. Du siehst nur die Server, die du verwalten darfst, auch die auf anderen Nodes.
 

@@ -23,6 +23,7 @@ const TABLES = {
   fetched: ['server_id', 'uuid', 'kit', 'at'],
   remarks: ['id', 'server_id', 'uuid', 'name', 'kind', 'text', 'by_name', 'at', 'until'],
   letters: ['id', 'server_id', 'to_name', 'from_name', 'text', 'at'],
+  contests: ['id', 'server_id', 'date_id', 'date_at', 'at', 'record', 'state'],
   dates: ['id', 'server_id', 'record', 'told'],
   requests: ['id', 'server_id', 'name', 'text', 'at', 'state', 'by_name'],
   backups: ['id', 'server_id', 'at', 'note', 'reason', 'size', 'added', 'files', 'kept', 'checked_at', 'damaged', 'away_at'],

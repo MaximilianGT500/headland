@@ -11,6 +11,7 @@ Unter **Verwaltung** kümmerst du dich um Rechner, Personen und das Aussehen. Zu
 - [Passkeys](#passkeys)
 - [Anmelden mit Discord, GitHub, Google oder eigenem Dienst](#anmelden-mit-discord-github-google-oder-eigenem-dienst)
 - [Zweiten Faktor verlangen](#zweiten-faktor-verlangen)
+- [Discord](#discord)
 - [KI für die Konsole](#ki-für-die-konsole)
 - [Marke, Themes und Anmeldung](#marke-themes-und-anmeldung)
 - [Hinweise](#hinweise)
@@ -120,6 +121,35 @@ Headland fragt nur nach dem, was es zum Wiedererkennen braucht: die Kennung und 
 Unter **Verwaltung › Einstellungen** machst du den zweiten Faktor zur Pflicht, für die Verwaltung oder für alle. Wer noch keinen hat, richtet ihn bei der nächsten Anmeldung ein und kommt vorher nicht weiter. Mit einem [Passkey](#passkeys) angemeldet ist er schon erfüllt. API-Schlüssel gelten weiter, SFTP geht erst danach wieder.
 
 Vorher musst du ihn für dich selbst eingerichtet haben.
+
+## Discord
+
+Ein eigener Bot verbindet deine Server mit eurem Discord. Der Chat läuft in beide Richtungen, und wer wissen will, wer gerade spielt, tippt `/status`.
+
+1. Leg im [Developer Portal von Discord](https://discord.com/developers/applications) mit **New Application** eine Anwendung an. Ihr Name ist später der Name des Bots.
+2. Öffne dort **Bot** und klick auf **Reset Token**. Discord zeigt den Token nur einmal.
+3. Trag ihn in Headland unter **Verwaltung › Discord** ein. Dass der Bot Nachrichten lesen darf, stellt Headland dabei selbst ein.
+4. Klick auf **Bot einladen** und such euren Discord-Server aus.
+5. Mit **Server verbinden** legst du fest, welcher Minecraft-Server in welchen Kanal gehört.
+
+Für jeden verbundenen Server bestimmst du:
+
+- **Chat in beide Richtungen.** Im Kanal schreibt der Bot mit Namen und Kopf des Spielers, im Spiel stehen `[Discord]` und der Name von dort davor.
+- **Meldungen**, zum Beispiel Beitritte, Tode, Fortschritte, Abstürze, Termine und Anfragen zum Mitspielen.
+- **Statusnachricht:** Eine Nachricht, die Headland immer aktuell hält: ob der Server läuft, wer spielt, die Adresse und der nächste Termin.
+- **Rollen**, die starten, stoppen und Anfragen annehmen dürfen, und Rollen für die Konsole. Ohne Auswahl darf es niemand.
+
+| Befehl                                        | Für wen                            |
+| --------------------------------------------- | ---------------------------------- |
+| `/status`, `/termine`                         | Alle im Kanal                      |
+| `/start`, `/stopp`, `/neustart`, `/whitelist` | Rollen, die steuern dürfen         |
+| `/befehl`                                     | Rollen mit Zugriff auf die Konsole |
+
+Discord zeigt die Befehle in der Sprache, die jede Person dort eingestellt hat. Was jemand von Discord aus tut, steht mit dem Namen und dem Zusatz „(Discord)“ unter **Verwaltung › Protokoll**.
+
+- Der Bot meldet sich selbst bei Discord. Headland braucht dafür keine Adresse, die von außen erreichbar ist.
+- Eine Rolle auf Discord reicht zum Steuern. Achte darauf, wer sie dort vergeben darf.
+- Mit dem Chat und den Meldungen gehen Spielernamen und Texte an Discord. Sag deinen Spielern, dass der Kanal mitliest.
 
 ## KI für die Konsole
 

@@ -1,12 +1,13 @@
-import { Cloud, CloudLightning, CloudRain, Moon, MoonStar, Plus, Sun, SunDim, Sunrise, Sunset, Trash2 } from 'lucide-react'
+import { CloudLightning, CloudRain, Moon, MoonStar, Plus, Sun, SunDim, Sunrise, Sunset, Trash2 } from 'lucide-react'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { type Gift, type Kit, SCORE_IDS, SCORES, type ScoreKind, type Scores } from '@shared/gifts.ts'
 import { may } from '@shared/rights.ts'
 import type { ServerDetail } from '@shared/types.ts'
+import { ContestView } from '../app/contests.tsx'
 import { FRESH_GIFT, GiftList, sortedNames, summaryOf } from '../app/gifts.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
-import { count, plural } from '../lib/format.ts'
+import { count } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
 import { useNames } from '../lib/names.ts'
 import { useFilters } from '../lib/search.ts'
@@ -418,7 +419,10 @@ function Board({ server }: { server: ServerDetail }) {
               </li>
             ))}
           </ul>
-          <Setting title={t`Wechseln nach`} hint={t`Wenn du mehrere Listen gewählt hast`}>
+          <Setting
+            title={t`Wechseln nach`}
+            hint={t`Wenn du mehrere Listen gewählt hast. Wer Op ist, sieht dann bei jedem Wechsel eine graue Zeile im Chat.`}
+          >
             {(id) => (
               <Select
                 id={id}
@@ -495,12 +499,15 @@ export function MasterPage() {
             onChange={(next) => setFilters({ view: next === 'jetzt' ? '' : next })}
             tabs={[
               { value: 'jetzt', label: t`Jetzt¦Spielleitung` },
+              { value: 'wettbewerbe', label: t`Wettbewerbe` },
               { value: 'kits', label: t`Kits`, count: settingsOf(server).kits.length },
               ...(may(server, 'settings') ? [{ value: 'tafel', label: t`Anzeigetafel` }] : []),
             ]}
           />
           <div className="pt-6">
-            {view === 'kits' ? (
+            {view === 'wettbewerbe' ? (
+              <ContestView server={server} />
+            ) : view === 'kits' ? (
               <Kits server={server} />
             ) : view === 'tafel' && may(server, 'settings') ? (
               <Board server={server} />

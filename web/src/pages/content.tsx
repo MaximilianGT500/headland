@@ -1,8 +1,10 @@
-import { ExternalLink, FileUp, RefreshCw, Trash2 } from 'lucide-react'
+import { ExternalLink, FileUp, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import {
   SOURCE_TITLE,
+  type ConfigFile,
   type ContentFile,
   type ContentState,
   type Hit,
@@ -19,9 +21,10 @@ import { ServerPage, useServerJob } from '../app/server.tsx'
 import { isUp } from '../app/power.tsx'
 import { useUploads } from '../app/uploads.ts'
 import { canSearch, SearchCause, VerdictNotice } from '../app/verdict.tsx'
-import { pictureOf, saveFile, send, upload, useApi, useAsk, useSend } from '../lib/api.ts'
+import { VoiceView } from '../app/voice.tsx'
+import { pictureOf, saveFile, send, useApi, useAsk, useSend } from '../lib/api.ts'
 import { ago, bytes, count, date, few, listed, plural } from '../lib/format.ts'
-import { useFilters } from '../lib/search.ts'
+import { useFilters, useGo } from '../lib/search.ts'
 import { say, speech, t } from '../lib/i18n.ts'
 import { SIDE } from '../lib/words.ts'
 import { Button, Choice, DropZone, Field, Input, SearchField, Switch } from '../ui/controls.tsx'
@@ -385,6 +388,40 @@ function OtherVersions({ server, file }: { server: ServerDetail; file: ContentFi
   )
 }
 
+function Tuning({ server, file }: { server: ServerDetail; file: ContentFile }) {
+  const configs = useApi<ConfigFile[]>(`servers/${server.id}/content/configs`, { path: file.path })
+  const go = useGo()
+  return (
+    <Section title={t`Einstellungen`}>
+      <Loaded query={configs}>
+        {(list) =>
+          list.length === 0 ? (
+            <p className="max-w-prose text-sm text-soft">
+              {t`Noch gibt es keine Datei dazu. Viele legen ihre Einstellungen erst beim ersten Start an.`}
+            </p>
+          ) : (
+            <ul className="border-t border-line">
+              {list.map(({ path, changedAt }) => (
+                <li key={path} className="border-b border-line">
+                  <button
+                    type="button"
+                    onClick={() => go(`/server/${server.id}/dateien`, { file: path, view: 'formular' })}
+                    className="flex w-full items-center gap-3 rounded-sm py-2.5 text-left text-sm hover:bg-raise"
+                  >
+                    <SlidersHorizontal size={14} className="shrink-0 text-faint" />
+                    <span className="min-w-0 flex-1 truncate">{path.split('/').slice(1).join('/')}</span>
+                    <span className="text-xs whitespace-nowrap text-faint">{ago(changedAt)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Loaded>
+    </Section>
+  )
+}
+
 function FileDetails({ server, file }: { server: ServerDetail; file: ContentFile }) {
   return (
     <>
@@ -432,6 +469,7 @@ function FileDetails({ server, file }: { server: ServerDetail; file: ContentFile
           ]}
         />
       </Section>
+      {file.kind !== 'datapack' && may(server, 'files') && <Tuning server={server} file={file} />}
       {file.source && file.project && <OtherVersions server={server} file={file} />}
     </>
   )
@@ -716,6 +754,7 @@ export function ContentPage() {
                 { value: 'suche', label: t`${word.some} suchen` },
                 ...(word.kind === 'mod' ? [{ value: 'pack', label: t`Modpack` }] : []),
                 ...(server.software !== 'forge' && server.software !== 'quilt' ? [{ value: 'bedrock', label: t`Bedrock` }] : []),
+                ...(SOFTWARE_INFO[server.software].proxy ? [] : [{ value: 'sprache', label: t`Sprachchat` }]),
               ]}
             />
             <div className="pt-6">
@@ -725,6 +764,8 @@ export function ContentPage() {
                 <PackTab server={server} />
               ) : view === 'bedrock' ? (
                 <Bedrock server={server} />
+              ) : view === 'sprache' ? (
+                <VoiceView server={server} />
               ) : (
                 <Installed server={server} />
               )}

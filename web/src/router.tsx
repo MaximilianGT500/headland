@@ -65,6 +65,7 @@ export const router = createRouter({
     page('/verwaltung/aussehen', () => import('./pages/look.tsx'), 'LookPage'),
     page('/verwaltung/hinweise', () => import('./pages/board.tsx'), 'BoardPage'),
     page('/verwaltung/melden', () => import('./pages/notifications.tsx'), 'NotificationsPage'),
+    page('/verwaltung/discord', () => import('./pages/discord.tsx'), 'DiscordPage'),
     page('/verwaltung/ki', () => import('./pages/ai.tsx'), 'AiPage'),
     page('/verwaltung/fernsicherung', () => import('./pages/depot.tsx'), 'DepotPage'),
     page('/verwaltung/protokoll', () => import('./pages/audit.tsx'), 'AuditPage'),

@@ -12,8 +12,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { readForm } from '@shared/forms/index.ts'
 import type { FileContent, FileEntry, Job, ServerDetail, Version } from '@shared/types.ts'
+import { ConfigForm } from '../app/form.tsx'
+import { isUp } from '../app/power.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { SftpDialog } from '../app/sftp.tsx'
 import { useUploads } from '../app/uploads.ts'
@@ -21,11 +24,11 @@ import { fieldsOf, saveFile, send, useApi, useSend } from '../lib/api.ts'
 import { ago, bytes, dateTime, plural } from '../lib/format.ts'
 import { useFilters } from '../lib/search.ts'
 import { t } from '../lib/i18n.ts'
-import { Button, Field, Input, SearchField, Select } from '../ui/controls.tsx'
+import { Button, Field, Input, SearchField, Segments, Select } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Diff } from '../ui/diff.tsx'
 import { Editor } from '../ui/editor.tsx'
-import { Empty, Loaded, Section } from '../ui/layout.tsx'
+import { Empty, Loaded, SaveBar, Section } from '../ui/layout.tsx'
 import { Progress } from '../ui/marks.tsx'
 import { complain, Confirm, Dialog, Drawer, Menu, type MenuItem, notify } from '../ui/overlay.tsx'
 import { Table, type Column } from '../ui/table.tsx'
@@ -181,6 +184,9 @@ function FileForm({
 }) {
   const [text, setText] = useState(file.text)
   const [past, setPast] = useState(false)
+  const [search, setFilters] = useFilters()
+  const shaped = useMemo(() => readForm(file.path, file.text) !== null, [file.path, file.text])
+  const formed = shaped && search.view === 'formular'
   const save = useSend(
     () => send<FileContent>('PUT', `servers/${server.id}/files/text`, { path: file.path, text, changedAt: file.changedAt }),
     [],
@@ -190,7 +196,7 @@ function FileForm({
     changed &&
     save.mutate(undefined, {
       onSuccess: () => {
-        notify(t`Gespeichert`, file.path)
+        notify(t`Gespeichert`, isUp(server) && shaped ? t`Das meiste gilt erst ab dem nächsten Start.` : file.path)
         onSaved()
       },
       onError: complain,
@@ -198,6 +204,17 @@ function FileForm({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 pb-4">
+        {shaped && (
+          <Segments
+            label={t`Ansicht`}
+            value={formed ? 'formular' : 'text'}
+            options={[
+              { value: 'formular', label: t`Formular` },
+              { value: 'text', label: t`Text` },
+            ]}
+            onChange={(view) => setFilters({ view: view === 'text' ? '' : view })}
+          />
+        )}
         <span className="mr-auto text-sm text-faint">
           {t`${bytes(file.size)}, geändert ${ago(file.changedAt)}.`}{' '}
           {changed ? <span className="text-wait">{t`Noch nicht gespeichert.`}</span> : t`Alles gespeichert.`}
@@ -214,9 +231,11 @@ function FileForm({
         >
           {t`Herunterladen`}
         </Button>
-        <Button look="solid" busy={save.isPending} disabled={!changed} onClick={store}>
-          {t`Speichern`}
-        </Button>
+        {!formed && (
+          <Button look="solid" busy={save.isPending} disabled={!changed} onClick={store}>
+            {t`Speichern`}
+          </Button>
+        )}
       </div>
       <Drawer open={past} onClose={() => setPast(false)} title={t`Verlauf von ${file.path.split('/').at(-1)}`}>
         {past && (
@@ -232,13 +251,22 @@ function FileForm({
           />
         )}
       </Drawer>
-      <Editor
-        name={file.path}
-        value={text}
-        onChange={setText}
-        onSave={store}
-        className="h-[calc(100dvh-16rem-var(--room,0rem))] min-h-96"
-      />
+      {formed ? (
+        <>
+          <div className="border-t border-line pt-6">
+            <ConfigForm name={file.path} text={text} saved={file.text} onChange={setText} />
+          </div>
+          <SaveBar open={changed} busy={save.isPending} onReset={() => setText(file.text)} onSave={store} />
+        </>
+      ) : (
+        <Editor
+          name={file.path}
+          value={text}
+          onChange={setText}
+          onSave={store}
+          className="h-[calc(100dvh-16rem-var(--room,0rem))] min-h-96"
+        />
+      )}
     </>
   )
 }
@@ -475,7 +503,7 @@ export function FilesPage() {
             <FileEditor
               server={server}
               path={file}
-              onClose={() => setFilters({ file: '', path: file.split('/').slice(0, -1).join('/') })}
+              onClose={() => setFilters({ file: '', view: '', path: file.split('/').slice(0, -1).join('/') })}
             />
           ) : (
             <FolderView key={path} server={server} path={path} />

@@ -1,20 +1,16 @@
 import type { AiSettings } from '@shared/ai.ts'
 import type { Brand, Look } from '@shared/look.ts'
 import type { Role } from '@shared/rights.ts'
-import { inner, m, type Language, type Text } from '@shared/speech.ts'
+import { m, type Language } from '@shared/speech.ts'
 import type { Announcement, Poll } from '@shared/stage.ts'
 import type {
   Backup,
   BackupsState,
   BoardNotice,
-  ContentFile,
   ContentState,
   EntrySettings,
   ErrorBody,
-  FileContent,
-  FileEntry,
   Hits,
-  InstallPreview,
   LogHits,
   MainNode,
   MapInfo,
@@ -28,7 +24,6 @@ import type {
   PollsState,
   PowerAction,
   Realm,
-  Release,
   Server,
   ServerDetail,
   ServerSettings,
@@ -37,14 +32,17 @@ import type {
   TaskInput,
   Template,
   User,
-  Verdict,
   World,
 } from '@shared/types.ts'
 import { remember } from '../../web/src/lib/i18n.ts'
 import * as ai from './ai.ts'
 import { me, needRunning, newId, NOTE, Refused, type Work } from './base.ts'
 import { detailOf, keyOf, recording, replyOf, serverOf } from './data.ts'
+import { CONTESTS } from './contests.ts'
+import { DISCORD } from './discord.ts'
+import { FILES } from './files.ts'
 import { MASTER, note, showMap, showPage, words } from './master.ts'
+import { VOICE } from './voice.ts'
 import { changed, echo, generate, happen, isUp, letBack, patch, print, sendAway, start, steer, stop, work } from './wire.ts'
 
 const MB = 1024 * 1024
@@ -92,6 +90,7 @@ function read(path: string, query: URLSearchParams): unknown {
   if (area === 'public') return part === 'map' ? showMap(id!) : showPage(id!)
   if (area === 'servers' && part === 'words') return words(id!)
   const reply = key in recording.replies ? recording.replies[key] : query.has('software') ? recording.replies[path] : undefined
+  if (reply === undefined && path.endsWith('/content/configs')) return []
   if (reply === undefined) throw new Refused(404, m`Diese Auswahl ist in der Demo nicht enthalten.`)
   return path === 'session' ? { ...(reply as Session), me: { ...(reply as Session).me!, language: null } } : reply
 }
@@ -138,104 +137,6 @@ function act(id: string, { action, name, reason, until }: { action: PlayerAction
     player.lastAt = Date.now()
     sendAway(id, name, action === 'ban')
   } else throw new Refused(400, NOTE)
-}
-
-const listKey = (id: string, path: string) => keyOf(`servers/${id}/files`, new URLSearchParams(path ? { path } : {}))
-const folderOf = (path: string) => path.split('/').slice(0, -1).join('/')
-const fileOf = (path: string) => path.split('/').at(-1)!
-
-function saveText(id: string, { path, text }: { path: string; text: string }): FileContent {
-  const saved = { path, text, size: new Blob([text]).size, changedAt: Date.now() }
-  recording.replies[keyOf(`servers/${id}/files/text`, new URLSearchParams({ path }))] = saved
-  recording.replies[keyOf(`servers/${id}/files/history`, new URLSearchParams({ path }))] ??= []
-  const list = replyOf<FileEntry[]>(listKey(id, folderOf(path)))
-  const entry = list.find(({ name }) => name === fileOf(path))
-  if (entry) Object.assign(entry, { size: saved.size, changedAt: saved.changedAt })
-  else list.push({ name: fileOf(path), folder: false, size: saved.size, changedAt: saved.changedAt, text: true })
-  return saved
-}
-
-function makeFolder(id: string, { path, name }: { path: string; name: string }) {
-  replyOf<FileEntry[]>(listKey(id, path)).push({ name, folder: true, size: 0, changedAt: Date.now(), text: false })
-  recording.replies[listKey(id, path ? `${path}/${name}` : name)] = []
-}
-
-function removeFiles(id: string, { paths }: { paths: string[] }) {
-  for (const path of paths) {
-    const list = replyOf<FileEntry[]>(listKey(id, folderOf(path)))
-    list.splice(
-      list.findIndex(({ name }) => name === fileOf(path)),
-      1,
-    )
-  }
-}
-
-const contentOf = (id: string) => replyOf<ContentState>(`servers/${id}/content`)
-
-function toggle(id: string, { paths, on }: { paths: string[]; on: boolean }) {
-  for (const file of contentOf(id).files) if (paths.includes(file.path)) file.enabled = on
-}
-
-function removeContent(id: string, { paths }: { paths: string[] }) {
-  const content = contentOf(id)
-  content.files = content.files.filter(({ path }) => !paths.includes(path))
-}
-
-function updateContent(id: string, { paths, careful }: { paths: string[]; careful?: boolean }) {
-  const chosen = contentOf(id).files.filter((file) => file.update && (paths.length === 0 || paths.includes(file.path)))
-  const number = { n: chosen.length, one: m`Update`, many: m`Updates` }
-  const trial = [m`Eine Kopie ohne Welten wird angelegt`, m`Probelauf ${1}: ${m`so wie jetzt`}`, m`Probelauf ${2}: ${m`${number}`}`]
-  return work(
-    id,
-    m`Updates installieren`,
-    [...(careful ? trial : []), m`Lädt herunter`, m`Tauscht die Dateien`],
-    () => {
-      for (const file of chosen) Object.assign(file, { version: file.update!.number, update: null })
-      if (careful)
-        recording.replies[`servers/${id}/content/verdict`] = {
-          at: Date.now(),
-          kind: 'updates',
-          files: [],
-          rest: chosen.length,
-          solved: true,
-          runs: 2,
-          seconds: 48,
-        } satisfies Verdict
-      changed(`servers/${id}/content`)
-    },
-    careful ? 6 : 2.5,
-  )
-}
-
-function install(id: string, { source, project }: { source: ContentFile['source']; project: string; release: string | null }) {
-  const hit = replyOf<Hits['hits'][number]>(`market/${source}/${project}`)
-  const preview = replyOf<InstallPreview>(`servers/${id}/content/preview ${JSON.stringify({ source, project, release: null })}`)
-  const release = replyOf<Release[]>(`market/${source}/${project}/releases`)?.[0]
-  if (!hit || !preview || !release) throw new Refused(400, NOTE)
-  return work(id, m`${hit.title} installieren`, [m`Lädt herunter`, m`Legt die Dateien ab`], () => {
-    const { files } = contentOf(id)
-    const kind = files[0]?.kind ?? 'plugin'
-    if (!files.some((file) => file.project === project))
-      files.push({
-        path: `${kind}s/${hit.slug}-${release.number}.jar`,
-        file: `${hit.slug}-${release.number}.jar`,
-        name: hit.title,
-        id: hit.slug,
-        version: release.number,
-        text: hit.text,
-        enabled: true,
-        size: release.size,
-        kind,
-        source,
-        project,
-        side: hit.side,
-        page: hit.page,
-        icon: hit.icon,
-        update: null,
-        needs: [],
-      })
-    changed(`servers/${id}/content`)
-  })
 }
 
 const backupsOf = (id: string) => replyOf<BackupsState>(`servers/${id}/backups`)
@@ -396,6 +297,10 @@ function showBoard(notices: BoardNotice[]) {
 
 const WRITES: Record<string, Work> = {
   ...MASTER,
+  ...CONTESTS,
+  ...DISCORD,
+  ...FILES,
+  ...VOICE,
   'PUT account/language': ({ language }: { language: Language }) => remember(language),
   'POST servers/*/power': (input: { action: PowerAction }, id) => power(id!, input),
   'POST servers/*/command': (input: { text: string }, id) => command(id!, input),
@@ -404,14 +309,6 @@ const WRITES: Record<string, Work> = {
     replyOf<PlayersState>(`servers/${id}/players`).whitelist = on
   },
   'PUT servers/*': (input: ServerSettings, id) => saveSettings(id!, input),
-  'PUT servers/*/files/text': (input: { path: string; text: string }, id) => saveText(id!, input),
-  'POST servers/*/files/folder': (input: { path: string; name: string }, id) => makeFolder(id!, input),
-  'POST servers/*/files/remove': (input: { paths: string[] }, id) => removeFiles(id!, input),
-  'POST servers/*/content': (input: { source: ContentFile['source']; project: string; release: string | null }, id) => install(id!, input),
-  'POST servers/*/content/check': (_: unknown, id) => ({ count: contentOf(id!).files.filter(({ update }) => update).length }),
-  'POST servers/*/content/toggle': (input: { paths: string[]; on: boolean }, id) => toggle(id!, input),
-  'POST servers/*/content/remove': (input: { paths: string[] }, id) => removeContent(id!, input),
-  'POST servers/*/content/update': (input: { paths: string[]; careful?: boolean }, id) => updateContent(id!, input),
   'POST servers/*/backups': (input: { note: string }, id) => makeBackup(id!, input),
   'POST servers/*/backups/*/check': (_: unknown, id, backup) => checkBackup(id!, backup!),
   'PUT servers/*/backups/*': ({ on }: { on: boolean }, id, backup) => {

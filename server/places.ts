@@ -9,7 +9,7 @@ import { missing, Refusal } from './errors.ts'
 import type { Live } from './live.ts'
 import { type Compound, dig, numberIn, textIn } from './nbt.ts'
 import { newId, type Servers } from './servers.ts'
-import { type Stage } from './stage.ts'
+import type { Stage } from './stage.ts'
 import { inParallel } from './web.ts'
 import { dimensionName, readFileNbt, type Worlds } from './worlds.ts'
 

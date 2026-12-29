@@ -65,13 +65,14 @@ export async function createDemo() {
       await new Promise((done) => probe.once('listening', done))
       node.port = (probe.address() as AddressInfo).port
       await new Promise((done) => probe.close(done))
-      await seedDemo(panel, app, node)
+      await seedDemo(panel, app, node, services.discord)
     },
     async close() {
       await far?.panel.close().catch(() => undefined)
       far?.server.closeAllConnections()
       far?.server.close()
       life.close()
+      await services.discord.close()
       await main.close()
       await cellar.close()
       await rm(folder, { recursive: true, force: true })

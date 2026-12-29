@@ -10,6 +10,17 @@ interface Node {
 
 const COMMANDS = tree.commands as unknown as Record<string, Node>
 const REGISTRIES = Object.fromEntries(Object.entries(tree.registries).map(([name, ids]) => [name, new Set(ids.split(' '))]))
+const STATS: Record<string, string> = {
+  mined: 'block',
+  crafted: 'item',
+  used: 'item',
+  broken: 'item',
+  picked_up: 'item',
+  dropped: 'item',
+  killed: 'entity_type',
+  killed_by: 'entity_type',
+  custom: 'custom_stat',
+}
 const COORDINATE = String.raw`(?:[~^](?:-?\d+(?:\.\d+)?)?|-?\d+(?:\.\d+)?)`
 const NUMBER = /^-?\d+(?:\.\d+)?/
 const spots = (count: number) => new RegExp(`^${Array.from({ length: count }, () => COORDINATE).join(' ')}(?= |$)`)
@@ -73,7 +84,7 @@ function read(node: Node, text: string): number {
     case 'entity':
     case 'game_profile':
     case 'score_holder':
-      return people(text)
+      return text.startsWith('@') ? people(text) : lengthOf(/^\S+/, text)
     case 'vec3':
     case 'block_pos':
       return lengthOf(spots(3), text)
@@ -104,6 +115,12 @@ function read(node: Node, text: string): number {
       return lengthOf(/^(?:survival|creative|adventure|spectator)(?= |$)/, text)
     case 'scoreboard_slot':
       return lengthOf(/^(?:list|sidebar|below_name|sidebar\.team\.[a-z_]+)(?= |$)/, text)
+    case 'objective_criteria': {
+      const [all = '', kind = '', id = ''] = /^(?:minecraft\.)?(\w+):(?:minecraft\.)?([\w./-]+)(?= |$)/.exec(text) ?? []
+      if (all)
+        return REGISTRIES[STATS[kind] ?? '']?.has(id.replaceAll('.', '/')) || REGISTRIES[STATS[kind] ?? '']?.has(id) ? all.length : -1
+      return lengthOf(/^(?:dummy|trigger|deathCount|playerKillCount|totalKillCount|health|food|air|armor|xp|level)(?= |$)/, text)
+    }
     case 'objective':
     case 'word':
     case 'team':

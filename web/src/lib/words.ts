@@ -1,5 +1,5 @@
 import { AREAS as AREA_INFO, RIGHTS as RIGHT_INFO } from '@shared/rights.ts'
-import { PROFILE_INFO, SOFTWARE_INFO, type JvmProfile } from '@shared/software.ts'
+import { PROFILE_INFO, SOFTWARE_INFO } from '@shared/software.ts'
 import type { Text } from '@shared/speech.ts'
 import {
   BACKUP_REASON,

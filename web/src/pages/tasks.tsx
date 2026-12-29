@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, MoreHorizontal, Plus, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { type ServerDetail, type Step, type StepKind, type Task, type TaskEvent, type TaskInput, type Trigger } from '@shared/types.ts'
+import type { ServerDetail, Step, StepKind, Task, TaskEvent, TaskInput, Trigger } from '@shared/types.ts'
 import { AnnounceFields, FRESH_CALL } from '../app/announce.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'

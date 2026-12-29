@@ -137,8 +137,9 @@ test('die Anzeigetafel zeigt die Besten und schickt nur, was sich ändert', asyn
       'scoreboard objectives add hl.health health {"text":"♥","color":"red"}',
       'scoreboard objectives modify hl.health rendertype hearts',
       'scoreboard objectives setdisplay list hl.health',
-      'scoreboard players set Emi hl.time 14',
-      'scoreboard players set Emi hl.deaths 7',
+      'execute store success storage headland:zahl eins int 1 run data get storage headland:zahl',
+      'execute store result score Emi hl.time run data get storage headland:zahl eins 14',
+      'execute store result score Emi hl.deaths run data get storage headland:zahl eins 7',
       'scoreboard objectives setdisplay sidebar hl.time',
     ])
     sent = []
@@ -147,7 +148,11 @@ test('die Anzeigetafel zeigt die Besten und schickt nur, was sich ändert', asyn
     await count(72_000 * 14.6, 8)
     Date.now = () => known() + 200_000
     await bench.panel.master.round()
-    assert.deepEqual(sent, ['scoreboard players set Emi hl.deaths 8', 'scoreboard objectives setdisplay sidebar hl.deaths'])
+    assert.deepEqual(sent, [
+      'execute store success storage headland:zahl eins int 1 run data get storage headland:zahl',
+      'execute store result score Emi hl.deaths run data get storage headland:zahl eins 8',
+      'scoreboard objectives setdisplay sidebar hl.deaths',
+    ])
     sent = []
     await change({ scores: NO_SCORES })
     await bench.panel.master.round()

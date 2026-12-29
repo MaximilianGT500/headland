@@ -1,6 +1,6 @@
 import { isIP } from 'node:net'
 import { StringDecoder } from 'node:string_decoder'
-import { m, type Text } from '../shared/speech.ts'
+import type { Text } from '../shared/speech.ts'
 import type { ConsoleLine } from '../shared/types.ts'
 import { inOwn } from './speech.ts'
 

@@ -11,6 +11,7 @@ Under **Administration** you look after machines, people and the appearance. Adm
 - [Passkeys](#passkeys)
 - [Signing in with Discord, GitHub, Google or your own service](#signing-in-with-discord-github-google-or-your-own-service)
 - [Requiring a second factor](#requiring-a-second-factor)
+- [Discord](#discord)
 - [AI for the console](#ai-for-the-console)
 - [Brand, themes and sign-in](#brand-themes-and-sign-in)
 - [Notices](#notices)
@@ -120,6 +121,35 @@ Headland only asks for what it needs to recognise people: the ID and the name. I
 Under **Administration › Settings** you make the second factor mandatory, for the administration or for everyone. Anyone without one sets it up at the next sign-in and cannot continue before that. Signing in with a [passkey](#passkeys) already meets it. API keys keep working, SFTP only works again afterwards.
 
 You have to set it up for yourself first.
+
+## Discord
+
+A bot of your own connects your servers with your Discord. The chat runs in both directions, and anyone who wants to know who is playing types `/status`.
+
+1. Create an application with **New Application** in the [Discord Developer Portal](https://discord.com/developers/applications). Its name will be the name of the bot.
+2. Open **Bot** there and click **Reset Token**. Discord shows the token only once.
+3. Enter it in Headland under **Administration › Discord**. Headland takes care of allowing the bot to read messages.
+4. Click **Invite bot** and pick your Discord server.
+5. With **Connect server** you decide which Minecraft server belongs in which channel.
+
+For each connected server you decide on:
+
+- **Chat in both directions.** In the channel the bot writes with the name and head of the player, in the game `[Discord]` and the name from there come first.
+- **Messages**, for example joins, deaths, advancements, crashes, events and requests to join.
+- **Status message:** A message that Headland always keeps up to date: whether the server is running, who is playing, the address and the next event.
+- **Roles** that may start, stop and accept requests, and roles for the console. Without a selection nobody may.
+
+| Command                                     | For whom                         |
+| ------------------------------------------- | -------------------------------- |
+| `/status`, `/dates`                         | Everyone in the channel          |
+| `/start`, `/stop`, `/restart`, `/whitelist` | Roles that may control it        |
+| `/command`                                  | Roles with access to the console |
+
+Discord shows the commands in the language each person has set there. Whatever somebody does from Discord appears under **Administration › Activity log** with the name and “(Discord)” after it.
+
+- The bot contacts Discord by itself. Headland does not need an address that can be reached from outside for this.
+- A role on Discord is enough to control a server. Keep an eye on who may hand it out there.
+- The chat and the messages send player names and texts to Discord. Tell your players that the channel reads along.
 
 ## AI for the console
 

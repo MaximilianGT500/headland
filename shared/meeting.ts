@@ -1,3 +1,4 @@
+import type { ContestWish, Game, Rank } from './contests.ts'
 import type { ServerState } from './types.ts'
 
 const DAY = 24 * 3_600_000
@@ -10,8 +11,32 @@ export interface PublicPage {
   places: boolean
   requests: boolean
   question: string
+  pack: boolean
+  packFolders: string[]
 }
-export const NO_PAGE: PublicPage = { on: false, slug: '', text: '', map: false, places: false, requests: false, question: '' }
+export const NO_PAGE: PublicPage = {
+  on: false,
+  slug: '',
+  text: '',
+  map: false,
+  places: false,
+  requests: false,
+  question: '',
+  pack: false,
+  packFolders: [],
+}
+export const PACK_FOLDERS = ['config', 'defaultconfigs', 'kubejs', 'resourcepacks', 'shaderpacks']
+
+export interface PackOffer {
+  title: string
+  number: string | null
+  version: string
+  loader: string
+  mods: number | null
+  size: number | null
+  url: string | null
+  extras: { name: string; page: string | null }[]
+}
 
 export interface DateWish {
   title: string
@@ -21,6 +46,7 @@ export interface DateWish {
   weekly: boolean
   remind: boolean
   wake: boolean
+  game: Game | null
 }
 
 export interface MeetingDate extends DateWish {
@@ -48,6 +74,7 @@ export interface PublicView {
   motd: string
   software: string
   bedrock: number | null
+  voice: boolean
   state: ServerState
   online: number
   slots: number
@@ -58,7 +85,9 @@ export interface PublicView {
   requests: boolean
   question: string
   whitelist: boolean
-  dates: Pick<MeetingDate, 'id' | 'title' | 'text' | 'next' | 'minutes' | 'weekly'>[]
+  pack: PackOffer | null
+  contest: (Pick<ContestWish, 'title'> & { kind: Game['kind']; what: string; endsAt: number; ranks: Rank[] | null }) | null
+  dates: (Pick<MeetingDate, 'id' | 'title' | 'text' | 'next' | 'minutes' | 'weekly'> & { game: boolean })[]
 }
 
 export function nextOf({ at, minutes, weekly }: Pick<DateWish, 'at' | 'minutes' | 'weekly'>, now: number): number {
@@ -160,7 +189,13 @@ function zoneOf(zone: string, now: number): string[] {
   ]
 }
 
-export function calendarOf(name: string, address: string, dates: PublicView['dates'], now: number, zone: string): string {
+export function calendarOf(
+  name: string,
+  address: string,
+  dates: Pick<MeetingDate, 'id' | 'title' | 'text' | 'next' | 'minutes' | 'weekly'>[],
+  now: number,
+  zone: string,
+): string {
   const weekly = dates.some((date) => date.weekly)
   const moment = (label: string, at: number, again: boolean) =>
     again ? `${label};TZID=${zone}:${wall(at, shiftOf(zone, at))}` : `${label}:${stamp(at)}`

@@ -44,10 +44,39 @@ export interface FakeContainer {
   online: Set<string>
   cpu: number
   loaded: string[]
+  objectives: Map<string, Objective>
+  bars: Map<string, Record<string, string>>
+  slots: Map<string, string>
+  storage: Map<string, number>
+  heard: string[]
   chunky: { world: string; radius: number; done: number; state: 'off' | 'on' | 'held'; pending: (() => void) | null }
 }
 
 const TASK_FILE = '.chunky-aufgabe.json'
+const VOICE_JAR = /^voicechat.*\.jar$/
+const VOICE_SETTINGS: [key: string, value: string, note: string][] = [
+  ['port', '24454', 'The UDP port for voices'],
+  ['max_voice_distance', '48.0', 'How many blocks away a voice can be heard'],
+  ['whisper_distance', '24.0', 'How many blocks away a whisper can be heard'],
+  ['enable_groups', 'true', 'Whether players can talk in groups'],
+  ['allow_recording', 'true', 'Whether players can record voices'],
+  ['spectator_interaction', 'false', 'Whether spectators can talk to players'],
+  ['force_voice_chat', 'false', 'Whether only players with the mod can join'],
+]
+
+function settleVoice(folder: string) {
+  const plugins = join(folder, 'plugins')
+  const place = existsSync(plugins) && readdirSync(plugins).some((jar) => VOICE_JAR.test(jar)) ? 'plugins' : 'config'
+  const file = join(folder, place, 'voicechat', 'voicechat-server.properties')
+  const kept = new Map(
+    (existsSync(file) ? readFileSync(file, 'utf8') : '')
+      .split('\n')
+      .filter((line) => /^\w+=/.test(line))
+      .map((line) => line.split('=') as [string, string]),
+  )
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, VOICE_SETTINGS.map(([key, value, note]) => `# ${note}\n${key}=${kept.get(key) ?? value}\n`).join('\n'))
+}
 
 const frame = (text: string, stream = 1) => {
   const body = Buffer.from(text)
@@ -58,14 +87,71 @@ const frame = (text: string, stream = 1) => {
 }
 
 const dashed = (id: string) => id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
-const scores = (line: string): string => {
-  const [, , action = '', name = '', ...rest] = line.split(' ')
-  if (action === 'add') return `Created new objective [${/"text":"([^"]*)"/.exec(line)?.[1] ?? name}]`
-  if (action === 'remove') return `Unknown scoreboard objective '${name}'`
-  if (action === 'modify') return `Changed the render type of objective [${name}]`
-  if (action === 'setdisplay') return `Set display slot ${name} to show objective [${rest[0]}]`
-  if (action === 'reset') return `Reset [${rest[0]}] for ${name}`
-  return `Set [${rest[0]}] for ${name} to ${rest[1]}`
+interface Objective {
+  title: string
+  criterion: string
+  values: Map<string, number>
+}
+const FAILED = /^(?:Nothing changed|No bossbar exists|Unknown |An objective already|A bossbar already|Can't |No player was|Could not )/
+const scores = (board: Map<string, Objective>, slots: Map<string, string>, line: string): string => {
+  const [, group = '', action = '', name = '', ...rest] = line.split(' ')
+  const at = (id: string | undefined) => board.get(id ?? '')
+  const unknown = (id: string | undefined) => `Unknown scoreboard objective '${id}'`
+  if (group === 'objectives') {
+    if (action === 'add') {
+      if (at(name)) return 'An objective already exists by that name'
+      const title = /"text":"([^"]*)"/.exec(line)?.[1] ?? name
+      board.set(name, { title, criterion: rest[0]!, values: new Map() })
+      return `Created new objective [${title}]`
+    }
+    if (action === 'setdisplay') {
+      if (!at(rest[0])) return unknown(rest[0])
+      if (slots.get(name) === rest[0]) return 'Nothing changed. That display slot is already showing that objective'
+      slots.set(name, rest[0]!)
+      return `Set display slot ${name} to show objective [${at(rest[0])!.title}]`
+    }
+    const objective = at(name)
+    if (!objective) return unknown(name)
+    if (action === 'modify') return `Changed the render type of objective [${objective.title}]`
+    board.delete(name)
+    for (const [slot, shown] of slots) if (shown === name) slots.delete(slot)
+    return `Removed objective [${objective.title}]`
+  }
+  const objective = at(rest[0])
+  if (!objective) return unknown(rest[0])
+  const { title, values } = objective
+  if (action === 'reset') {
+    values.delete(name)
+    return `Reset [${title}] for ${name}`
+  }
+  if (action === 'get')
+    return values.has(name) ? `${name} has ${values.get(name)} [${title}]` : `Can't get value of ${rest[0]} for ${name}; none is set`
+  const value = (action === 'add' ? (values.get(name) ?? 0) : 0) + Number(rest[1])
+  values.set(name, value)
+  return action === 'add' ? `Added ${rest[1]} to [${title}] for ${name} (now ${value})` : `Set [${title}] for ${name} to ${value}`
+}
+const bars = (known: Map<string, Record<string, string>>, line: string, online: Set<string>): string => {
+  const [, action = '', id = '', key = '', ...rest] = line.split(' ')
+  const bar = known.get(id)
+  if (action === 'add') {
+    if (bar) return `A bossbar already exists with the ID '${id}'`
+    known.set(id, {})
+    return `Created custom bossbar [${id}]`
+  }
+  if (!bar) return `No bossbar exists with the ID '${id}'`
+  if (action === 'remove') {
+    known.delete(id)
+    return `Removed custom bossbar [${id}]`
+  }
+  const next = key === 'players' ? [...online].join(', ') : rest.join(' ')
+  const same = bar[key] === next
+  bar[key] = next
+  if (key === 'players')
+    return same
+      ? 'Nothing changed. Those players are already on the bossbar with nobody to add or remove'
+      : `Custom bossbar [${id}] now has ${online.size} player(s): ${next}`
+  if (same) return `Nothing changed. That's already the ${key} of this bossbar`
+  return key === 'name' ? `Custom bossbar [${id}] has been renamed` : `Custom bossbar [${id}] has changed ${key} to ${next}`
 }
 const whereabouts = (id: string): [x: number, z: number] | null => {
   if (/mushroom|mansion/.test(id)) return null
@@ -156,6 +242,7 @@ export async function startDocker(
       for (const line of said) print(container, line)
       if (!said.some((line) => /^Could not load/.test(line))) return void setTimeout(() => exit(container, 1), 5)
     }
+    if (container.loaded.some((jar) => VOICE_JAR.test(jar))) settleVoice(folder)
     const saved = join(folder, TASK_FILE)
     if (existsSync(saved)) Object.assign(container.chunky, { ...JSON.parse(readFileSync(saved, 'utf8')), state: 'held' })
     if (play) return play.begin(container, stage)
@@ -254,6 +341,28 @@ export async function startDocker(
     tell(container, 'Unknown or incomplete command. See below for error')
     print(container, `${line}<--[HERE]`)
   }
+  const shout = (container: FakeContainer, text: string) => {
+    if (!FAILED.test(text)) container.heard.push(text)
+    tell(container, text)
+  }
+  const store = ({ bars: known, objectives, storage }: FakeContainer, line: string): string | null => {
+    const match =
+      /^execute store (?:success|result) (?:storage (\S+ \S+) int (\S+)|score (\S+) (\S+)|bossbar (\S+) value) run data get storage (\S+)(?: (\S+) (\S+))?$/.exec(
+        line,
+      )
+    if (!match) return null
+    const [, into, scale, player, objective, bar, from, path, times] = match
+    const found = storage.get(`${from} ${path}`)
+    const value = path === undefined ? 1 : found === undefined ? 0 : Math.floor(found * Number(times))
+    if (objective && !objectives.has(objective)) return `Unknown scoreboard objective '${objective}'`
+    if (bar && !known.has(bar)) return `No bossbar exists with the ID '${bar}'`
+    if (into) storage.set(into, value * Number(scale))
+    if (objective) objectives.get(objective)!.values.set(player!, value)
+    if (bar) known.get(bar)!.value = String(value)
+    if (path === undefined) return `Storage ${from} has the following contents: {}`
+    if (found === undefined) return `Found no elements matching ${path}`
+    return `${path} in storage ${from} after scale factor of ${Number(times).toFixed(2)} is ${value}`
+  }
   const obey = (container: FakeContainer, line: string) => {
     if (play?.obey(container, line, stage)) return
     const [first = '', name = '', ...rest] = line.split(' ')
@@ -272,8 +381,25 @@ export async function startDocker(
       return
     }
     if (first === 'tellraw') return
-    if (first === 'title') return tell(container, `Showing new ${rest[0]} for ${name}`)
-    if (first === 'bossbar') return tell(container, `Custom bossbar [${rest[0]}] has changed`)
+    if (first === 'title')
+      return shout(container, rest[0] === 'times' ? `Changed title display times for ${name}` : `Showing new ${rest[0]} for ${name}`)
+    if (first === 'bossbar') return shout(container, bars(container.bars, line, container.online))
+    const kept = store(container, line)
+    if (kept !== null) return tell(container, kept)
+    const each = /^execute as @a run scoreboard players get @s (\S+)$/.exec(line)?.[1]
+    if (each) {
+      for (const player of container.online) {
+        const text = scores(container.objectives, container.slots, `scoreboard players get ${player} ${each}`)
+        if (!FAILED.test(text)) tell(container, text)
+      }
+      return
+    }
+    if (first === 'playsound') return shout(container, `Played sound ${name} to ${container.online.size} players`)
+    if (first === 'teststat') {
+      for (const { criterion, values } of container.objectives.values())
+        if (criterion === rest[0]) values.set(name, (values.get(name) ?? 0) + Number(rest[1]))
+      return
+    }
     if (first === 'execute' && line.includes(' run tp ')) return tell(container, `Teleported ${line.split(' run tp ')[1]!.split(' ')[0]}`)
     const quest = /^execute in \S+ positioned (-?\d+) \S+ (-?\d+) run locate (structure|biome) (\S+)$/.exec(line)
     if (quest) {
@@ -308,7 +434,10 @@ export async function startDocker(
     if (first === 'effect')
       return tell(container, name === 'clear' ? `Removed every effect from ${rest[0]}` : `Applied 1 effect(s) to ${rest[0]}`)
     if (first === 'difficulty') return tell(container, `The difficulty has been set to ${name.charAt(0).toUpperCase()}${name.slice(1)}`)
-    if (first === 'scoreboard') return tell(container, scores(line))
+    if (first === 'scoreboard') {
+      const text = scores(container.objectives, container.slots, line)
+      return line.startsWith('scoreboard players get ') ? tell(container, text) : shout(container, text)
+    }
     if (first === 'tp') return tell(container, `Teleported ${name} to ${rest.join(', ')}`)
     if (first === 'time') return tell(container, `Set the time to ${rest.join(' ')}`)
     if (first === 'weather') return tell(container, `Set the weather to ${name}`)
@@ -420,6 +549,11 @@ export async function startDocker(
         online: new Set(),
         cpu: 0,
         loaded: [],
+        objectives: new Map(),
+        bars: new Map(),
+        slots: new Map(),
+        storage: new Map(),
+        heard: [],
         chunky: { world: 'minecraft:overworld', radius: 500, done: 0, state: 'off', pending: null },
       })
       return send(201, { Id: id, Warnings: [] })

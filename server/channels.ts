@@ -32,6 +32,8 @@ const COLORS: Record<NotifyEvent, number> = {
   join: 0x12a37f,
   leave: 0x8c8c8c,
   chat: 0xd6d6d6,
+  death: 0xff5147,
+  feat: 0xf5c542,
   backup: 0x12a37f,
   resources: 0xf5a524,
   date: 0x8f73ff,

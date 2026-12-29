@@ -31,6 +31,9 @@ export interface Told {
   server: { id: string; name: string } | null
   title: string
   text: string
+  player?: string | null
+  face?: string | null
+  ref?: string | null
 }
 
 const hkdf = (salt: Buffer, secret: Buffer, info: Buffer, length: number) => Buffer.from(hkdfSync('sha256', secret, salt, info, length))

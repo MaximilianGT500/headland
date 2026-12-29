@@ -8,6 +8,7 @@ import {
   useId,
   useRef,
   useState,
+  type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactElement,
@@ -34,6 +35,15 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const lacks = (className: string | undefined, prefix: string) => !className?.split(/\s+/).some((name) => name.startsWith(prefix))
 
+const shaped = (look: Look, filled: boolean, className: string | undefined) =>
+  cx(
+    'inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors duration-100 select-none',
+    LOOKS[look],
+    lacks(className, 'h-') && lacks(className, 'size-') && 'h-8',
+    filled ? lacks(className, 'px-') && 'px-3' : lacks(className, 'size-') && 'w-8',
+    className,
+  )
+
 export function Button({ look = 'line', busy = false, icon, children, className, disabled, ...props }: ButtonProps) {
   return (
     <button
@@ -42,18 +52,23 @@ export function Button({ look = 'line', busy = false, icon, children, className,
       aria-busy={busy || undefined}
       data-ui="button"
       data-look={look}
-      className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-colors duration-100 select-none',
-        LOOKS[look],
-        lacks(className, 'h-') && lacks(className, 'size-') && 'h-8',
-        children ? lacks(className, 'px-') && 'px-3' : lacks(className, 'size-') && 'w-8',
-        className,
-      )}
+      className={shaped(look, Boolean(children), className)}
       {...props}
     >
       {busy ? <Spinner /> : icon}
       {children}
     </button>
+  )
+}
+
+type OutsideButtonProps = AnchorHTMLAttributes<HTMLAnchorElement> & Pick<ButtonProps, 'look' | 'icon'>
+
+export function OutsideButton({ look = 'line', icon, children, className, ...props }: OutsideButtonProps) {
+  return (
+    <a target="_blank" rel="noreferrer" data-ui="button" data-look={look} className={shaped(look, Boolean(children), className)} {...props}>
+      {icon}
+      {children}
+    </a>
   )
 }
 

@@ -1,5 +1,6 @@
 import { createCipheriv, createHash } from 'node:crypto'
 import { encodePng } from '../anvil.ts'
+import { createFakeDiscord, type FakeDiscord } from './discord.ts'
 import { linesOf, REGISTRIES } from './game.ts'
 import { zipParts, type Packing } from '../zip.ts'
 import { createMinds, type Brain, type Minds } from './minds.ts'
@@ -19,6 +20,7 @@ interface FakeProject {
   kind: Kind
   environment: string
   days: number
+  hidden?: boolean
 }
 
 interface FakeVersion {
@@ -499,6 +501,7 @@ const DATAPACKS: typeof MODS = [
 ]
 
 export interface Services {
+  discord: FakeDiscord
   fetch: typeof fetch
   calls: Call[]
   received: { url: string; body: Record<string, unknown>; headers: Record<string, string> }[]
@@ -509,6 +512,8 @@ export interface Services {
   post?: (url: URL, body: Buffer, headers: Headers) => Response
 }
 
+const VOICE = '9eGKb6K1'
+const NEARBY = either('Wer nah bei dir steht, den hörst du.', 'You hear those who stand close to you.')
 const realFetch = globalThis.fetch
 
 export async function createServices({
@@ -519,6 +524,7 @@ export async function createServices({
   weight = 1,
   brain = (() => [{ text: 'Hier ist alles in Ordnung.' }]) as Brain,
 } = {}): Promise<Services> {
+  const discord = createFakeDiscord()
   const server = given ?? (await zipOf([{ name: 'version.json', from: Buffer.from('{"id":"26.4.1","java_version":25}') }]))
   const calls: Call[] = []
   const received: Services['received'] = []
@@ -544,6 +550,18 @@ export async function createServices({
       days,
     })),
   )
+  projects.push({
+    id: VOICE,
+    slug: 'simple-voice-chat',
+    title: 'Simple Voice Chat',
+    text: either('Überträgt Stimmen im Spiel.', 'Carries voices in the game.'),
+    author: 'example',
+    downloads: 1,
+    kind: 'mod',
+    environment: 'client_and_server',
+    days: 9,
+    hidden: true,
+  })
   const projectOf = (id: string) => projects.find((entry) => entry.id === id || entry.slug === id)
   const versions: FakeVersion[] = []
   const releases = games.filter(([, type]) => type === 'release').map(([id]) => id)
@@ -632,6 +650,37 @@ export async function createServices({
           ]),
         },
       })
+
+  for (const [step, loaders] of [
+    ['paper', 'purpur', 'spigot', 'bukkit', 'folia'],
+    ['fabric', 'quilt', 'neoforge', 'forge'],
+  ].entries()) {
+    const plugin = step === 0
+    versions.push({
+      id: `${VOICE.slice(0, 4)}V${step}xx`,
+      project: VOICE,
+      number: `${plugin ? 'bukkit' : 'fabric'}-2.6.0`,
+      channel: 'release',
+      loaders,
+      games: releases,
+      needs: [],
+      days: 9 + step,
+      file: {
+        name: `voicechat-${plugin ? 'bukkit' : 'fabric'}-2.6.0.jar`,
+        data: plugin
+          ? await jarOf(
+              'plugin.yml',
+              `name: voicechat\nversion: '2.6.0'\nmain: example.voice\napi-version: '1.21'\ndescription: ${NEARBY}\n`,
+              900,
+            )
+          : await jarOf(
+              'fabric.mod.json',
+              { schemaVersion: 1, id: 'voicechat', version: '2.6.0', name: 'Simple Voice Chat', description: NEARBY, environment: '*' },
+              900,
+            ),
+      },
+    })
+  }
 
   const cdn = (version: FakeVersion) =>
     `https://cdn.modrinth.com/data/${version.project}/versions/${version.id}/${encodeURIComponent(version.file.name)}`
@@ -748,7 +797,9 @@ export async function createServices({
             return false
           }
           return (
-            `${project.title} ${project.slug} ${project.text}`.toLowerCase().includes(query) && facets.every((group) => group.some(holds))
+            !project.hidden &&
+            `${project.title} ${project.slug} ${project.text}`.toLowerCase().includes(query) &&
+            facets.every((group) => group.some(holds))
           )
         })
         .sort((a, b) => (url.searchParams.get('index') === 'updated' ? a.days - b.days : b.downloads - a.downloads))
@@ -875,7 +926,10 @@ export async function createServices({
         return new Response('', { status: 400 })
       if (url.searchParams.has('modLoaderType') && !url.searchParams.has('gameVersion')) return new Response('', { status: 400 })
       const query = (url.searchParams.get('searchFilter') ?? '').toLowerCase()
-      const found = projects.map(curseMod).filter((mod) => mod.classId === number('classId', 0) && mod.name.toLowerCase().includes(query))
+      const found = projects
+        .filter(({ hidden }) => !hidden)
+        .map(curseMod)
+        .filter((mod) => mod.classId === number('classId', 0) && mod.name.toLowerCase().includes(query))
       const index = number('index', 0)
       return json({
         data: found.slice(index, index + number('pageSize', 50)),
@@ -1101,6 +1155,7 @@ export async function createServices({
       case 'textures.minecraft.net':
         return file(skinOf(path.split('/').at(-1)!), 'image/png')
       case 'discord.com': {
+        if (path.startsWith('/api/v10/')) return discord.rest(method, path.slice('/api/v10/'.length) + url.search, body, headers)
         if (services.slowDiscord > 0) {
           services.slowDiscord--
           return json({ message: 'You are being rate limited.', retry_after: 0.05, global: false }, 429)
@@ -1192,6 +1247,7 @@ export async function createServices({
   }
 
   const services: Services = {
+    discord,
     calls,
     received,
     posts,

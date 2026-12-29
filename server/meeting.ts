@@ -2,16 +2,19 @@ import { calendarOf, type DateWish, type JoinRequest, type Meeting, type Meeting
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m, packText } from '../shared/speech.ts'
 import type { MapInfo } from '../shared/types.ts'
+import type { ContestDesk } from './contests.ts'
 import type { Database } from './db.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
 import type { Live } from './live.ts'
 import type { Notify } from './notify.ts'
+import type { Offers } from './offers.ts'
 import type { Places } from './places.ts'
 import { readProperties } from './properties.ts'
 import type { Records } from './records.ts'
 import { isUp, newId, type Servers, type Unit } from './servers.ts'
 import { inOwn } from './speech.ts'
 import type { Stage } from './stage.ts'
+import type { Voice } from './voice.ts'
 import type { Worlds } from './worlds.ts'
 
 const MINUTE = 60_000
@@ -20,6 +23,7 @@ const TICK = 15_000
 const MARKS = [60, 15, 0]
 const WAKES = 10 * MINUTE
 const LATE = 5 * MINUTE
+const GRACE = 15 * MINUTE
 const MOST_DATES = 50
 const MOST_OPEN = 50
 const KEPT = 60 * DAY
@@ -35,6 +39,8 @@ interface DateRow {
 }
 
 export function createMeetings(tools: {
+  contests: ContestDesk
+  offers: Offers
   db: Database
   live: Live
   notify: Notify
@@ -42,12 +48,13 @@ export function createMeetings(tools: {
   records: Records
   servers: Servers
   stage: Stage
+  voice: Voice
   worlds: Worlds
 }) {
-  const { db, live, notify, places, records, servers, stage, worlds } = tools
+  const { contests, db, live, notify, offers, places, records, servers, stage, voice, worlds } = tools
   const changed = (server: string) => live.changed(`servers/${server}/meeting`)
   const read = ({ id, record }: Pick<DateRow, 'id' | 'record'>, now = Date.now()): MeetingDate => {
-    const wish = JSON.parse(record) as DateWish
+    const wish = { game: null, ...(JSON.parse(record) as Omit<DateWish, 'game'>) } as DateWish
     return { ...wish, id, next: nextOf(wish, now) }
   }
   const datesOf = (server: string, now = Date.now()) =>
@@ -57,12 +64,12 @@ export function createMeetings(tools: {
       .sort((a, b) => a.next - b.next)
   const coming = (server: string, now = Date.now()) => datesOf(server, now).filter(({ next, minutes }) => next + minutes * MINUTE > now)
 
-  const speak = (unit: Unit, { title, text, next }: MeetingDate, left: number) => {
+  const speak = (unit: Unit, { title, text, next, game }: MeetingDate, left: number) => {
     const { id } = unit.stored
     const clock = { at: next, form: 'time' } as const
     if (left === 0) {
       notify.meet(unit, m`${title} beginnt jetzt`, m`${text}`)
-      if (unit.state === 'running')
+      if (unit.state === 'running' && !game)
         stage.announce(id, {
           way: 'title',
           text: title,
@@ -90,6 +97,10 @@ export function createMeetings(tools: {
           .power(unit.stored.id, 'start')
           .catch((error: unknown) => console.error(`${unit.stored.name}:`, packText(reasonOf(error))))
       }
+      if (date.game && now >= date.next && now < date.next + GRACE && unit.state === 'running' && !contests.did(date.id, date.next))
+        void contests
+          .begin(unit.stored.id, { title: date.title, minutes: date.minutes, game: date.game }, { id: date.id, at: date.next })
+          .catch((error: unknown) => console.error(`${unit.stored.name}:`, packText(reasonOf(error))))
       for (const left of date.remind ? MARKS : []) {
         const mark = date.next - left * MINUTE
         if (now < mark || now > mark + LATE || row.told >= mark) continue
@@ -159,12 +170,17 @@ export function createMeetings(tools: {
       const { settings, software, version } = unit.stored
       const { page } = settings
       const properties = await readProperties(servers.folderOf(server))
+      const { running } = contests.state(server)
       return {
         name: settings.name,
         slug: page.slug,
         motd: properties.motd ?? '',
         software: `${inOwn(SOFTWARE_INFO[software].title)} ${version}`.trim(),
         bedrock: settings.extraPorts.find(({ protocol, note }) => protocol === 'udp' && /bedrock/i.test(note))?.port ?? null,
+        voice: await voice.show(server).then(
+          ({ version, open }) => version !== null && open,
+          () => false,
+        ),
         state: unit.state,
         online: unit.online.size,
         slots: unit.slots,
@@ -175,9 +191,17 @@ export function createMeetings(tools: {
         requests: page.requests,
         question: page.question,
         whitelist: properties['white-list'] === 'true',
+        pack: await offers.show(server).catch(() => null),
+        contest: running && {
+          title: running.title,
+          kind: running.game.kind,
+          what: contests.whatOf(running.id),
+          endsAt: running.endsAt,
+          ranks: settings.listed === 'names' ? running.ranks.slice(0, 10) : null,
+        },
         dates: coming(server)
           .slice(0, SHOWN)
-          .map(({ id, title, text, next, minutes, weekly }) => ({ id, title, text, next, minutes, weekly })),
+          .map(({ id, title, text, next, minutes, weekly, game }) => ({ id, title, text, next, minutes, weekly, game: game !== null })),
       }
     },
     calendar(server: string, address: string): string {
@@ -210,15 +234,9 @@ export function createMeetings(tools: {
       if (count >= MOST_OPEN) throw new Refusal(429, m`Gerade warten schon viele Anfragen. Versuch es später noch einmal.`)
       if (db.get("SELECT 1 FROM requests WHERE server_id = ? AND name = ? AND state = 'open'", server, wish.name))
         throw new Refusal(409, m`Für ${wish.name} gibt es schon eine Anfrage`)
-      db.run(
-        'INSERT INTO requests (id, server_id, name, text, at) VALUES (?, ?, ?, ?, ?)',
-        newId(10),
-        server,
-        wish.name,
-        wish.text,
-        Date.now(),
-      )
-      notify.wish(unit, m`${wish.name} möchte mitspielen`, m`${wish.text}`)
+      const id = newId(10)
+      db.run('INSERT INTO requests (id, server_id, name, text, at) VALUES (?, ?, ?, ?, ?)', id, server, wish.name, wish.text, Date.now())
+      notify.wish(unit, m`${wish.name} möchte mitspielen`, m`${wish.text}`, id)
       changed(server)
     },
     async answer(server: string, id: string, yes: boolean, by: string): Promise<string> {
