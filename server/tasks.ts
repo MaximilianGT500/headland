@@ -109,7 +109,7 @@ export function createTasks(tools: {
       case 'notify':
         return notify.custom(unit, fill(step.text))
       case 'update':
-        if ((await content.checkUpdates(id)) > 0) await content.update(id, []).done
+        if ((await content.checkUpdates(id)) > 0) await content.update(id, [], step.careful).done
         return
       case 'start':
         if (!isUp(unit.state)) await servers.power(id, 'start')

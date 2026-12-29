@@ -1,12 +1,13 @@
 import { MoreHorizontal, Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import type { Hook, NotifyEvent, PanelSettings, Server } from '@shared/types.ts'
+import type { Hook, NotifyEvent, PanelSettings } from '@shared/types.ts'
+import { EventPicks, ServerPicks } from '../app/picks.tsx'
 import { SecretDialog } from '../app/secret.tsx'
 import { Only } from '../app/session.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { rich, say, t } from '../lib/i18n.ts'
-import { NOTICE, NOTICES } from '../lib/words.ts'
-import { Button, Checkbox, Field, Input, SecretInput, Select, Switch } from '../ui/controls.tsx'
+import { NOTICE } from '../lib/words.ts'
+import { Button, Field, Input, SecretInput, Select, Switch } from '../ui/controls.tsx'
 import { Empty, Loaded, Page, Section, Setting } from '../ui/layout.tsx'
 import { StatusMark } from '../ui/marks.tsx'
 import { complain, complainOutsideFields, Confirm, Dialog, Menu, notify } from '../ui/overlay.tsx'
@@ -58,28 +59,6 @@ const KIND: Record<Hook['kind'], KindInfo> = {
   },
 }
 const KINDS = (Object.keys(KIND) as Hook['kind'][]).map((value) => ({ value, label: KIND[value].title }))
-
-function ServerPicks({ chosen, onChange, all }: { chosen: string[]; onChange: (servers: string[]) => void; all: string }) {
-  const servers = useApi<Server[]>('servers')
-  return (
-    <div className="grid gap-2 text-sm">
-      <span className="font-medium">{t`Server¦mehrere`}</span>
-      <div className="flex flex-wrap gap-x-6 gap-y-2.5">
-        {(servers.data ?? []).map(({ id, name }) => (
-          <span key={id} className="flex items-center gap-2.5">
-            <Checkbox
-              label={name}
-              checked={chosen.includes(id)}
-              onChange={(on) => onChange(on ? [...chosen, id] : chosen.filter((entry) => entry !== id))}
-            />
-            {name}
-          </span>
-        ))}
-      </div>
-      {chosen.length === 0 && <span className="text-xs text-faint">{all}</span>}
-    </div>
-  )
-}
 
 function HookForm({ hook, onDone, onSecret }: { hook: Hook | null; onDone: () => void; onSecret: (secret: string) => void }) {
   const [draft, setDraft] = useState({
@@ -167,22 +146,7 @@ function HookForm({ hook, onDone, onSecret }: { hook: Hook | null; onDone: () =>
           {(id) => <Switch id={id} label={t`Statusnachricht`} checked={draft.board} onChange={(board) => change({ board })} />}
         </Setting>
       )}
-      <div className="grid gap-2 text-sm">
-        <span className="font-medium">{t`Ereignisse`}</span>
-        <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
-          {NOTICES.map(({ value: event, label }) => (
-            <span key={event} className="flex items-center gap-2.5">
-              <Checkbox
-                label={label}
-                checked={draft.events.includes(event)}
-                onChange={(on) => change({ events: on ? [...draft.events, event] : draft.events.filter((entry) => entry !== event) })}
-              />
-              {label}
-            </span>
-          ))}
-        </div>
-        {problems.events && <p className="text-xs text-fail">{problems.events}</p>}
-      </div>
+      <EventPicks chosen={draft.events} onChange={(events) => change({ events })} problem={problems.events} />
       <ServerPicks chosen={draft.servers} onChange={(servers) => change({ servers })} all={t`Ohne Auswahl gilt es für alle.`} />
       <div className="flex justify-end">
         <Button type="submit" look="solid" busy={save.isPending}>

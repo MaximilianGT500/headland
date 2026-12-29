@@ -11,9 +11,9 @@ import { rich, say, t } from '../lib/i18n.ts'
 import { useLive } from '../lib/live.ts'
 import { useFilters } from '../lib/search.ts'
 import { settingsOf, useSettings } from '../lib/settings.ts'
-import { Button, Field, Input, Segments, Select } from '../ui/controls.tsx'
+import { Button, Field, Input, Segments, Select, Switch } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
-import { Empty, Loaded, SaveBar, Section, Tabs } from '../ui/layout.tsx'
+import { Empty, Loaded, SaveBar, Section, Setting, Tabs } from '../ui/layout.tsx'
 import { Face, Meter } from '../ui/marks.tsx'
 import { complain, complainOutsideFields, notify } from '../ui/overlay.tsx'
 
@@ -441,6 +441,21 @@ function Replies({ server }: { server: ServerDetail }) {
             {idea.word}
           </Button>
         ))}
+      </div>
+      <div className="mt-8 border-t border-line">
+        <Setting
+          title={t`Nachrichten mit !post`}
+          hint={t`Mit „!post Emi Bis morgen“ hinterlässt jemand eine Nachricht. Sie steht im Chat, sobald Emi wieder spielt.`}
+        >
+          {(id) => (
+            <Switch
+              id={id}
+              label={t`Nachrichten mit !post`}
+              checked={settingsOf(server).post}
+              onChange={(post) => save.mutate({ post }, { onError: complain })}
+            />
+          )}
+        </Setting>
       </div>
       <SaveBar
         open={draft !== null && JSON.stringify(draft) !== JSON.stringify(stored)}

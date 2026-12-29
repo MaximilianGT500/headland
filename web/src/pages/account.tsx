@@ -6,6 +6,7 @@ import { LanguageSelect } from '../app/language.tsx'
 import { useMe } from '../app/session.tsx'
 import { BondPart, PasskeyPart } from '../app/keys.tsx'
 import { LoginTable } from '../app/logins.tsx'
+import { PushPart } from '../app/push.tsx'
 import { SecondSteps } from '../app/second.tsx'
 import { SecretDialog } from '../app/secret.tsx'
 import { LookSettings } from '../app/theme.tsx'
@@ -497,6 +498,7 @@ export function AccountPage() {
       <Section title={t`Passwort`}>
         <PasswordForm name={me.name} fresh={!me.password} />
       </Section>
+      <PushPart />
       <PasskeyPart />
       <SecondFactor on={me.twoFactor} />
       <BondPart />

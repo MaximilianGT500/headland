@@ -37,14 +37,16 @@ import type {
   TaskInput,
   Template,
   User,
+  Verdict,
   World,
 } from '@shared/types.ts'
 import { remember } from '../../web/src/lib/i18n.ts'
 import * as ai from './ai.ts'
+import { me, needRunning, newId, NOTE, Refused, type Work } from './base.ts'
 import { detailOf, keyOf, recording, replyOf, serverOf } from './data.ts'
+import { MASTER, note, showMap, showPage, words } from './master.ts'
 import { changed, echo, generate, happen, isUp, letBack, patch, print, sendAway, start, steer, stop, work } from './wire.ts'
 
-export const NOTE = m`Das ist nur eine Demo, hier wird nichts gespeichert.`
 const MB = 1024 * 1024
 const MINUTE = 60_000
 const VOTE = 1500
@@ -52,20 +54,8 @@ const DAY = 86_400_000
 const HITS = 200
 const REST = 3200
 
-class Refused extends Error {
-  readonly status: number
-  readonly text: Text
-
-  constructor(status: number, text: Text) {
-    super('refused')
-    this.status = status
-    this.text = text
-  }
-}
-
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const ok = { ok: true }
-const newId = () => Math.random().toString(36).slice(2, 10)
 
 function market(query: URLSearchParams): Hits {
   const words = query.get('q')?.toLowerCase()
@@ -99,7 +89,9 @@ function read(path: string, query: URLSearchParams): unknown {
   if (path === 'market') return market(query)
   if (area === 'servers' && part === 'logs') return searchLogs(id!, query)
   if (query.has('before')) return []
-  const reply = recording.replies[key] ?? (query.has('software') ? recording.replies[path] : undefined)
+  if (area === 'public') return part === 'map' ? showMap(id!) : showPage(id!)
+  if (area === 'servers' && part === 'words') return words(id!)
+  const reply = key in recording.replies ? recording.replies[key] : query.has('software') ? recording.replies[path] : undefined
   if (reply === undefined) throw new Refused(404, m`Diese Auswahl ist in der Demo nicht enthalten.`)
   return path === 'session' ? { ...(reply as Session), me: { ...(reply as Session).me!, language: null } } : reply
 }
@@ -130,7 +122,7 @@ function power(id: string, { action }: { action: PowerAction }) {
   if (action === 'restart') setTimeout(() => start(id), REST)
 }
 
-function act(id: string, { action, name, reason }: { action: PlayerAction; name: string; reason: string }) {
+function act(id: string, { action, name, reason, until }: { action: PlayerAction; name: string; reason: string; until?: number | null }) {
   const { players } = replyOf<PlayersState>(`servers/${id}/players`)
   const player = players.find((entry) => entry.name === name)
   if (!player) throw new Refused(400, NOTE)
@@ -141,6 +133,7 @@ function act(id: string, { action, name, reason }: { action: PlayerAction; name:
     letBack(id, name)
   } else if (action === 'kick' || action === 'ban') {
     if (action === 'ban') player.banned = m`${reason}`
+    note(id, player.uuid, action, reason, until ?? null)
     player.online = false
     player.lastAt = Date.now()
     sendAway(id, name, action === 'ban')
@@ -188,13 +181,30 @@ function removeContent(id: string, { paths }: { paths: string[] }) {
   content.files = content.files.filter(({ path }) => !paths.includes(path))
 }
 
-function updateContent(id: string, { paths }: { paths: string[] }) {
-  return work(id, m`Updates installieren`, [m`Lädt herunter`, m`Tauscht die Dateien`], () => {
-    for (const file of contentOf(id).files)
-      if (file.update && (paths.length === 0 || paths.includes(file.path)))
-        Object.assign(file, { version: file.update.number, update: null })
-    changed(`servers/${id}/content`)
-  })
+function updateContent(id: string, { paths, careful }: { paths: string[]; careful?: boolean }) {
+  const chosen = contentOf(id).files.filter((file) => file.update && (paths.length === 0 || paths.includes(file.path)))
+  const number = { n: chosen.length, one: m`Update`, many: m`Updates` }
+  const trial = [m`Eine Kopie ohne Welten wird angelegt`, m`Probelauf ${1}: ${m`so wie jetzt`}`, m`Probelauf ${2}: ${m`${number}`}`]
+  return work(
+    id,
+    m`Updates installieren`,
+    [...(careful ? trial : []), m`Lädt herunter`, m`Tauscht die Dateien`],
+    () => {
+      for (const file of chosen) Object.assign(file, { version: file.update!.number, update: null })
+      if (careful)
+        recording.replies[`servers/${id}/content/verdict`] = {
+          at: Date.now(),
+          kind: 'updates',
+          files: [],
+          rest: chosen.length,
+          solved: true,
+          runs: 2,
+          seconds: 48,
+        } satisfies Verdict
+      changed(`servers/${id}/content`)
+    },
+    careful ? 6 : 2.5,
+  )
 }
 
 function install(id: string, { source, project }: { source: ContentFile['source']; project: string; release: string | null }) {
@@ -289,19 +299,14 @@ function saveTask(id: string, input: TaskInput, task?: string): Task {
 function saveSettings(id: string, settings: ServerSettings) {
   const detail: ServerDetail = detailOf(id)
   detail.settings = settings
-  const { name, group, port, memory, listed } = settings
-  patch(id, { name, group, port, memory, listed } as Partial<Server>)
+  const { name, group, port, memory, listed, page } = settings
+  patch(id, { name, group, port, memory, listed, page: page.on ? page.slug : null } as Partial<Server>)
   return { restart: false }
 }
 
 function useWorld(id: string, world: string) {
   for (const entry of replyOf<World[]>(`servers/${id}/worlds`)) entry.active = entry.name === world
 }
-
-const needRunning = (id: string) => {
-  if (serverOf(id).state !== 'running') throw new Refused(409, m`Der Server läuft gerade nicht`)
-}
-const me = () => replyOf<Session>('session').me!.name
 
 function runMacro(id: string, { label }: { label: string }) {
   needRunning(id)
@@ -389,13 +394,12 @@ function showBoard(notices: BoardNotice[]) {
   replyOf<Session>('session').notices = at('panel')
 }
 
-type Work = (input: never, ...parts: string[]) => unknown
-
 const WRITES: Record<string, Work> = {
+  ...MASTER,
   'PUT account/language': ({ language }: { language: Language }) => remember(language),
   'POST servers/*/power': (input: { action: PowerAction }, id) => power(id!, input),
   'POST servers/*/command': (input: { text: string }, id) => command(id!, input),
-  'POST servers/*/players': (input: { action: PlayerAction; name: string; reason: string }, id) => act(id!, input),
+  'POST servers/*/players': (input: { action: PlayerAction; name: string; reason: string; until?: number | null }, id) => act(id!, input),
   'PUT servers/*/whitelist': ({ on }: { on: boolean }, id) => {
     replyOf<PlayersState>(`servers/${id}/players`).whitelist = on
   },
@@ -407,7 +411,7 @@ const WRITES: Record<string, Work> = {
   'POST servers/*/content/check': (_: unknown, id) => ({ count: contentOf(id!).files.filter(({ update }) => update).length }),
   'POST servers/*/content/toggle': (input: { paths: string[]; on: boolean }, id) => toggle(id!, input),
   'POST servers/*/content/remove': (input: { paths: string[] }, id) => removeContent(id!, input),
-  'POST servers/*/content/update': (input: { paths: string[] }, id) => updateContent(id!, input),
+  'POST servers/*/content/update': (input: { paths: string[]; careful?: boolean }, id) => updateContent(id!, input),
   'POST servers/*/backups': (input: { note: string }, id) => makeBackup(id!, input),
   'POST servers/*/backups/*/check': (_: unknown, id, backup) => checkBackup(id!, backup!),
   'PUT servers/*/backups/*': ({ on }: { on: boolean }, id, backup) => {

@@ -1,5 +1,7 @@
 import type { ContentKind, JvmProfile, Software } from './software.ts'
+import type { Kit, Scores } from './gifts.ts'
 import type { Brand, Look } from './look.ts'
+import type { PublicPage } from './meeting.ts'
 import type { Announcement, ChatReply, Macro, Poll, Reward } from './stage.ts'
 import type { Access, Area, Quota, Right } from './rights.ts'
 import { m, type Language, type Text } from './speech.ts'
@@ -132,6 +134,7 @@ export interface Server {
   node: { id: string; name: string } | null
   address: string
   listed: Listing
+  page: string | null
   generating: Generating | null
 }
 
@@ -163,6 +166,7 @@ export interface PublicServer {
   slots: number
   players: string[] | null
   address: string
+  page: string | null
 }
 
 export type CrashRule = 'stay' | 'once' | 'always'
@@ -204,6 +208,10 @@ export interface ServerSettings {
   macros: Macro[]
   replies: ChatReply[]
   rewards: Reward[]
+  kits: Kit[]
+  scores: Scores
+  post: boolean
+  page: PublicPage
 }
 
 export interface Installed {
@@ -228,6 +236,16 @@ export interface Problem {
   line: string | null
   fix: Fix | null
   at: number
+}
+
+export interface Verdict {
+  at: number
+  kind: 'culprits' | 'clean' | 'bare' | 'updates'
+  files: { path: string; name: string; number: string | null; group: number; problem: Pick<Problem, 'title' | 'text' | 'line'> }[]
+  rest: number
+  solved: boolean
+  runs: number
+  seconds: number
 }
 
 export type Fix =
@@ -422,10 +440,59 @@ export interface NewWorld {
 export interface MapInfo {
   world: string
   drawing: string
-  dimensions: { id: string; title: Text; regions: [x: number, z: number, changedAt: number][] }[]
+  dimensions: { id: string; title: Text; regions: [x: number, z: number, changedAt: number][]; border: Border | null }[]
   spawn: [x: number, z: number]
   supported: boolean
+  finds: boolean
+  time: number | null
+  slime: { seed: string; salt: string } | null
   players: { name: string; uuid: string; x: number; y: number; z: number; dimension: string; online: boolean }[]
+}
+
+export interface Feats {
+  people: { uuid: string; name: string; done: number }[]
+  reached: Record<string, { count: number; by: { uuid: string; at: number | null }[] }>
+}
+
+export type RemarkKind = 'note' | 'warn' | 'kick' | 'ban' | 'unban'
+export interface Remark {
+  id: string
+  kind: RemarkKind
+  text: string
+  by: string
+  at: number
+  until: number | null
+}
+
+export interface Words {
+  version: string
+  item: Record<string, string>
+  block: Record<string, string>
+  entity: Record<string, string>
+  biome: Record<string, string>
+  effect: Record<string, string>
+  enchantment: Record<string, string>
+  advancement: Record<string, [title: string, text: string]>
+}
+
+export interface Border {
+  x: number
+  z: number
+  size: number
+}
+
+export interface PastMoment {
+  id: string
+  at: number
+  note: Text
+  regions: [x: number, z: number, key: string][]
+}
+
+export interface Found {
+  x: number
+  y: number | null
+  z: number
+  far: number
 }
 
 export interface PlaceInput {
@@ -701,7 +768,7 @@ export type Step =
   | { kind: 'stop'; warn: number }
   | { kind: 'start' }
   | { kind: 'notify'; text: string }
-  | { kind: 'update' }
+  | { kind: 'update'; careful?: boolean }
   | { kind: 'announce'; announce: Announcement }
 
 export type StepKind = Step['kind']
@@ -1029,7 +1096,7 @@ export interface AuditEntry {
   ip: string
 }
 
-export type NotifyEvent = 'start' | 'stop' | 'crash' | 'join' | 'leave' | 'chat' | 'backup' | 'resources'
+export type NotifyEvent = 'start' | 'stop' | 'crash' | 'join' | 'leave' | 'chat' | 'backup' | 'resources' | 'date' | 'request' | 'weekly'
 
 export const NOTIFY_EVENT: Record<NotifyEvent, Text> = {
   start: m`Server gestartet`,
@@ -1040,6 +1107,16 @@ export const NOTIFY_EVENT: Record<NotifyEvent, Text> = {
   chat: m`Chat im Spiel`,
   backup: m`Backup fertig oder gescheitert`,
   resources: m`CPU, RAM oder Speicherplatz knapp`,
+  date: m`Termin steht an`,
+  request: m`Jemand möchte mitspielen`,
+  weekly: m`Wochenbericht am Montag`,
+}
+
+export interface PushDevice {
+  id: string
+  agent: string
+  events: NotifyEvent[]
+  servers: string[]
 }
 
 export type HookKind = 'discord' | 'telegram' | 'slack' | 'ntfy' | 'json'

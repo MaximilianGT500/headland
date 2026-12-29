@@ -90,11 +90,18 @@ Unter **Mods** oder **Plugins** siehst du jede Datei mit Version, Quelle und ob 
 
 - **Suchen** findet, was zu deiner Software und Version passt. Fehlende Abhängigkeiten nimmt Headland mit.
 - **Aktualisieren** geht einzeln oder für alle auf einmal, vorher entsteht ein Backup. Nach Updates sucht Headland erst, wenn du es willst.
+- **Vorher in einer Kopie testen** startet zuerst eine Kopie des Servers mit den neuen Dateien, ohne deine Welten. Startet sie nicht, sucht Headland das Update, an dem es liegt, lässt es weg und installiert die übrigen. Die Kopie braucht so viel Arbeitsspeicher wie der Server selbst. In [Aufgaben](#aufgaben) geht das auch, zum Beispiel jeden Sonntag um vier.
 - **Ausschalten** lässt die Datei liegen, der Server lädt sie nur nicht mehr.
 - **Hochladen** geht mit der Maus, auch mehrere Dateien auf einmal.
 - **Bedrock** richtet Geyser und Floodgate ein. Danach kommen auch Spieler von Handy und Konsole auf den Server, über Port `19132` für UDP. Das geht mit allem außer Forge und Quilt.
 
 Headland warnt, wenn etwas fehlt, doppelt im Ordner liegt oder nur auf den Client gehört.
+
+### Welche Datei ist schuld?
+
+Startet ein Server nicht und die Meldung verrät nicht, warum, drück in der Konsole oder unter **Mods** auf **Ursache suchen**. Headland startet dann Kopien des Servers mit immer weniger Dateien, bis feststeht, welche den Start verhindert oder welche sich nicht miteinander vertragen. Was ein Mod zum Laufen braucht, nimmt es mit. Bei hundert Mods sind das meist zehn bis fünfzehn Starts.
+
+Dein Server und deine Welten bleiben unberührt: Die Kopie hat eine neue Welt, keinen offenen Port und zunächst keine Verbindung nach draußen. Startet sie mit allen Dateien, liegt es an der Welt, auch das sagt Headland dann.
 
 ### Vor einem Wechsel der Version
 
@@ -107,7 +114,13 @@ Unter **Einstellungen › Version** fragt **Für … prüfen** bei Modrinth und 
 - **Flach** ist die Karte von oben. Markierst du einen Ausschnitt, holst du ihn aus einem Backup zurück oder lässt ihn neu erzeugen. Der Rest der Welt bleibt, wie er ist.
 - **3D** baut die Welt mit ihren Bergen und Tälern auf. Ziehen bewegt, mit der rechten Maustaste drehst und kippst du, auf dem Handy mit zwei Fingern. **Rundflug** fliegt von allein um die Stelle herum. Dein Browser braucht dafür WebGL 2.
 
-Beide Ansichten speicherst du als Bild, die flache auch als ganze Karte.
+Beide Ansichten speicherst du als Bild, die flache auch als ganze Karte. Außerdem gibt es:
+
+- **Zeitreise:** Jedes Backup ist ein Moment auf dem Schieber. Du siehst, wie die Welt gewachsen ist, ziehst einen Vergleich zwischen damals und heute auf, hebst geänderte Blöcke hervor oder speicherst alles als Video.
+- **Tag und Nacht:** In 3D stellst du die Tageszeit ein. Abends werden die Schatten lang, nachts leuchten Fackeln und Fenster.
+- **Ebenen:** Biome, belebte Gegenden, Schleim-Chunks, das Raster mit Chunks und Regionen und die Weltgrenze, die du dort auch setzt.
+- **In der Welt suchen:** Das nächste Dorf, die nächste Netherfestung oder ein Biom. Das übernimmt der laufende Server, bei weiten Wegen stockt er dabei kurz. Koordinaten springst du direkt an.
+- **Messen:** Wie weit es von einem Punkt zum nächsten ist.
 
 **Orte** merkst du dir mit Namen und Farbe, zum Beispiel den Hafen oder das Dorf. Alle, die den Server sehen dürfen, finden sie auf der Karte. Auf Wunsch zeigt sie auch Betten und die Stelle, an der jemand zuletzt gestorben ist. Wer gerade spielt, lässt sich von dort an jede Stelle teleportieren.
 
@@ -131,6 +144,29 @@ Hier stehen alle, die je da waren. Ein Klick zeigt Inventar, Endertruhe, Statist
 - **Eigene Knöpfe** legst du unter **Einstellungen › Server** an. Sie führen einen Befehl für den Spieler aus.
 - **Zeiten** zeigt, an welchen Tagen und zu welcher Uhrzeit am meisten los ist, und wann ein Neustart am wenigsten stört.
 - **Belohnungen** führen einen Befehl aus, sobald jemand lange genug gespielt hat, einmal oder immer wieder. Headland prüft das jede Minute.
+- **Fortschritte** zeigt, wer welche in Minecraft geschafft hat und was noch fehlt, mit den Namen aus dem Spiel.
+- **Sperren auf Zeit:** Eine Stunde, eine Woche oder für immer. Danach entsperrt Headland die Person von selbst.
+- **Akte:** Notizen und Verwarnungen zu einer Person. Rauswürfe und Sperren aus dem Panel stehen dort von allein.
+- **Nachrichten für später** liest jemand beim nächsten Besuch im Chat. Unter **Chat** erlaubst du, dass sich auch die Spieler welche hinterlassen, mit `!post Emi Bis morgen`.
+
+## Spielleitung
+
+Hier greifst du ein, ohne Befehle zu tippen:
+
+- **Welt:** Tageszeit, Wetter und Schwierigkeit mit einem Klick.
+- **Geben:** Gegenstände mit eigenem Namen und Verzauberungen, an alle oder an eine Person. Dazu Effekte, auf Zeit oder ohne Ende.
+- **Kits:** Bündel aus Gegenständen. Du gibst sie selbst, schenkst sie zum ersten Besuch oder lässt sie im Chat mit `!kit Name` abholen, auf Wunsch nur alle paar Stunden.
+- **Anzeigetafel:** Bestenlisten rechts im Bild, in der Liste mit Tab oder über dem Kopf, zum Beispiel Spielzeit, abgebaute Blöcke oder gelaufene Kilometer.
+
+Gegenstände, Effekte und Verzauberungen kennt Headland aus den Daten der Minecraft-Version, die der Server hat. Die Zahlen der Anzeigetafel stammen aus der Statistik von Minecraft und ändern sich, wenn der Server die Welt speichert.
+
+## Treffpunkt und öffentliche Seite
+
+- **Termine:** Bauabend, Drachenkampf oder Umzug, einmal oder jede Woche. Headland erinnert eine Stunde und 15 Minuten vorher im Chat, zeigt den Beginn groß im Bild und startet den Server auf Wunsch zehn Minuten vorher.
+- **Öffentliche Seite:** Eine Seite für deine Spieler unter einer Adresse wie `panel.example.com/s/survival`, ohne Anmeldung. Darauf stehen die Adresse zum Beitreten, wer online ist, die nächsten Termine mit Link für den Kalender und dein eigener Text. Die Karte kommt dazu, wenn du es willst, flach und in 3D. Spieler, Seed und Betten zeigt sie dort nicht.
+- **Anfragen:** Wer mitspielen möchte, trägt auf der Seite den Spielernamen ein und beantwortet deine Frage. Nimmst du an, steht die Person sofort auf der Whitelist.
+
+Ob dort Namen, nur eine Zahl oder nichts zu den Spielern steht, richtet sich nach **Einstellungen › Server**, wie bei der [Statusseite](betrieb.md#statusseite-und-abzeichen).
 
 ## Chat, Ansagen und Umfragen
 
@@ -190,7 +226,7 @@ Eine SQL-Datei von einem anderen Server spielst du dort ein, und jede Datenbank 
 Eine Aufgabe besteht aus einem Zeitpunkt oder Ereignis und beliebig vielen Schritten, zum Beispiel jede Nacht um vier: Backup anlegen, fünf Minuten vorher warnen, neu starten.
 
 - **Wann:** täglich, wöchentlich, alle paar Stunden, in festem Abstand, mit eigenem Cron-Ausdruck, oder wenn etwas passiert: Der Server startet, stoppt, stürzt ab oder ruckelt, jemand kommt oder geht, niemand ist mehr da.
-- **Schritte:** Befehl ausführen, Spielern schreiben, eine [Ansage](#chat-ansagen-und-umfragen) machen, warten, Backup anlegen, neu starten, stoppen, starten, benachrichtigen, Mods und Plugins aktualisieren.
+- **Schritte:** Befehl ausführen, Spielern schreiben, eine [Ansage](#chat-ansagen-und-umfragen) machen, warten, Backup anlegen, neu starten, stoppen, starten, benachrichtigen, Mods und Plugins aktualisieren, auf Wunsch erst nach einem [Test in einer Kopie](#mods-und-plugins).
 
 ## Text in der Serverliste und Notiz
 
@@ -203,6 +239,7 @@ Headland misst alle zehn Sekunden Ticks, CPU und Arbeitsspeicher und hebt die We
 - **Was bremst?** schaut dem Server eine halbe Minute zu und zeigt, welches Plugin, welcher Mod oder welcher Teil des Spiels die meiste Zeit braucht.
 - **Vorschläge** nennen Einstellungen und Mods, die bei diesem Server etwas bringen, und übernehmen sie auf Klick.
 - **Welt vorab erzeugen** legt neue Chunks im Voraus an, mit dem Plugin oder Mod Chunky. Danach ruckelt es nicht mehr, wenn jemand losläuft. Chunky installiert Headland selbst und startet den Server dafür neu. Den Fortschritt siehst du oben auf den Seiten des Servers, dort hältst du ihn auch an. Nach einem Neustart macht Headland von allein weiter.
+- **Speicherplatz** zeigt, was Welten, Backups, Plugins und Protokolle belegen, und räumt alte Protokolle und Absturzberichte weg.
 
 ## Schlafen und Wartung
 

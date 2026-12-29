@@ -20,6 +20,7 @@ import { zipParts, type Packing } from './zip.ts'
 
 const compress = promisify(zstdCompress)
 const decompress = promisify(zstdDecompress)
+const RECENT = 3
 const NEVER = ['logs', 'crash-reports', 'debug', 'cache', '.cache', '.headland-neu', 'server.properties.neu']
 const NEVER_NAMES = /(?:^|\/)(?:session\.lock|\.console_history|[^/]*\.headland-neu|[^/]*\.neu)$/
 
@@ -132,6 +133,16 @@ export function createBackups(tools: {
     const packed = await readFile(manifestOf(server, id)).catch(() => null)
     if (!packed) throw new Refusal(404, m`Die Dateien zu diesem Backup fehlen`)
     return JSON.parse((await decompress(packed)).toString('utf8')) as Manifest
+  }
+  const recent = new Map<string, Promise<Manifest>>()
+  const readAgain = (server: string, id: string): Promise<Manifest> => {
+    const key = `${server}/${id}`
+    const known = recent.get(key) ?? read(server, id)
+    recent.delete(key)
+    recent.set(key, known)
+    known.catch(() => recent.delete(key))
+    if (recent.size > RECENT) recent.delete(recent.keys().next().value!)
+    return known
   }
   const toBackup = (row: Row): Backup => ({
     id: row.id,
@@ -416,6 +427,10 @@ export function createBackups(tools: {
     known: (server: string) => rows(server).map(({ id, away_at: awayAt }) => ({ id, awayAt })),
     blocksOf,
     paper: (server: string, id: string) => readFile(manifestOf(server, id)),
+    async filesIn(server: string, id: string, start: string): Promise<StoredFile[]> {
+      find(server, id)
+      return (await readAgain(server, id)).files.filter(({ path }) => path.startsWith(start))
+    },
     async blocksIn(paper: Buffer) {
       const { files, folders } = JSON.parse((await decompress(paper)).toString('utf8')) as Manifest
       const outside = (path: string) => /(?:^|\/)\.\.(?:\/|$)|^\/|\0/.test(path)

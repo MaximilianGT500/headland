@@ -23,6 +23,7 @@ import type { Drive, DriveAct } from './drive.ts'
 import { missing, Refusal, textOf } from './errors.ts'
 import type { Live } from './live.ts'
 import { sameTicket, ticketOf } from './parcel.ts'
+import type { Told } from './push.ts'
 import { clientWire, newSecret, SYSTEM, WHO, wrap } from './wire.ts'
 
 const FIRST_DELAY = 1000
@@ -109,6 +110,7 @@ function explain(error: unknown): Text {
 export function createNodes({ db, live, orders }: { db: Database; live: Live; orders: () => Omit<NodeOrders, 'name' | 'address'> }) {
   const links = new Map<string, Link>()
   const risen = new Set<(id: string) => void>()
+  const hearers = new Set<(told: Told) => void>()
 
   const hostOf = ({ address }: Row) => (address.includes(':') ? `[${address}]` : address)
   const agentFor = ({ secret }: Row) => new Agent({ keepAlive: true, maxSockets: 48, ...clientWire(secret) })
@@ -249,6 +251,10 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
       for (const job of (first ?? d ?? []) as Job[]) tellJob(link, job)
       return
     }
+    if (ch === 'told') {
+      for (const told of (d ?? []) as Told[]) for (const listener of hearers) listener(told)
+      return
+    }
     for (const area of (d ?? []) as string[]) {
       if (area === 'servers' || /^servers\/\w+$/.test(area)) link.freshAt = 0
       live.changed(area)
@@ -303,7 +309,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     socket.on('message', (data) => take(link, data))
     socket.on('error', (error) => (link.problem = explain(error)))
     socket.on('open', () => {
-      for (const channel of ['jobs', 'changed']) socket.send(JSON.stringify({ sub: channel }))
+      for (const channel of ['jobs', 'changed', 'told']) socket.send(JSON.stringify({ sub: channel }))
       greet(link).catch((error: unknown) => {
         link.problem = textOf(error)
         socket.terminate()
@@ -376,6 +382,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     servers: () => [...links.values()].flatMap((link) => [...link.servers.values()].map((server) => ({ link, server }))),
     jobs: () => [...links.values()].flatMap(({ jobs }) => [...jobs.values()]),
     jobHolder: (job: string) => [...links.values()].find(({ jobs }) => jobs.has(job)) ?? null,
+    onTold: (work: (told: Told) => void) => void hearers.add(work),
     hookProblem: (hook: string) => [...links.values()].map(({ hooks }) => hooks[hook]).find(Boolean) ?? null,
 
     open() {

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { SCORE_IDS, SCORES, type ScoreKind } from '../shared/gifts.ts'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m, type Text } from '../shared/speech.ts'
 import type { Item, Player, PlayerAction, PlayerProfile, PlayersState, Ranking, Version } from '../shared/types.ts'
@@ -88,29 +89,36 @@ function readStats(raw: Buffer): Record<string, Record<string, number>> | null {
 }
 
 type Counted = Record<string, Record<string, number>>
+interface Tally {
+  uuid: string
+  name: string
+  counted: Counted
+}
 
 const MOST_RANKED = 3000
 const tenths = (value: number) => Math.round(value * 10) / 10
 const custom = (counted: Counted, name: string) => counted['minecraft:custom']?.[`minecraft:${name}`] ?? 0
 const total = (group: Record<string, number> | undefined) => Object.values(group ?? {}).reduce((sum, value) => sum + value, 0)
 const plainly = (value: number): Text => m`${value}`
-const RANKS: { title: Text; count: (counted: Counted) => number; show: (value: number) => Text }[] = [
-  {
-    title: m`Spielzeit`,
+const RANKS: Record<ScoreKind, { count: (counted: Counted) => number; show: (value: number) => Text; per: number }> = {
+  time: {
     count: (counted) => custom(counted, 'play_time') || custom(counted, 'play_one_minute'),
-    show: (value) => m`${tenths(value / 72000)} Stunden`,
+    show: (value) => m`${tenths(value / 72_000)} Stunden`,
+    per: 72_000,
   },
-  { title: m`Abgebaute Blöcke`, count: (counted) => total(counted['minecraft:mined']), show: plainly },
-  { title: m`Kreaturen besiegt`, count: (counted) => custom(counted, 'mob_kills'), show: plainly },
-  {
-    title: m`Zurückgelegt`,
+  mined: { count: (counted) => total(counted['minecraft:mined']), show: plainly, per: 1 },
+  mobs: { count: (counted) => custom(counted, 'mob_kills'), show: plainly, per: 1 },
+  way: {
     count: (counted) =>
       Object.entries(counted['minecraft:custom'] ?? {}).reduce((sum, [name, value]) => (name.endsWith('_one_cm') ? sum + value : sum), 0),
     show: (value) => m`${tenths(value / 100_000)} km`,
+    per: 100_000,
   },
-  { title: m`Hergestellt`, count: (counted) => total(counted['minecraft:crafted']), show: plainly },
-  { title: m`Tode`, count: (counted) => custom(counted, 'deaths'), show: plainly },
-]
+  crafted: { count: (counted) => total(counted['minecraft:crafted']), show: plainly, per: 1 },
+  deaths: { count: (counted) => custom(counted, 'deaths'), show: plainly, per: 1 },
+}
+
+export type Players = ReturnType<typeof createPlayers>
 
 export function createPlayers(tools: {
   config: Config
@@ -122,7 +130,7 @@ export function createPlayers(tools: {
   backups: Backups
 }) {
   const { config, db, live, servers, web, worlds, backups } = tools
-  const rankings = new Map<string, { until: number; list: Ranking[] }>()
+  const tallies = new Map<string, { until: number; work: Promise<Tally[]> }>()
   const faces = new Map<string, { until: number; work: Promise<string | null> }>()
   const root = (server: string) => servers.folderOf(server)
 
@@ -181,6 +189,31 @@ export function createPlayers(tools: {
     deop: { file: 'ops.json', on: false },
     allow: { file: 'whitelist.json', on: true },
     disallow: { file: 'whitelist.json', on: false },
+  }
+
+  const tally = (server: string): Promise<Tally[]> => {
+    const known = tallies.get(server)
+    if (known && known.until > Date.now()) return known.work
+    const work = (async () => {
+      const { stats } = await worlds.placesOf(server)
+      const names = new Map(
+        db
+          .all<{ uuid: string; name: string }>('SELECT uuid, name FROM players WHERE server_id = ?', server)
+          .map(({ uuid, name }) => [uuid, name]),
+      )
+      for (const { uuid, name } of await readList(server, 'usercache.json')) if (!names.has(uuid)) names.set(uuid, name)
+      const files = (await readdir(stats).catch(() => [] as string[])).filter((file) => names.has(file.slice(0, -5))).slice(0, MOST_RANKED)
+      const people: Tally[] = []
+      await inParallel(files, 16, async (file) => {
+        const uuid = file.slice(0, -5)
+        const counted = readStats(await readFile(join(stats, file)).catch(() => Buffer.alloc(0)))
+        if (counted) people.push({ uuid, name: names.get(uuid)!, counted })
+      })
+      return people
+    })()
+    tallies.set(server, { until: Date.now() + 60_000, work })
+    work.catch(() => tallies.delete(server))
+    return work
   }
 
   const changed = (server: string) => live.changed(`servers/${server}/players`)
@@ -351,33 +384,23 @@ export function createPlayers(tools: {
     },
 
     async ranks(server: string): Promise<Ranking[]> {
-      const known = rankings.get(server)
-      if (known && known.until > Date.now()) return known.list
-      const { stats } = await worlds.placesOf(server)
-      const names = new Map(
-        db
-          .all<{ uuid: string; name: string }>('SELECT uuid, name FROM players WHERE server_id = ?', server)
-          .map(({ uuid, name }) => [uuid, name]),
-      )
-      for (const { uuid, name } of await readList(server, 'usercache.json')) if (!names.has(uuid)) names.set(uuid, name)
-      const files = (await readdir(stats).catch(() => [] as string[])).filter((file) => names.has(file.slice(0, -5))).slice(0, MOST_RANKED)
-      const people: { uuid: string; name: string; counted: Record<string, Record<string, number>> }[] = []
-      await inParallel(files, 16, async (file) => {
-        const uuid = file.slice(0, -5)
-        const counted = readStats(await readFile(join(stats, file)).catch(() => Buffer.alloc(0)))
-        if (counted) people.push({ uuid, name: names.get(uuid)!, counted })
-      })
-      const list = RANKS.map(({ title, count, show }) => ({
-        title,
+      const people = await tally(server)
+      return SCORE_IDS.map((kind) => ({
+        title: SCORES[kind].title,
         rows: people
-          .map(({ uuid, name, counted }) => ({ uuid, name, amount: count(counted) }))
+          .map(({ uuid, name, counted }) => ({ uuid, name, amount: RANKS[kind].count(counted) }))
           .filter(({ amount }) => amount > 0)
           .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name))
           .slice(0, 10)
-          .map(({ uuid, name, amount }) => ({ uuid, name, value: show(amount) })),
+          .map(({ uuid, name, amount }) => ({ uuid, name, value: RANKS[kind].show(amount) })),
       })).filter(({ rows }) => rows.length > 0)
-      rankings.set(server, { until: Date.now() + 60_000, list })
-      return list
+    },
+    async tops(server: string, kind: ScoreKind, online: Set<string>): Promise<Map<string, number>> {
+      const rows = (await tally(server))
+        .map(({ name, counted }) => [name, Math.floor(RANKS[kind].count(counted) / RANKS[kind].per)] as const)
+        .filter(([, amount]) => amount > 0)
+        .sort((a, b) => b[1] - a[1])
+      return new Map(rows.filter(([name], index) => index < 10 || online.has(name)))
     },
     async versions(server: string, uuid: string): Promise<Version[]> {
       if (!UUID.test(uuid)) return []

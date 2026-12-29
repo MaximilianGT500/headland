@@ -17,6 +17,7 @@ const wires = new Set<Wire>()
 const muted = new Set<string>()
 const since = new Map<string, number>()
 const away = new Map<string, Map<string, number>>()
+const missed = new Set<string>()
 let count = 1_000_000
 
 export class Wire {
@@ -42,10 +43,18 @@ export class Wire {
     this.#channels.add(sub)
     const first = recording.firsts[sub]
     if (first) queueMicrotask(() => this.#tell({ ch: sub, first }))
+    if (sub !== 'changed' || missed.size === 0) return
+    const areas = [...missed]
+    missed.clear()
+    queueMicrotask(() => this.#tell({ ch: sub, d: areas }))
+  }
+
+  hears(ch: string) {
+    return this.#channels.has(ch)
   }
 
   hear(ch: string, d: unknown[]) {
-    if (this.#channels.has(ch)) this.#tell({ ch, d })
+    if (this.hears(ch)) this.#tell({ ch, d })
   }
 
   close() {
@@ -58,7 +67,10 @@ export class Wire {
 }
 
 export const tell = (channel: string, items: unknown[]) => wires.forEach((wire) => wire.hear(channel, items))
-export const changed = (...areas: string[]) => tell('changed', areas)
+export function changed(...areas: string[]) {
+  if ([...wires].some((wire) => wire.hears('changed'))) tell('changed', areas)
+  else for (const area of areas) missed.add(area)
+}
 
 export function patch(id: string, change: Partial<Server>) {
   Object.assign(serverOf(id), change)

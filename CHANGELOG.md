@@ -2,6 +2,37 @@
 
 Alle wichtigen Änderungen an Headland stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.4.0 (2026-12-29)
+
+Die Karte wird zur Zeitmaschine, du leitest das Spiel aus dem Browser, und deine Spieler bekommen eine eigene Seite. Startet ein Server nicht, findet Headland den Mod, der schuld ist.
+
+### Neu
+
+- **Zeitreise auf der Karte**: Jedes Backup ist ein Moment. Du siehst, wie die Welt gewachsen ist, vergleichst damals mit heute und speicherst es als Video. [Mehr dazu](docs/server.md#welten-und-karte)
+- **Tag und Nacht in 3D**: Die Sonne wandert, Schatten werden länger, nachts leuchten Fackeln und Fenster
+- **Ebenen**: Biome, belebte Gegenden, Schleim-Chunks, Raster und die Weltgrenze, die du dort auch setzt
+- **In der Welt suchen**: Das nächste Dorf, die nächste Netherfestung oder ein Biom. Dazu **Messen** und Sprünge zu Koordinaten
+- **Spielleitung**: Gegenstände mit Verzauberungen, Effekte, Wetter und Tageszeit ohne Befehle. **Kits** holen sich Spieler im Chat ab oder bekommen sie zum ersten Besuch, **Bestenlisten** stehen direkt im Spiel. [Mehr dazu](docs/server.md#spielleitung)
+- **Treffpunkt**: Termine mit Erinnerung im Spiel, einmal oder jede Woche. Den Server startet Headland auf Wunsch rechtzeitig. [Mehr dazu](docs/server.md#treffpunkt-und-öffentliche-seite)
+- **Öffentliche Seite je Server**: Adresse, wer online ist, Termine für den Kalender, dein Text und die Karte, ohne Anmeldung. Wer mitspielen möchte, fragt dort nach einem Platz auf der Whitelist
+- **Ursache suchen**: Startet ein Server nicht, probiert Headland in Kopien aus, welcher Mod oder welches Plugin den Start verhindert oder welche sich nicht vertragen. Dein Server und deine Welten bleiben unberührt. [Mehr dazu](docs/server.md#welche-datei-ist-schuld)
+- **Updates vorher testen**: In einer Kopie des Servers, auch nachts als Aufgabe. Installiert wird nur, womit er startet
+- **Meldungen auf dem Handy**: Bei Abstürzen, Terminen und Anfragen, auch wenn der Browser zu ist. Jede Person wählt selbst. [So geht es](docs/betrieb.md#auf-dem-handy-und-am-rechner)
+- **Wochenbericht**: Montags steht in deinem Kanal, wer wie lange gespielt hat
+- **Fortschritte** aus Minecraft: Wer sie schon hat und was noch fehlt
+- **Akte** je Person mit Notizen, Verwarnungen, Rauswürfen und Sperren. **Sperren auf Zeit** enden von selbst
+- **Nachrichten für später**: Aus dem Panel oder im Chat mit `!post`, gelesen beim nächsten Besuch
+- **Speicherplatz**: Was Welten, Backups, Plugins und Protokolle belegen, mit einem Knopf zum Aufräumen
+
+### Behoben
+
+- **Stangen in der 3D-Karte**: Manche Browser verändern Bilder minimal, damit Websites dich nicht wiedererkennen. Die Höhen der Welt steckten in so einem Bild, deshalb ragten einzelne Blöcke bis in den Himmel. Headland liest die Höhen jetzt, ohne dass der Browser sie anfasst
+
+### Geändert
+
+- Gegenstände im Inventar, Biome und Fortschritte heißen wie im Spiel, in der Sprache der Oberfläche
+- Der Reiter **Karte** lädt neue Kacheln. Beim ersten Öffnen zeichnet Headland jede Welt einmal neu
+
 ## 0.3.0 (2026-12-29)
 
 Headland bekommt fünfzehn neue Themes, die nicht nur die Farben ändern, sondern alles: Form, Schrift und Hintergrund. Dazu ein Chat mit Ansagen und Umfragen, eine Karte in 3D und ein Rückblick auf das Jahr.

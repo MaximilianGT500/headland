@@ -5,8 +5,24 @@ import type { FakeContainer, Play, Stage } from './docker.ts'
 import { clockOf, coresOf, lastRestart, loadOf, memoryShareOf, MINUTE, NAP } from './past.ts'
 import { addressOf, idOf, PEOPLE, spotOf } from './people.ts'
 import { either } from './words.ts'
+import { createWorld } from './world.ts'
 
 const TICK = 1000
+const LAND = 320
+const BUILDINGS: Record<string, [x: number, z: number]> = {
+  '#minecraft:village': [8, 8],
+  'minecraft:desert_pyramid': [-62, 58],
+  'minecraft:trial_chambers': [-214, -36],
+  'minecraft:stronghold': [122, 208],
+  '#minecraft:mineshaft': [-118, -74],
+  'minecraft:igloo': [-196, 214],
+  '#minecraft:shipwreck': [128, 6],
+  '#minecraft:ruined_portal': [214, -126],
+  'minecraft:swamp_hut': [-250, 90],
+  '#minecraft:abandoned_camp': [-168, -152],
+  'minecraft:fortress': [92, -118],
+  'minecraft:bastion_remnant': [-104, 76],
+}
 const MOST_LINES = 2000
 
 const TALK: [name: string, text: string][] = [
@@ -66,6 +82,17 @@ function measure(folder: string, seconds: number, load: number) {
     })),
   ].filter(({ count }) => count > 0)
   return { every: 10, samples, idle: Math.max(0, samples - shares.reduce((sum, { count }) => sum + count, 0)), shares }
+}
+
+const { biomeOf } = createWorld(77)
+function climateNear(dimension: string, x: number, z: number, wanted: string): [number, number] | null {
+  let best: [number, number] | null = null
+  for (let atX = -LAND; atX <= LAND; atX += 16)
+    for (let atZ = -LAND; atZ <= LAND; atZ += 16) {
+      if (Math.hypot(atX, atZ) > LAND || biomeOf(dimension as 'overworld', atX, atZ) !== wanted) continue
+      if (!best || Math.hypot(atX - x, atZ - z) < Math.hypot(best[0] - x, best[1] - z)) best = [atX, atZ]
+    }
+  return best
 }
 
 export function createLife(): Play & { close: () => void } {
@@ -215,6 +242,19 @@ export function createLife(): Play & { close: () => void } {
       running.add({ container, stage })
     },
     obey(container, line, stage) {
+      const quest = /^execute in minecraft:(\S+) positioned (-?\d+) \S+ (-?\d+) run locate (structure|biome) (\S+)$/.exec(line)
+      if (quest) {
+        const [, dimension, fromX, fromZ, kind, id] = quest
+        const [x, z] = [Number(fromX), Number(fromZ)]
+        const spot = kind === 'structure' ? BUILDINGS[id!] : climateNear(dimension!, x, z, id!.replace('minecraft:', ''))
+        if (!spot)
+          stage.tell(container, `Could not find a ${kind} of type "${id}" ${kind === 'biome' ? 'within a reasonable distance' : 'nearby'}`)
+        else {
+          const far = Math.round(Math.hypot(spot[0] - x, spot[1] - z))
+          stage.tell(container, `The nearest ${id} is at [${spot[0]}, ${kind === 'biome' ? 70 : '~'}, ${spot[1]}] (${far} blocks away)`)
+        }
+        return true
+      }
       const [first = '', name = '', ...rest] = line.replace(/^\//, '').split(' ')
       const text = rest.join(' ')
       switch (first) {

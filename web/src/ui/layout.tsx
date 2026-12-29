@@ -197,7 +197,7 @@ export function Setting({
   children,
   wide = false,
 }: {
-  title: string
+  title: ReactNode
   hint?: ReactNode
   error?: string | undefined
   children: (id: string) => ReactNode

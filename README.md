@@ -25,11 +25,27 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 <table>
   <tr>
     <td width="50%"><img src="docs/bilder/modpacks.webp" alt="Katalog mit Modpacks, zu jedem ein Bild, eine Beschreibung und die Downloads"></td>
-    <td width="50%"><img src="docs/bilder/karte.webp" alt="Karte einer Welt in 3D mit Bergen, einem See und einem Dorf, darauf Spieler und gemerkte Orte"></td>
+    <td width="50%"><img src="docs/bilder/karte.webp" alt="Karte einer Welt in 3D am Abend, im Dorf und am Steinbruch leuchten Lichter, darunter der Schieber für die Tageszeit"></td>
   </tr>
   <tr>
     <td>Modpacks aussuchen, Headland richtet den Rest ein</td>
-    <td>Die Welt in 3D oder von oben, mit Spielern und Orten</td>
+    <td>Die Welt in 3D, bei Tag und bei Nacht</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/zeitreise.webp" alt="Karte von oben, links die Welt vom 19. Dezember, rechts heute mit den neuen Häusern, darunter ein Schieber mit allen Backups"></td>
+    <td><img src="docs/bilder/spielleitung.webp" alt="Ein Kit mit Steinschwert, Spitzhacke, Brot und Fackeln, das sich Spieler im Chat abholen"></td>
+  </tr>
+  <tr>
+    <td>Durch die Backups reisen und damals mit heute vergleichen</td>
+    <td>Kits, Effekte und Bestenlisten ohne einen einzigen Befehl</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/treffpunkt.webp" alt="Öffentliche Seite eines Servers mit Adresse, drei Spielern und den nächsten Terminen"></td>
+    <td><img src="docs/bilder/mods.webp" alt="Liste der Mods, darüber der Hinweis, dass ein Update ausgelassen wurde, weil der Server damit nicht startet"></td>
+  </tr>
+  <tr>
+    <td>Eine Seite für deine Spieler, mit Terminen und Anfragen für die Whitelist</td>
+    <td>Updates zuerst in einer Kopie testen und schuldige Mods finden</td>
   </tr>
   <tr>
     <td><img src="docs/bilder/chat.webp" alt="Eine Ansage mit Farbverlauf, daneben die Vorschau, wie sie im Spiel groß in der Mitte steht"></td>
@@ -41,7 +57,7 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
   </tr>
   <tr>
     <td><img src="docs/bilder/leistung.webp" alt="Tabelle, welche Plugins und Teile des Spiels wie viel Zeit brauchen"></td>
-    <td><img src="docs/bilder/backups.webp" alt="Fünf Backups, die zusammen 95 Prozent weniger Platz brauchen als einzelne Kopien"></td>
+    <td><img src="docs/bilder/backups.webp" alt="Fünf Backups, die zusammen 87 Prozent weniger Platz brauchen als einzelne Kopien"></td>
   </tr>
   <tr>
     <td>Sehen, was den Server bremst</td>
@@ -67,15 +83,18 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 
 - **Server:** Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity oder deine eigene `.jar`. Jeder läuft im eigenen Container mit fester Grenze für Arbeitsspeicher und CPU.
 - **Modpacks:** Aus den Katalogen von Modrinth und CurseForge oder aus einer Datei. Updates behalten, was du selbst geändert hast.
-- **Mods und Plugins:** Suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten. Dazu Datenpakete, Ressourcenpakete und Bedrock-Spieler über Geyser.
-- **Welten:** Karte in 3D und von oben, mit Orten, die du dir merkst. Neue Welten, Import und Export, Spielregeln, Nether und Ende zurücksetzen. Unbenutzte Chunks löschen oder einen Ausschnitt aus einem Backup zurückholen.
-- **Spieler:** Whitelist, Operatoren und Sperren, auch auf allen Servern zugleich. Inventar, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup, Belohnungen für Spielzeit und wann am meisten los ist.
-- **Chat:** Mitlesen und antworten, Ansagen mit Farbverlauf, Umfragen und eigene Chatbefehle.
+- **Mods und Plugins:** Suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten. Updates laufen auf Wunsch zuerst in einer Kopie des Servers. Startet er nicht, sucht Headland den Mod, der schuld ist. Dazu Datenpakete, Ressourcenpakete und Bedrock-Spieler über Geyser.
+- **Karte:** In 3D und von oben, bei Tag und Nacht, mit Orten, Biomen und Weltgrenze. Du reist durch die Backups, vergleichst damals mit heute, machst ein Video daraus und findest das nächste Dorf.
+- **Welten:** Neue Welten, Import und Export, Spielregeln, Nether und Ende zurücksetzen. Unbenutzte Chunks löschen oder einen Ausschnitt aus einem Backup zurückholen.
+- **Spieler:** Whitelist, Operatoren und Sperren, auch auf allen Servern zugleich. Inventar, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup, Belohnungen für Spielzeit, Fortschritte, Sperren auf Zeit, eine Akte je Person und wann am meisten los ist.
+- **Spielleitung:** Gegenstände, Effekte, Wetter und Tageszeit ohne Befehle, Kits zum Abholen im Chat und Bestenlisten auf der Anzeigetafel.
+- **Treffpunkt:** Termine mit Erinnerung im Spiel, eine öffentliche Seite je Server mit Karte und Kalender und Anfragen für die Whitelist.
+- **Chat:** Mitlesen und antworten, Ansagen mit Farbverlauf, Umfragen, eigene Chatbefehle und Nachrichten für alle, die gerade nicht da sind.
 - **Rückblick:** Was in einem Jahr auf dem Server los war, mit einem Bild zum Teilen.
 - **Konsole:** In Echtzeit, mit Vervollständigung der Befehle, Schnellbefehlen und Suche in alten Protokollen. Nach einem Absturz steht dort in klaren Worten, woran es lag, oft mit einem Knopf zum Beheben.
 - **KI:** Mit einem Schlüssel von Claude, GPT, Gemini und anderen oder ganz auf deinem Rechner mit Ollama. Sie erklärt Fehler, schlägt vor, wie du sie behebst, und setzt es um, wenn du zustimmst.
 - **Backups:** Bei laufendem Server, auf Wunsch verschlüsselt zu einem S3-Speicher oder über SFTP auf einen anderen Rechner.
-- **Leistung:** Ticks, CPU und Arbeitsspeicher über 30 Tage, eine Messung, was bremst, und Vorschläge zum Übernehmen.
+- **Leistung:** Ticks, CPU und Arbeitsspeicher über 30 Tage, eine Messung, was bremst, Vorschläge zum Übernehmen und ein Blick darauf, was den Speicherplatz belegt.
 - **Aufgaben:** Sichern, neu starten oder Befehle ausführen, nach Uhrzeit oder wenn etwas passiert. Leere Server legen sich auf Wunsch schlafen und wachen auf, sobald jemand beitritt.
 - **Netzwerke:** Mehrere Server hinter einem Velocity-Proxy, mit wenigen Klicks verbunden.
 - **Nodes:** Beliebig viele Rechner in einer Oberfläche. Server ziehen mit Welten und Backups von einem zum anderen. Auf Wunsch läuft auf dem Hauptrechner nur das Panel.
@@ -85,7 +104,7 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 - **Anmeldung:** Mit Passwort und zweitem Faktor, mit Passkey oder über Discord, GitHub, Google und jeden Dienst mit OpenID Connect.
 - **Vorlagen:** Ein bewährter Server als Muster für weitere, mit Einstellungen, Mods oder Plugins und Aufgaben.
 - **Aussehen:** Dein Name, dein Logo und deine Farbe, 26 Themes und eigene, fünf Designs für die Anmeldung und eigenes CSS.
-- **Meldungen:** Über Discord, Telegram, Slack, ntfy oder an deine eigene Adresse. Dazu eine öffentliche Statusseite und Messwerte für Prometheus.
+- **Meldungen:** Direkt auf dein Handy, über Discord, Telegram, Slack, ntfy oder an deine eigene Adresse, mit einem Wochenbericht am Montag. Dazu eine öffentliche Statusseite und Messwerte für Prometheus.
 
 Kommst du von Pterodactyl, nimmst du [deine Server mit](docs/server.md#umziehen-von-pterodactyl-und-anderen). Die Oberfläche spricht Deutsch, Englisch, Französisch, Spanisch, Italienisch, Niederländisch, Polnisch und Portugiesisch.
 

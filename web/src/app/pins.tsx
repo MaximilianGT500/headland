@@ -1,11 +1,11 @@
-import { BedDouble, MapPin, Skull } from 'lucide-react'
+import { BedDouble, MapPin, Search, Skull } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cx } from '../ui/cx.ts'
 import { Face } from '../ui/marks.tsx'
 
 export interface Pin {
   id: string
-  kind: 'player' | 'place' | 'death' | 'home'
+  kind: 'player' | 'place' | 'death' | 'home' | 'found'
   title: string
   uuid?: string
   color?: string
@@ -35,7 +35,7 @@ export function PinMark({ pin, active, label = true }: { pin: Pin; active: boole
           <MapPin size={13} strokeWidth={2.5} className="drop-shadow-[0_1px_1px_rgb(0_0_0/0.7)]" />
         </span>
       ) : (
-        <Badge>{pin.kind === 'death' ? <Skull size={13} /> : <BedDouble size={13} />}</Badge>
+        <Badge>{pin.kind === 'death' ? <Skull size={13} /> : pin.kind === 'home' ? <BedDouble size={13} /> : <Search size={13} />}</Badge>
       )}
       {(label || active) && (
         <span

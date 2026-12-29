@@ -19,9 +19,12 @@ import { createCourier } from './courier.ts'
 import { createCreator } from './creator.ts'
 import { createDatabases } from './databases.ts'
 import { openDatabase } from './db.ts'
+import { createDetective } from './detective.ts'
+import { createDictionary } from './dictionary.ts'
 import { createDocker } from './docker.ts'
 import { createDrives } from './drive.ts'
 import { reasonOf, Refusal } from './errors.ts'
+import { createFeats } from './feats.ts'
 import { createFiles } from './files.ts'
 import { createGenerator } from './generate.ts'
 import { createGreeter } from './greeter.ts'
@@ -31,20 +34,26 @@ import { createJobs } from './jobs.ts'
 import { createLive } from './live.ts'
 import { createLogs } from './logs.ts'
 import { createMarket } from './market.ts'
+import { createMaster } from './master.ts'
 import { createMover } from './mover.ts'
 import { createNetworks } from './network.ts'
 import { createNodes } from './nodes.ts'
 import { createNotices } from './notices.ts'
 import { createNotify } from './notify.ts'
+import { createMeetings } from './meeting.ts'
+import { createPushes, type Told } from './push.ts'
 import { createParcel } from './parcel.ts'
 import { createPasskeys } from './passkeys.ts'
+import { createProbes } from './probe.ts'
 import { createProviders } from './providers.ts'
 import { createPacks } from './packs.ts'
 import { createPlaces } from './places.ts'
 import { createPlayers } from './players.ts'
 import { createPool } from './pool.ts'
+import { createRecords } from './records.ts'
 import { createReleases } from './release.ts'
 import { createResources } from './resources.ts'
+import { createReports } from './report.ts'
 import { createReviews } from './review.ts'
 import { createRuntime } from './runtime.ts'
 import { createServers } from './servers.ts'
@@ -53,6 +62,7 @@ import { createSoftware } from './software.ts'
 import { inOwn, ownLanguage, setOwnLanguage } from './speech.ts'
 import { createStage } from './stage.ts'
 import { createStats } from './stats.ts'
+import { createStorages } from './storage.ts'
 import { createTasks } from './tasks.ts'
 import { createTemplates } from './templates.ts'
 import { createWeb } from './web.ts'
@@ -97,19 +107,28 @@ export function createPanel(config: Config) {
   const software = createSoftware(web)
   const market = createMarket({ config, db, web })
   const content = createContent({ db, servers, files, worlds, market, pool, jobs, live, backups, web })
+  const probes = createProbes({ config, runtime, servers })
+  const detective = createDetective({ config, content, jobs, live, probes, servers, web })
   const packs = createPacks({ config, servers, market, web, jobs, runtime, software, backups, content })
   const networks = createNetworks({ servers, live })
-  const notify = createNotify({ db, web, servers, backups, stats })
+  const notify = createNotify({ db, live, web, servers, backups, stats })
   const stage = createStage({ servers, history })
   const greeter = createGreeter({ db, live, servers, stage })
   const places = createPlaces({ db, live, servers, worlds, stage })
+  const master = createMaster({ db, players, servers, stage })
+  const feats = createFeats({ db, worlds })
+  const records = createRecords({ db, live, players, servers, stage })
+  const meetings = createMeetings({ db, live, notify, places, records, servers, stage, worlds })
   const reviews = createReviews({ db, servers, worlds })
+  const reports = createReports({ db, notify, servers })
   const tasks = createTasks({ db, servers, backups, notify, live, content, stage })
   const templates = createTemplates({ db, servers, content, tasks })
   const creator = createCreator({ servers, jobs, files, packs, backups, networks, software, content, tasks })
   const logs = createLogs({ servers })
   const resources = createResources({ servers, files, pool })
+  const storages = createStorages({ config, db, live, pool, servers })
   const commands = createCommands({ config, servers, web })
+  const dictionary = createDictionary({ config, servers, web })
   const nodes = createNodes({
     db,
     live,
@@ -120,6 +139,13 @@ export function createPanel(config: Config) {
       depot: courier.place(),
     }),
   })
+  const brand = createBrand({ db, config })
+  const pushes = createPushes({ auth, contact: config.home, db, icon: () => brand.manifest().icons[0]!.src })
+  if (!config.nodeKey) {
+    const pass = (told: Told) => void pushes.tell(told).catch(() => undefined)
+    notify.listen(pass)
+    nodes.onTold(pass)
+  }
   const main = (): MainNode => ({
     name: '',
     place: '',
@@ -137,7 +163,6 @@ export function createPanel(config: Config) {
     const link = nodes.holder(id)
     return link ? (link.servers.get(id)?.held ?? (link.row.paused ? 'paused' : null)) : null
   })
-  const brand = createBrand({ db, config })
   const notices = createNotices(db)
   const releases = createReleases({ config, db, web })
   const hosts = createHosts({
@@ -186,6 +211,8 @@ export function createPanel(config: Config) {
     history.tidy()
     hosts.tidy()
     ai.tidy()
+    records.tidy()
+    meetings.tidy()
     const sweep = async (folder: string, after: number): Promise<void> => {
       for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
         const path = join(folder, entry.name)
@@ -199,7 +226,7 @@ export function createPanel(config: Config) {
     }
     for (const [folder, after] of FORGET) await sweep(join(config.folders.cache, folder), after)
     await sweep(config.folders.temp, 6 * HOUR)
-    for (const old of ['karten', 'karten-2']) await rm(join(config.folders.cache, old), { recursive: true, force: true })
+    for (const old of ['karten', 'karten-2', 'karten-3']) await rm(join(config.folders.cache, old), { recursive: true, force: true })
   }
   const timer = setInterval(() => void tidy().catch((error: unknown) => console.error('Aufräumen:', reasonOf(error))), 6 * HOUR)
   timer.unref()
@@ -222,6 +249,7 @@ export function createPanel(config: Config) {
     runtime,
     servers,
     stats,
+    storages,
     backups,
     files,
     worlds,
@@ -238,12 +266,21 @@ export function createPanel(config: Config) {
     templates,
     databases,
     notify,
+    probes,
+    pushes,
     tasks,
     stage,
     greeter,
     places,
+    master,
+    feats,
+    records,
+    meetings,
     reviews,
+    reports,
     commands,
+    detective,
+    dictionary,
     logs,
     resources,
     advisor,
@@ -301,6 +338,10 @@ export function createPanel(config: Config) {
       courier.close()
       tasks.close()
       greeter.close()
+      master.close()
+      records.close()
+      meetings.close()
+      reports.close()
       stage.close()
       notify.close()
       stats.close()

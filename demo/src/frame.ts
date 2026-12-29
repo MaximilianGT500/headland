@@ -2,10 +2,20 @@ import { replaceOutside } from '../../web/src/lib/api.ts'
 import { t } from '../../web/src/lib/i18n.ts'
 import { notify } from '../../web/src/ui/overlay.tsx'
 import { addressOf, recording } from './data.ts'
-import { NOTE, replay } from './replay.ts'
+import { pictureKey } from './names.ts'
+import { NOTE } from './base.ts'
+import { mapOf } from './master.ts'
+import { replay } from './replay.ts'
 import { Wire } from './wire.ts'
 
 const NOWHERE = 'data:,'
+
+const addressFor = (path: string) => {
+  const own = path.replace(/^public\/([^/]+)\//, (_, slug: string) => `servers/${mapOf(slug)}/`)
+  const name = recording.pictures[pictureKey(own)]
+  return name ? addressOf(name) : null
+}
+const unpacked = (address: string) => Uint8Array.from(atob(address.slice(address.indexOf(',') + 1)), (letter) => letter.charCodeAt(0))
 
 class DeadUpload {
   readonly upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = {
@@ -51,15 +61,11 @@ export function buildFrame() {
   globalThis.WebSocket = Wire as unknown as typeof WebSocket
   globalThis.XMLHttpRequest = DeadUpload as unknown as typeof XMLHttpRequest
   replaceOutside({
-    picture: (path) => {
-      const name =
-        recording.pictures[
-          path
-            .replace(/([?&])v=\d+&?/, '$1')
-            .replace(/([?&])at=\d+&?/, '$1')
-            .replace(/[?&]$/, '')
-        ]
-      return name ? addressOf(name) : NOWHERE
+    picture: (path) => addressFor(path) ?? NOWHERE,
+    bytes: async (path) => {
+      const address = addressFor(path)
+      if (!address) throw new Error(path)
+      return address.startsWith('data:') ? unpacked(address) : new Uint8Array(await (await fetch(address)).arrayBuffer())
     },
     save: () => notify(t`Das ist nur eine Demo`, t`Downloads gibt es erst in deiner eigenen Installation.`),
   })

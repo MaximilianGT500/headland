@@ -13,6 +13,7 @@ import type { Launch } from './software.ts'
 
 export const LABEL = 'gg.headland.server'
 export const NETWORK = 'headland'
+const QUIET = 'headland-probe'
 export const INNER_PORT = 25565
 export const containerOf = (server: string) => `headland-${server}`
 
@@ -119,11 +120,11 @@ export function createRuntime(config: Config, docker: Docker) {
     }
   }
 
-  const base = (id: string, memory: number) => ({
+  const base = (id: string, memory: number, folder = join(config.folders.servers, id)) => ({
     User: `${config.uid}:${config.gid}`,
     WorkingDir: '/server',
     HostConfig: {
-      Binds: [`${hostPath(join(config.folders.servers, id))}:/server`, `${hostPath(join(config.folders.run, id))}:/headland`],
+      Binds: [`${hostPath(folder)}:/server`, `${hostPath(join(config.folders.run, id))}:/headland`],
       Memory: memory * 1024 * 1024,
       MemorySwap: memory * 1024 * 1024,
       PidsLimit: 4096,
@@ -136,6 +137,16 @@ export function createRuntime(config: Config, docker: Docker) {
       NetworkMode: NETWORK,
     } as Record<string, unknown>,
   })
+
+  const limits = ({ cpus, cores }: { cpus: number; cores: string }) => ({
+    ...(cpus > 0 ? { NanoCpus: Math.round(cpus * 1e9) } : {}),
+    ...(cores ? { CpusetCpus: cores } : {}),
+  })
+  const instrument = async (id: string) => {
+    const run = join(config.folders.run, id)
+    await mkdir(run, { recursive: true })
+    await copyFile(AGENT, join(run, 'messen.jar'))
+  }
 
   return {
     async prepare() {
@@ -157,9 +168,7 @@ export function createRuntime(config: Config, docker: Docker) {
       cpus: number
       cores: string
     }): Promise<string> {
-      const run = join(config.folders.run, input.id)
-      await mkdir(run, { recursive: true })
-      await copyFile(AGENT, join(run, 'messen.jar'))
+      await instrument(input.id)
       const ports = [
         ...(input.port === null ? [] : [{ outside: input.port, inside: `${INNER_PORT}/tcp` }]),
         ...input.extraPorts.map((entry) => ({ outside: entry.port, inside: `${entry.port}/${entry.protocol}` })),
@@ -180,11 +189,43 @@ export function createRuntime(config: Config, docker: Docker) {
         HostConfig: {
           ...spec.HostConfig,
           PortBindings: Object.fromEntries(ports.map(({ inside, outside }) => [inside, [{ HostPort: String(outside) }]])),
-          ...(input.cpus > 0 ? { NanoCpus: Math.round(input.cpus * 1e9) } : {}),
-          ...(input.cores ? { CpusetCpus: input.cores } : {}),
+          ...limits(input),
         },
       } satisfies ContainerSpec)
       return Id
+    },
+
+    async probe(
+      input: { id: string; folder: string; start: Start; cpus: number; cores: string; closed: boolean },
+      onChunk: (chunk: Buffer) => void,
+      signal: AbortSignal,
+    ) {
+      const { id, folder, start, closed } = input
+      const run = `${id}-probe`
+      await instrument(run)
+      if (closed) await docker.network(QUIET, true)
+      const spec = base(run, start.memory, folder)
+      await docker.remove(containerOf(run))
+      const { Id } = await docker.create(containerOf(run), {
+        ...spec,
+        Image: imageFor(start.java),
+        Cmd: javaCommand(start),
+        Env: [`TZ=${config.zone}`, 'HOME=/server', 'LC_ALL=C.UTF-8'],
+        Labels: { [`${LABEL}.setup`]: id },
+        OpenStdin: true,
+        HostConfig: { ...spec.HostConfig, ...limits(input), NetworkMode: closed ? QUIET : 'bridge' },
+      } satisfies ContainerSpec)
+      const socket = await docker.attach(Id)
+      socket.on('data', demux(onChunk))
+      socket.on('error', () => undefined)
+      await docker.start(Id)
+      return {
+        ended: docker.wait(Id, signal).then(async ({ StatusCode }) => ({
+          code: StatusCode,
+          outOfMemory: (await docker.container(Id))?.State.OOMKilled ?? false,
+        })),
+        remove: () => docker.remove(Id),
+      }
     },
 
     async once(id: string, java: number, command: string[], onLine: (line: string) => void, job: JobControl) {

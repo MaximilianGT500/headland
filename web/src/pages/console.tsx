@@ -10,6 +10,7 @@ import { More } from '../app/more.tsx'
 import { Macros } from '../app/macros.tsx'
 import { isUp, PowerButtons } from '../app/power.tsx'
 import { HeldNotice, ProblemNotice, RunningJob, useServer, useKnownServer } from '../app/server.tsx'
+import { VerdictNotice } from '../app/verdict.tsx'
 import { useMe } from '../app/session.tsx'
 import { readLog, type LogLine } from '../lib/ansi.ts'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
@@ -259,6 +260,7 @@ function Watch({ server }: { server: ServerDetail }) {
             : undefined
         }
       />
+      {may(server, 'content') && <VerdictNotice server={server} />}
       {settingsOf(server).note && (
         <p className="border-t border-line py-3 text-sm whitespace-pre-line text-soft">{settingsOf(server).note}</p>
       )}

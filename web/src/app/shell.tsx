@@ -235,7 +235,7 @@ function Frame() {
 }
 
 export function Shell() {
-  const open = useRouterState({ select: ({ matches }) => matches.some(({ routeId }) => routeId === '/status') })
+  const open = useRouterState({ select: ({ matches }) => matches.some(({ routeId }) => routeId === '/status' || routeId === '/s/$slug') })
   return open ? <Outlet /> : <Inside />
 }
 

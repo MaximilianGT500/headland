@@ -197,6 +197,8 @@ const RULES: Rule[] = [
   ],
 ]
 
+export const ENDED = m`Der Server hat sich unerwartet beendet`
+
 export function diagnose(lines: string[], facts: Facts): Problem {
   const at = Date.now()
   for (const [pattern, explain] of RULES)
@@ -217,7 +219,7 @@ export function diagnose(lines: string[], facts: Facts): Problem {
     }
   const last = lines.findLast((line) => /exception|error/i.test(line)) ?? null
   return {
-    title: m`Der Server hat sich unerwartet beendet`,
+    title: ENDED,
     text: facts.code === null ? m`Der Container ist verschwunden.` : m`Er endete mit Code ${facts.code}. Mehr steht in der Konsole.`,
     line: last?.slice(0, 400) ?? null,
     fix: null,

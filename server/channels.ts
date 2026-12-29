@@ -34,6 +34,9 @@ const COLORS: Record<NotifyEvent, number> = {
   chat: 0xd6d6d6,
   backup: 0x12a37f,
   resources: 0xf5a524,
+  date: 0x8f73ff,
+  request: 0x35b5c4,
+  weekly: 0xd6d6d6,
 }
 const TRIES = 3
 

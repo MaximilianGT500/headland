@@ -25,15 +25,31 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 <table>
   <tr>
     <td width="50%"><img src="docs/bilder/en/modpacks.webp" alt="Catalogue of modpacks, each with a picture, a description and its downloads"></td>
-    <td width="50%"><img src="docs/bilder/en/map.webp" alt="Map of a world in 3D with mountains, a lake and a village, with players and saved places on it"></td>
+    <td width="50%"><img src="docs/bilder/en/map.webp" alt="Map of a world in 3D in the evening, lights glow in the village and at the quarry, below it the slider for the time of day"></td>
   </tr>
   <tr>
     <td>Pick a modpack, Headland sets up the rest</td>
-    <td>The world in 3D or from above, with players and places</td>
+    <td>The world in 3D, by day and by night</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/en/time-travel.webp" alt="Map from above, on the left the world of 19 December, on the right today with the new houses, below it a slider with all backups"></td>
+    <td><img src="docs/bilder/en/game-master.webp" alt="A kit with a stone sword, a pickaxe, bread and torches that players fetch in the chat"></td>
+  </tr>
+  <tr>
+    <td>Travel through the backups and compare then with now</td>
+    <td>Kits, effects and leaderboards without a single command</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/en/public-page.webp" alt="Public page of a server with its address, three players and the next events"></td>
+    <td><img src="docs/bilder/en/mods.webp" alt="List of mods, above it the note that one update was left out because the server does not start with it"></td>
+  </tr>
+  <tr>
+    <td>A page for your players, with events and requests for the whitelist</td>
+    <td>Test updates in a copy first and find the mod to blame</td>
   </tr>
   <tr>
     <td><img src="docs/bilder/en/chat.webp" alt="An announcement with a colour gradient, next to it a preview of how it stands large in the middle of the game"></td>
-    <td><img src="docs/bilder/en/review.webp" alt="You played 183 hours here in 2026, below it people, visits, the busiest day and hours per month"></td>
+    <td><img src="docs/bilder/en/review.webp" alt="You played 182 hours here in 2026, below it people, visits, the busiest day and hours per month"></td>
   </tr>
   <tr>
     <td>Design announcements, join the chat and run polls</td>
@@ -41,7 +57,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
   </tr>
   <tr>
     <td><img src="docs/bilder/en/performance.webp" alt="Table of plugins and parts of the game with the time they need"></td>
-    <td><img src="docs/bilder/en/backups.webp" alt="Five backups that together need 95 percent less space than separate copies"></td>
+    <td><img src="docs/bilder/en/backups.webp" alt="Five backups that together need 87 percent less space than separate copies"></td>
   </tr>
   <tr>
     <td>See what slows the server down</td>
@@ -67,15 +83,18 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 
 - **Servers:** Paper, Purpur, Folia, Vanilla, Fabric, Quilt, NeoForge, Forge, Velocity or your own `.jar`. Each runs in its own container with a fixed limit for memory and CPU.
 - **Modpacks:** From the catalogues of Modrinth and CurseForge or from a file. Updates keep what you changed yourself.
-- **Mods and plugins:** Search, install with dependencies, update and switch off. Plus data packs, resource packs and Bedrock players through Geyser.
-- **Worlds:** Map in 3D and from above, with places you save. New worlds, import and export, game rules, reset the Nether and the End. Delete unused chunks or bring back a section from a backup.
-- **Players:** Whitelist, operators and bans, on all servers at once if you like. Inventory, statistics, visits and rankings, plus an earlier state from a backup, rewards for playtime and when it is busiest.
-- **Chat:** Read along and answer, announcements with colour gradients, polls and your own chat commands.
+- **Mods and plugins:** Search, install with dependencies, update and switch off. If you like, updates run in a copy of the server first. If it does not start, Headland finds the mod that is to blame. Plus data packs, resource packs and Bedrock players through Geyser.
+- **Map:** In 3D and from above, by day and night, with places, biomes and the world border. Travel through the backups, compare then with now, turn it into a video and find the nearest village.
+- **Worlds:** New worlds, import and export, game rules, reset the Nether and the End. Delete unused chunks or bring back a section from a backup.
+- **Players:** Whitelist, operators and bans, on all servers at once if you like. Inventory, statistics, visits and rankings, plus an earlier state from a backup, rewards for playtime, advancements, timed bans, a record for each person and when it is busiest.
+- **Game master:** Items, effects, weather and time of day without commands, kits to fetch in the chat and leaderboards on the scoreboard.
+- **Meeting point:** Events with reminders in the game, a public page for each server with map and calendar, and requests for the whitelist.
+- **Chat:** Read along and answer, announcements with colour gradients, polls, your own chat commands and messages for everyone who is away.
 - **Look back:** What happened on the server in a year, with an image to share.
 - **Console:** In real time, with completion for commands, quick commands and a search through old logs. After a crash it says in plain words what went wrong, often with a button to fix it.
 - **AI:** With a key from Claude, GPT, Gemini and others, or entirely on your own machine with Ollama. It explains errors, suggests how to fix them, and does it once you agree.
 - **Backups:** While the server is running, encrypted to S3 storage or to another machine over SFTP if you wish.
-- **Performance:** Ticks, CPU and memory over 30 days, a measurement of what slows things down, and suggestions you can apply.
+- **Performance:** Ticks, CPU and memory over 30 days, a measurement of what slows things down, suggestions you can apply and a look at what takes up disk space.
 - **Tasks:** Back up, restart or run commands, by the clock or when something happens. Empty servers go to sleep if you like and wake up as soon as somebody joins.
 - **Networks:** Several servers behind a Velocity proxy, connected in a few clicks.
 - **Nodes:** Any number of machines in one interface. Servers move from one to the other with their worlds and backups. If you like, only the panel runs on the main machine.
@@ -85,7 +104,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 - **Sign-in:** With password and second factor, with a passkey or through Discord, GitHub, Google and any service with OpenID Connect.
 - **Templates:** A proven server as a pattern for others, with settings, mods or plugins and tasks.
 - **Appearance:** Your name, logo and colour, 26 themes and custom ones, five sign-in designs and custom CSS.
-- **Notifications:** Through Discord, Telegram, Slack, ntfy or to your own address. Plus a public status page and metrics for Prometheus.
+- **Notifications:** Straight to your phone, through Discord, Telegram, Slack, ntfy or to your own address, with a weekly report on Mondays. Plus a public status page and metrics for Prometheus.
 
 If you come from Pterodactyl, you can [bring your servers along](docs/en/servers.md#moving-from-pterodactyl-and-others). The interface speaks German, English, French, Spanish, Italian, Dutch, Polish and Portuguese.
 

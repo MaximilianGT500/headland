@@ -57,6 +57,27 @@ const FORMS: [code: string, sign: string, name: string, look: string][] = [
 ]
 const LONGEST_FADE = 26
 
+export function MotdText({ text }: { text: string }) {
+  return motdLines(text).map((parts, line) => (
+    <div key={line} className="min-h-5 truncate whitespace-pre">
+      {parts.map((part, index) => (
+        <span
+          key={index}
+          className={cx(
+            INK[part.color],
+            part.bold && 'font-bold',
+            part.italic && 'italic',
+            part.underlined && 'underline',
+            part.struck && 'line-through',
+          )}
+        >
+          {part.text}
+        </span>
+      ))}
+    </div>
+  ))
+}
+
 export function MotdPreview({ server, text }: { server: ServerDetail; text: string }) {
   return (
     <div
@@ -66,24 +87,7 @@ export function MotdPreview({ server, text }: { server: ServerDetail; text: stri
       <Picture src={pictureOf(`servers/${server.id}/icon`)} name={server.name} size={52} />
       <div className="game min-w-0 text-[15px] leading-5">
         <div className="truncate text-mc-f">{server.name}</div>
-        {motdLines(text).map((parts, line) => (
-          <div key={line} className="min-h-5 truncate whitespace-pre">
-            {parts.map((part, index) => (
-              <span
-                key={index}
-                className={cx(
-                  INK[part.color],
-                  part.bold && 'font-bold',
-                  part.italic && 'italic',
-                  part.underlined && 'underline',
-                  part.struck && 'line-through',
-                )}
-              >
-                {part.text}
-              </span>
-            ))}
-          </div>
-        ))}
+        <MotdText text={text} />
       </div>
     </div>
   )

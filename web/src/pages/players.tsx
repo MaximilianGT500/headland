@@ -3,11 +3,14 @@ import { useState, type FormEvent } from 'react'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import type { Item, Player, PlayerAction, PlayerProfile, PlayersState, Ranking, Server, ServerDetail, Version } from '@shared/types.ts'
+import { FeatsList } from '../app/feats.tsx'
+import { Remarks } from '../app/remarks.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { ago, count, date, dateTime, decimal, duration, few, plural } from '../lib/format.ts'
 import { useFilters } from '../lib/search.ts'
 import { say, t } from '../lib/i18n.ts'
+import { useNames, type Names } from '../lib/names.ts'
 import { Button, Choice, Field, Input, SearchField, Segments, Select, Switch } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Empty, Facts, Loaded, Section, Setting, Tabs } from '../ui/layout.tsx'
@@ -47,12 +50,12 @@ const DONE: Record<PlayerAction, string> = {
 
 function useAct(server: string) {
   const act = useSend(
-    ({ everywhere, ...input }: { action: PlayerAction; name: string; reason: string; everywhere: boolean }) =>
+    ({ everywhere, ...input }: { action: PlayerAction; name: string; reason: string; until: number | null; everywhere: boolean }) =>
       send<{ failed?: string[] }>('POST', everywhere ? 'players' : `servers/${server}/players`, input),
     [`servers/${server}/players`],
   )
-  return (action: PlayerAction, name: string, reason = '', everywhere = false) =>
-    act.mutateAsync({ action, name, reason, everywhere }).then(
+  return (action: PlayerAction, name: string, reason = '', everywhere = false, until: number | null = null) =>
+    act.mutateAsync({ action, name, reason, until, everywhere }).then(
       ({ failed = [] }) =>
         failed.length > 0 ? notify(DONE[action], t`${name}, nur nicht auf ${few(failed, 5)}`) : notify(DONE[action], name),
       (error: Error) => {
@@ -88,6 +91,16 @@ function Everywhere({ on, onChange, hint }: { on: boolean; onChange: (on: boolea
   )
 }
 
+const HOURS = 3_600_000
+const SPANS = [
+  { value: '', label: t`Für immer` },
+  { value: '1', label: t`1 Stunde` },
+  { value: '24', label: t`1 Tag` },
+  { value: '72', label: t`3 Tage` },
+  { value: '168', label: t`1 Woche` },
+  { value: '720', label: t`30 Tage` },
+]
+
 function ReasonDialog({
   wish,
   onClose,
@@ -95,16 +108,18 @@ function ReasonDialog({
 }: {
   wish: { action: 'kick' | 'ban'; name: string } | null
   onClose: () => void
-  onDone: (reason: string, everywhere: boolean) => void
+  onDone: (reason: string, everywhere: boolean, until: number | null) => void
 }) {
   const [reason, setReason] = useState('')
+  const [span, setSpan] = useState('')
   const [everywhere, setEverywhere] = useState(false)
   const several = useSeveral()
   const kick = wish?.action === 'kick'
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    onDone(reason, everywhere && !kick)
+    onDone(reason, everywhere && !kick, span && !kick ? Date.now() + Number(span) * HOURS : null)
     setReason('')
+    setSpan('')
     setEverywhere(false)
     onClose()
   }
@@ -121,6 +136,11 @@ function ReasonDialog({
         >
           {(id) => <Input id={id} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={t`Muss nicht sein`} />}
         </Field>
+        {!kick && (
+          <Field label={t`Wie lange`} hint={span ? t`Danach entsperrt Headland die Person von selbst.` : undefined}>
+            {(id) => <Select id={id} label={t`Wie lange`} value={span} options={SPANS} onChange={setSpan} className="h-9 w-full" />}
+          </Field>
+        )}
         {!kick && several && <Everywhere on={everywhere} onChange={setEverywhere} hint={t`Auch dort, wo die Person noch nie war.`} />}
         <div className="flex justify-end">
           <Button type="submit" look="danger">
@@ -166,9 +186,8 @@ function AddDialog({ server, open, onClose }: { server: string; open: boolean; o
   )
 }
 
-const slotName = (id: string) => id.replaceAll('_', ' ')
-
-function Slots({ items, from, size }: { items: Item[]; from: number; size: number }) {
+function Slots({ items, from, size, nameOf }: { items: Item[]; from: number; size: number; nameOf: Names['nameOf'] }) {
+  const slotName = (id: string) => nameOf('item', id)
   return (
     <ul className="grid grid-cols-9 border-t border-l border-line text-xs">
       {Array.from({ length: size }, (_, index) => {
@@ -181,10 +200,7 @@ function Slots({ items, from, size }: { items: Item[]; from: number; size: numbe
           >
             {item && (
               <>
-                <span
-                  className={cx('line-clamp-3 leading-3 break-words hyphens-auto', item.enchanted ? 'text-ink' : 'text-soft')}
-                  lang="en"
-                >
+                <span className={cx('line-clamp-3 leading-3 break-words hyphens-auto', item.enchanted ? 'text-ink' : 'text-soft')}>
                   {slotName(item.id)}
                 </span>
                 {item.count > 1 && <span className="num absolute right-1 bottom-0.5 bg-sheet pl-1 font-medium text-ink">{item.count}</span>}
@@ -197,6 +213,11 @@ function Slots({ items, from, size }: { items: Item[]; from: number; size: numbe
   )
 }
 
+const DIMENSION: Record<string, string> = {
+  'minecraft:overworld': t`Oberwelt`,
+  'minecraft:the_nether': t`Nether`,
+  'minecraft:the_end': t`Ende`,
+}
 const WORN: [slot: number, title: string][] = [
   [103, t`Kopf`],
   [102, t`Brust`],
@@ -205,11 +226,12 @@ const WORN: [slot: number, title: string][] = [
   [-106, t`Zweite Hand`],
 ]
 
-function Profile({ profile }: { profile: PlayerProfile }) {
+function Profile({ server, profile }: { server: string; profile: PlayerProfile }) {
+  const { nameOf } = useNames(server)
   const [view, setView] = useState('inventory')
   const worn = WORN.flatMap(([slot, title]) => {
     const item = profile.inventory.find((entry) => entry.slot === slot)
-    return item ? [[title, slotName(item.id)] as [string, string]] : []
+    return item ? [[title, nameOf('item', item.id)] as [string, string]] : []
   })
   return (
     <>
@@ -224,7 +246,7 @@ function Profile({ profile }: { profile: PlayerProfile }) {
               ? [
                   [
                     t`Ort`,
-                    `${Math.round(profile.place.x)} / ${Math.round(profile.place.y)} / ${Math.round(profile.place.z)}, ${profile.place.dimension.replace('minecraft:', '').replaceAll('_', ' ')}`,
+                    `${Math.round(profile.place.x)} / ${Math.round(profile.place.y)} / ${Math.round(profile.place.z)}, ${DIMENSION[profile.place.dimension] ?? profile.place.dimension}`,
                   ] as [string, string],
                 ]
               : []),
@@ -286,12 +308,12 @@ function Profile({ profile }: { profile: PlayerProfile }) {
           <div className="mt-4 grid max-w-md gap-3">
             {view === 'inventory' ? (
               <>
-                <Slots items={profile.inventory} from={9} size={27} />
-                <Slots items={profile.inventory} from={0} size={9} />
+                <Slots items={profile.inventory} from={9} size={27} nameOf={nameOf} />
+                <Slots items={profile.inventory} from={0} size={9} nameOf={nameOf} />
                 {worn.length > 0 && <Facts items={worn} className="mt-2" />}
               </>
             ) : (
-              <Slots items={profile.chest} from={0} size={27} />
+              <Slots items={profile.chest} from={0} size={27} nameOf={nameOf} />
             )}
           </div>
         </Section>
@@ -322,6 +344,7 @@ function Profile({ profile }: { profile: PlayerProfile }) {
 }
 
 function PastState({ server, player }: { server: ServerDetail; player: Player }) {
+  const { nameOf } = useNames(server.id)
   const versions = useApi<Version[]>(`servers/${server.id}/players/${player.uuid}/versions`)
   const [picked, setPicked] = useState('')
   const [asked, setAsked] = useState(false)
@@ -359,8 +382,8 @@ function PastState({ server, player }: { server: ServerDetail; player: Player })
         )}
         {picked && past.data && (
           <div className="mt-5 grid max-w-md gap-3">
-            <Slots items={past.data.inventory} from={9} size={27} />
-            <Slots items={past.data.inventory} from={0} size={9} />
+            <Slots items={past.data.inventory} from={9} size={27} nameOf={nameOf} />
+            <Slots items={past.data.inventory} from={0} size={9} nameOf={nameOf} />
             <p className="text-xs text-faint">{t`Stufe ${past.data.xp ?? 0}, ${past.data.chest.length} Stapel in der Endertruhe`}</p>
           </div>
         )}
@@ -564,7 +587,8 @@ function PlayerList({ server }: { server: ServerDetail }) {
                         </div>
                         {player && <Menu label={t`Aktionen`} trigger={<Button>{t`Aktionen`}</Button>} items={menu(player)} />}
                       </div>
-                      <Profile profile={person} />
+                      <Remarks server={server} uuid={person.uuid} name={person.name} />
+                      <Profile server={server.id} profile={person} />
                       {may(server, 'backups') && player && <PastState key={player.uuid} server={server} player={player} />}
                     </>
                   )
@@ -575,7 +599,9 @@ function PlayerList({ server }: { server: ServerDetail }) {
             <ReasonDialog
               wish={asked}
               onClose={() => setAsked(null)}
-              onDone={(reason, everywhere) => asked && void act(asked.action, asked.name, reason, everywhere).catch(() => undefined)}
+              onDone={(reason, everywhere, until) =>
+                asked && void act(asked.action, asked.name, reason, everywhere, until).catch(() => undefined)
+              }
             />
           </>
         )
@@ -634,6 +660,7 @@ export function PlayersPage() {
                 ? []
                 : [
                     { value: 'besten', label: t`Bestenlisten` },
+                    { value: 'fortschritte', label: t`Fortschritte` },
                     { value: 'zeiten', label: t`Zeiten` },
                     ...(may(server, 'settings') ? [{ value: 'belohnungen', label: t`Belohnungen` }] : []),
                   ]),
@@ -644,6 +671,8 @@ export function PlayersPage() {
               <EventList server={server.id} />
             ) : view === 'besten' ? (
               <Ranks server={server.id} />
+            ) : view === 'fortschritte' ? (
+              <FeatsList server={server} />
             ) : view === 'zeiten' ? (
               <Times server={server.id} />
             ) : view === 'belohnungen' ? (

@@ -12,6 +12,7 @@ import type {
   Hits,
   MapInfo,
   MarketKind,
+  PastMoment,
   PlayersState,
   Release,
   Review,
@@ -19,6 +20,7 @@ import type {
   Server,
   World,
 } from '../shared/types.ts'
+import { pictureKey } from './src/names.ts'
 
 const project = resolve(import.meta.dirname, '..')
 const target = join(import.meta.dirname, 'public/data')
@@ -94,9 +96,23 @@ const picture = async (path: string) => {
   const response = await fetch(`${base}/${path}`)
   if (response.status !== 200) return
   const data = Buffer.from(await response.arrayBuffer())
-  const name = `${createHash('sha256').update(data).digest('hex').slice(0, 16)}.png`
+  const name = `${createHash('sha256').update(data).digest('hex').slice(0, 16)}.${path.includes('schicht=1') ? 'bin' : 'png'}`
   writeFileSync(join(target, name), data)
-  pictures[path.replace(/([?&])at=\d+&?/, '$1').replace(/[?&]$/, '')] = name
+  pictures[pictureKey(path)] = name
+}
+const tiles = async (area: string, map: MapInfo, dimension: string, moments: PastMoment[], kinds: string[]) => {
+  const place = `${area}/map/${encodeURIComponent(map.world)}/${encodeURIComponent(dimension)}`
+  const { regions } = map.dimensions.find(({ id }) => id === dimension)!
+  for (const kind of kinds) {
+    for (const [x, z, at] of regions) await picture(`${place}/${x}.${z}?at=${at}&v=${map.drawing}${kind}`)
+    const known = new Set<string>()
+    for (const { id, regions: past } of moments)
+      for (const [x, z, key] of past) {
+        if (known.has(`${x} ${z} ${key}`)) continue
+        known.add(`${x} ${z} ${key}`)
+        await picture(`${place}/${x}.${z}?stand=${id}&k=${key}&v=${map.drawing}${kind}`)
+      }
+  }
 }
 
 async function recordFiles(id: string, path = '', depth = 0): Promise<void> {
@@ -130,6 +146,11 @@ async function recordServer({ id, software }: Server) {
     'network',
     'brakes',
     'ai',
+    'feats',
+    'master/scores',
+    'meeting',
+    'content/verdict',
+    'storage',
   ])
     await get(`${area}/${part}`).catch(() => undefined)
   for (const minutes of RANGES) {
@@ -143,6 +164,8 @@ async function recordServer({ id, software }: Server) {
       players,
     ])
   }
+  for (const days of [7, 30, 90]) await get(`${area}/storage`, { days })
+  await get(`${area}/words`, { language }).catch(() => undefined)
   await picture(`${area}/icon`)
   await recordFiles(id)
   for (const { id: backup } of (replies[`${area}/backups`] as BackupsState).backups) await get(`${area}/backups/${backup}`)
@@ -159,6 +182,7 @@ async function recordServer({ id, software }: Server) {
   for (const { uuid, name } of players) {
     await picture(`skins/${uuid}`)
     await get(`${area}/players/${uuid}`).catch(() => undefined)
+    await get(`${area}/players/${uuid}/remarks`)
     await get(`${area}/events`, { player: name })
     const versions = await get<{ backup: string }[]>(`${area}/players/${uuid}/versions`).catch(() => [])
     for (const { backup } of versions.slice(0, 3)) await get(`${area}/players/${uuid}`, { backup }).catch(() => undefined)
@@ -168,12 +192,11 @@ async function recordServer({ id, software }: Server) {
   await get(`${area}/rules`).catch(() => undefined)
   await get(`${area}/generate`).catch(() => undefined)
   const map = await get<MapInfo>(`${area}/map`).catch(() => null)
-  for (const { id: dimension, regions } of map?.dimensions ?? [])
-    for (const [x, z, at] of regions)
-      for (const kind of ['', '&klein=1', '&hoch=1'])
-        await picture(
-          `${area}/map/${encodeURIComponent(map!.world)}/${encodeURIComponent(dimension)}/${x}.${z}?at=${at}&v=${map!.drawing}${kind}`,
-        )
+  for (const { id: dimension, regions } of map?.dimensions ?? []) {
+    if (regions.length === 0) continue
+    const moments = await get<PastMoment[]>(`${area}/map/past`, { world: map!.world, dimension })
+    await tiles(area, map!, dimension, moments, ['', '&klein=1', '&hoch=1', '&schicht=1'])
+  }
   for (const { icon, source, project } of (replies[`${area}/content`] as ContentState | undefined)?.files ?? [])
     if (icon) await picture(`icons/${source}/${project}`)
 }
@@ -327,6 +350,7 @@ try {
     'account/sessions',
     'account/passkeys',
     'account/bonds',
+    'account/push',
     'settings/entries',
     'settings/ai',
     'templates',

@@ -13,6 +13,7 @@ import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
 import { ZodError } from 'zod'
 import { BRAND_FILES, type Brand } from '../shared/look.ts'
+import type { PublicView } from '../shared/meeting.ts'
 import { may, WHOLE, type Access, type Quota } from '../shared/rights.ts'
 import { SOFTWARE, SOFTWARE_INFO, type Software } from '../shared/software.ts'
 import { inner, m, packText, unpackText, type Phrase, type Text, type Value } from '../shared/speech.ts'
@@ -68,6 +69,18 @@ const SAFE = {
   'x-content-type-options': 'nosniff',
 }
 const AUTO = 'auto'
+const HOUR = 3_600_000
+const MOST_WISHES = 5
+const GUEST: Who = {
+  id: 'gast',
+  name: 'Gast',
+  admin: false,
+  rights: [],
+  every: null,
+  owes: false,
+  key: null,
+  given: { level: 'view', areas: [], owner: false },
+}
 
 type Link = NonNullable<ReturnType<Panel['nodes']['holder']>>
 type Part = { events: (GameEvent & { server: string })[]; visitors: { day: string; players: string[] }[] }
@@ -299,7 +312,7 @@ export function createApp(panel: Panel, webRoot: string) {
   api.get('/status', async (c) => {
     const shown = (await panel.fleet()).filter(({ listed }) => listed !== 'no')
     return c.json(
-      shown.map(({ id, name, software, version, state, online, slots, address, port, proxy, listed }): PublicServer => ({
+      shown.map(({ id, name, software, version, state, online, slots, address, port, proxy, listed, page }): PublicServer => ({
         id,
         name,
         software: `${inOwn(SOFTWARE_INFO[software].title)} ${version}`,
@@ -308,6 +321,7 @@ export function createApp(panel: Panel, webRoot: string) {
         slots,
         players: listed === 'names' ? online : null,
         address: proxy || !address ? '' : port === 25565 ? address : `${address}:${port}`,
+        page,
       })),
       200,
       { 'cache-control': 'public, max-age=10' },
@@ -320,7 +334,82 @@ export function createApp(panel: Panel, webRoot: string) {
     return c.body(badge(server), 200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=30' })
   })
 
+  const openServer = async (slug: string) => {
+    const server = (await panel.fleet()).find((entry) => entry.page !== null && entry.page === slug)
+    if (!server) throw missing(m`Diese Seite`)
+    return server
+  }
+  const asGuest = async (method: string, path: string, sent?: unknown): Promise<Response> => {
+    const request = new Request(`http://headland/api/${path}`, {
+      method,
+      ...(sent === undefined ? {} : { body: JSON.stringify(sent), headers: { 'content-type': 'application/json' } }),
+    })
+    acting.set(request, GUEST)
+    return app.request(request)
+  }
+  const passOn = async (answer: Response, seconds: number) => {
+    if (!answer.ok && answer.status !== 304) {
+      const given = (await answer.json().catch(() => null)) as Partial<ErrorBody> | null
+      throw new Refusal(answer.status as Refusal['status'], given?.text ?? m`Das hat nicht geklappt`, given?.fields)
+    }
+    answer.headers.set('cache-control', `public, max-age=${seconds}`)
+    return answer
+  }
+  const wishes = new Map<string, number[]>()
+  const slowDown = (ip: string) => {
+    const now = Date.now()
+    const recent = (wishes.get(ip) ?? []).filter((at) => at > now - HOUR)
+    if (recent.length >= MOST_WISHES) throw new Refusal(429, m`Das waren viele Anfragen. Versuch es in einer Stunde noch einmal.`)
+    wishes.set(ip, [...recent, now])
+    if (wishes.size > 5000) for (const [key, times] of wishes) if (times.every((at) => at < now - HOUR)) wishes.delete(key)
+  }
+  const doorOf = ({ address, port, proxy }: Server) => (proxy || !address ? '' : port === 25565 ? address : `${address}:${port}`)
+  api.get('/public/:slug', async (c) => {
+    const server = await openServer(c.req.param('slug'))
+    const answer = await passOn(await asGuest('GET', `servers/${server.id}/public`), 10)
+    return c.json({ ...((await answer.json()) as PublicView), address: doorOf(server) }, 200, { 'cache-control': 'public, max-age=10' })
+  })
+  api.get('/public/:slug/dates.ics', async (c) => {
+    const server = await openServer(c.req.param('slug'))
+    return passOn(await asGuest('GET', `servers/${server.id}/public/dates?address=${encodeURIComponent(doorOf(server))}`), 300)
+  })
+  api.get('/public/:slug/icon', async (c) =>
+    passOn(await asGuest('GET', `servers/${(await openServer(c.req.param('slug'))).id}/icon`), 300),
+  )
+  api.get('/public/:slug/map', async (c) =>
+    passOn(await asGuest('GET', `servers/${(await openServer(c.req.param('slug'))).id}/public/map`), 30),
+  )
+  api.get('/public/:slug/map/:world/:dimension/:place', async (c) => {
+    const { slug, world, dimension, place } = c.req.param()
+    const { id } = await openServer(slug)
+    const path = [world, dimension, place].map(encodeURIComponent).join('/')
+    return passOn(await asGuest('GET', `servers/${id}/public/map/${path}${new URL(c.req.url).search}`), 31536000)
+  })
+  api.post('/public/:slug/requests', async (c) => {
+    const wish = await body(c, input.requestInput)
+    const server = await openServer(c.req.param('slug'))
+    slowDown(ipOf(c))
+    return passOn(await asGuest('POST', `servers/${server.id}/public/requests`, wish), 0)
+  })
+
   api.use('*', needUser)
+  api.get('/account/push', needPerson, (c) => c.json({ key: panel.pushes.key(), devices: panel.pushes.list(c.get('who').id) }))
+  api.post('/account/push', needPerson, async (c) => {
+    const id = panel.pushes.add(c.get('who').id, await body(c, input.pushInput))
+    return c.json({ id }, 201)
+  })
+  api.put('/account/push/:device', needPerson, async (c) => {
+    panel.pushes.change(c.get('who').id, c.req.param('device'), await body(c, input.pushChange))
+    return c.json({ ok: true })
+  })
+  api.post('/account/push/:device/test', needPerson, async (c) => {
+    await panel.pushes.test(c.get('who').id, c.req.param('device'))
+    return c.json({ ok: true })
+  })
+  api.delete('/account/push/:device', needPerson, (c) => {
+    panel.pushes.remove(c.get('who').id, c.req.param('device'))
+    return c.json({ ok: true })
+  })
   api.get('/metrics', needAdmin, async (c) =>
     c.text(metrics(await panel.fleet(), [{ name: '', host: await panel.stats.host('') }, ...nodes.list()], config.version), 200, {
       'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -555,7 +644,7 @@ export function createApp(panel: Panel, webRoot: string) {
   })
 
   api.post('/players', async (c) => {
-    const { action, name, reason } = await body(c, input.everywhereInput)
+    const { action, name, reason, until } = await body(c, input.everywhereInput)
     const reached = (await everything(c.get('who'))).filter(
       ({ level, software, state }) =>
         LEVEL_ORDER[level] >= 1 && !SOFTWARE_INFO[software].proxy && state !== 'away' && state !== 'installing',
@@ -564,8 +653,8 @@ export function createApp(panel: Panel, webRoot: string) {
       reached.map(({ id }) => {
         const link = nodes.holder(id)
         return link
-          ? nodes.json(link, 'POST', `servers/${id}/players`, { action, name, reason })
-          : panel.players.act(id, action, name, reason)
+          ? nodes.json(link, 'POST', `servers/${id}/players`, { action, name, reason, until })
+          : panel.records.act(id, action, name, reason, c.get('who').name, until)
       }),
     )
     const failed = reached.filter((_, index) => results[index]!.status === 'rejected').map((server) => server.name)

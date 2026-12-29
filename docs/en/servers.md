@@ -90,11 +90,18 @@ Under **Mods** or **Plugins** you see every file with its version, its source an
 
 - **Searching** finds what suits your software and version. Headland takes missing dependencies along.
 - **Updating** works one by one or for all at once, with a backup first. Headland only looks for updates when you ask it to.
+- **Test in a copy first** starts a copy of the server with the new files, without your worlds. If it does not start, Headland finds the update that causes it, leaves it out and installs the rest. The copy needs as much memory as the server itself. This also works in [tasks](#tasks), for example every Sunday at four.
 - **Switching off** leaves the file in place, the server just does not load it any more.
 - **Uploading** works with the mouse, also for several files at once.
 - **Bedrock** sets up Geyser and Floodgate. After that, players on phones and consoles can join too, through port `19132` for UDP. This works with everything except Forge and Quilt.
 
 Headland warns you when something is missing, sits in the folder twice or only belongs on the client.
+
+### Which file is to blame?
+
+If a server does not start and the message does not say why, press **Find the cause** in the console or under **Mods**. Headland then starts copies of the server with fewer and fewer files until it is clear which one prevents the start, or which ones do not get along. It keeps whatever a mod needs to run. With a hundred mods that usually takes ten to fifteen starts.
+
+Your server and your worlds stay untouched: the copy has a new world, no open port and at first no connection to the outside. If it starts with all files, the world is the cause, and Headland tells you that too.
 
 ### Before changing the version
 
@@ -107,7 +114,13 @@ Under **Settings › Version**, **Check for …** asks Modrinth and CurseForge w
 - **Flat** is the map from above. Mark a section and you can bring it back from a backup or have it generated again. The rest of the world stays as it is.
 - **3D** builds the world with its mountains and valleys. Drag to move, use the right mouse button to turn and tilt, or two fingers on a phone. **Fly around** circles the spot by itself. Your browser needs WebGL 2 for this.
 
-You can save both views as an image, the flat one also as a whole map.
+You can save both views as an image, the flat one also as a whole map. There is more:
+
+- **Time travel:** Every backup is a moment on the slider. You see how the world has grown, pull a comparison between then and now across the map, highlight changed blocks or save it all as a video.
+- **Day and night:** In 3D you set the time of day. In the evening the shadows grow long, at night torches and windows glow.
+- **Layers:** Biomes, busy areas, slime chunks, the grid with chunks and regions, and the world border, which you can also set there.
+- **Search the world:** The nearest village, the nearest Nether fortress or a biome. The running server does the searching and may stutter briefly over long distances. You can jump straight to coordinates.
+- **Measure:** How far it is from one point to the next.
 
 You can remember **places** with a name and a colour, for example the harbour or the village. Everyone who may see the server finds them on the map. If you like, it also shows beds and the spot where somebody last died. Anyone who is playing can be teleported to any spot from there.
 
@@ -131,6 +144,29 @@ Everyone who has ever been there is listed here. A click shows inventory, ender 
 - **Your own buttons** are created under **Settings › Server**. They run a command for the player.
 - **Times** shows on which days and at what time it is busiest, and when a restart disturbs the fewest people.
 - **Rewards** run a command as soon as somebody has played long enough, once or every time. Headland checks this every minute.
+- **Advancements** shows who has completed which ones in Minecraft and what is still missing, with the names from the game.
+- **Timed bans:** One hour, one week or forever. After that Headland unbans the person by itself.
+- **Record:** Notes and warnings about a person. Kicks and bans made in the panel show up there by themselves.
+- **Messages for later** are read in the chat on the next visit. Under **Chat** you can let players leave them for each other too, with `!post Emi See you tomorrow`.
+
+## Game master
+
+Here you step in without typing commands:
+
+- **World:** Time of day, weather and difficulty with one click.
+- **Give:** Items with their own name and enchantments, to everyone or to one person. Effects as well, for a while or endless.
+- **Kits:** Bundles of items. You hand them out yourself, give them on the first visit or let players fetch them in the chat with `!kit name`, only every few hours if you like.
+- **Scoreboard:** Leaderboards on the right of the screen, in the Tab list or above the head, for example time played, blocks mined or kilometres walked.
+
+Headland takes items, effects and enchantments from the data of the Minecraft version your server runs. The numbers on the scoreboard come from Minecraft’s statistics and change when the server saves the world.
+
+## Meeting point and public page
+
+- **Events:** Building night, dragon fight or a move, once or every week. Headland reminds players in the chat an hour and 15 minutes ahead, shows the beginning large on screen and starts the server ten minutes earlier if you like.
+- **Public page:** A page for your players at an address like `panel.example.com/s/survival`, without signing in. It shows the address to join, who is online, the next events with a link for the calendar and your own text. The map is added if you want, flat and in 3D. It does not show players, seed or beds there.
+- **Requests:** Anyone who wants to join enters their player name on the page and answers your question. If you accept, the person is on the whitelist right away.
+
+Whether names, only a number or nothing about the players appears there depends on **Settings › Server**, as with the [status page](operations.md#status-page-and-badges).
 
 ## Chat, announcements and polls
 
@@ -190,7 +226,7 @@ You can load an SQL file from another server there, and download every database 
 A task consists of a time or an event and any number of steps, for example every night at four: make a backup, warn five minutes ahead, restart.
 
 - **When:** daily, weekly, every few hours, at a fixed interval, with your own cron expression, or when something happens: the server starts, stops, crashes or lags, somebody comes or goes, nobody is there any more.
-- **Steps:** run a command, write to players, make an [announcement](#chat-announcements-and-polls), wait, make a backup, restart, stop, start, notify, update mods and plugins.
+- **Steps:** run a command, write to players, make an [announcement](#chat-announcements-and-polls), wait, make a backup, restart, stop, start, notify, update mods and plugins, after a [test in a copy](#mods-and-plugins) if you like.
 
 ## Text in the server list and note
 
@@ -203,6 +239,7 @@ Headland measures ticks, CPU and memory every ten seconds and keeps the values f
 - **What slows it down?** watches the server for half a minute and shows which plugin, which mod or which part of the game takes the most time.
 - **Suggestions** name settings and mods that help this very server, and apply them with a click.
 - **Generate the world in advance** creates new chunks ahead of time, with the plugin or mod Chunky. After that it no longer lags when somebody starts exploring. Headland installs Chunky itself and restarts the server for it. The progress is at the top of the server’s pages, and you can pause it there. After a restart Headland carries on by itself.
+- **Disk space** shows what worlds, backups, plugins and logs take up, and clears away old logs and crash reports.
 
 ## Sleep and maintenance
 

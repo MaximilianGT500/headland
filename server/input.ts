@@ -1,6 +1,8 @@
 import ssh from 'ssh2'
 import { z, type ZodError } from 'zod'
 import { AI_KINDS } from '../shared/ai.ts'
+import { type DateWish, NO_PAGE } from '../shared/meeting.ts'
+import { type Gift, LEVELS_OF, MOST_GIVEN, NO_SCORES, SCORE_IDS, TIMES, WEATHERS, type DayTime } from '../shared/gifts.ts'
 import { type Announcement, BARS, MOST_COLORS, WAY_IDS } from '../shared/stage.ts'
 import { DOOR_IDS, FACE_IDS, FORM_IDS, SCENE_IDS, THEME_IDS } from '../shared/look.ts'
 import { AREA_IDS, RIGHT_IDS } from '../shared/rights.ts'
@@ -278,11 +280,27 @@ export const everywhereInput = z.object({
     .min(1, m`Hier fehlt etwas`)
     .max(64),
   reason: z.string().max(200).default(''),
+  until: z.number().int().nullable().default(null),
 })
 export const commandInput = z.object({ text: line })
 export const propertiesInput = z.record(z.string().regex(/^[\w.-]{1,80}$/), z.string().max(4000))
 export const ruleInput = z.object({ name: z.string(), value: z.string() })
 export const sayInput = z.object({ text: line, servers: z.array(z.string()).max(200) })
+
+const thing = z.string().regex(/^(?:[\da-z_.-]{1,60}:)?[\da-z_./-]{1,100}$/, m`Das gibt es nicht`)
+const gift = z.object({
+  item: thing,
+  count: z.coerce
+    .number()
+    .int()
+    .min(1, m`Mindestens 1`)
+    .max(MOST_GIVEN),
+  name: z.string().trim().max(60).default(''),
+  charms: z
+    .array(z.object({ id: thing, level: z.coerce.number().int().min(1).max(255) }))
+    .max(20)
+    .default([]),
+}) satisfies z.ZodType<Gift>
 
 export const settingsInput = z.object({
   name,
@@ -394,6 +412,50 @@ export const settingsInput = z.object({
     )
     .max(30)
     .default([]),
+  kits: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[a-z0-9]{6,20}$/),
+        name: z
+          .string()
+          .trim()
+          .regex(/^[\p{L}\p{N}_-]{1,20}$/u, m`Ein Wort ohne Leerzeichen, höchstens 20 Zeichen`),
+        items: z
+          .array(gift)
+          .min(1, m`Leg etwas hinein`)
+          .max(36),
+        open: z.boolean(),
+        first: z.boolean(),
+        wait: z.coerce.number().int().min(0).max(8760),
+      }),
+    )
+    .max(20)
+    .default([]),
+  scores: z
+    .object({
+      side: z.array(z.enum(SCORE_IDS)).max(SCORE_IDS.length),
+      seconds: z.coerce.number().int().min(5).max(600),
+      tab: z.enum([...SCORE_IDS, 'health']).nullable(),
+      under: z.enum(['health', 'deaths']).nullable(),
+    })
+    .default(NO_SCORES),
+  post: z.boolean().default(false),
+  page: z
+    .object({
+      on: z.boolean(),
+      slug: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)?$/, m`Nur Kleinbuchstaben, Ziffern und Bindestriche`),
+      text: z.string().trim().max(4000),
+      map: z.boolean(),
+      places: z.boolean(),
+      requests: z.boolean(),
+      question: z.string().trim().max(200),
+    })
+    .refine(({ on, slug }) => !on || slug !== '', { message: m`Gib der Seite eine Adresse`, path: ['slug'] })
+    .default(NO_PAGE),
 }) satisfies z.ZodType<ServerSettings>
 
 const paintColor = z.string().regex(/^#[\da-f]{6}$/i, packText(m`Eine Farbe sieht so aus: ${'#2f81f7'}`))
@@ -416,6 +478,21 @@ export const announceInput = z.object({
     .max(3600),
   bar: z.enum(BARS).default('white'),
 }) satisfies z.ZodType<Announcement>
+const receiver = z.union([z.literal('@a'), playerName])
+export const giveInput = z.object({ to: receiver, gifts: z.array(gift).min(1).max(36) })
+export const effectInput = z.object({
+  to: receiver,
+  effect: thing.nullable(),
+  seconds: z.coerce.number().int().min(1).max(1_000_000).nullable(),
+  level: z.coerce.number().int().min(1).max(256).default(1),
+  hidden: z.boolean().default(false),
+})
+export const kitInput = z.object({ to: receiver })
+export const skyInput = z.union([
+  z.object({ time: z.enum(Object.keys(TIMES) as [DayTime, ...DayTime[]]) }),
+  z.object({ weather: z.enum(WEATHERS) }),
+  z.object({ difficulty: z.enum(LEVELS_OF) }),
+])
 export const callInput = z.object({ announce: announceInput, player: playerName.nullable().default(null) })
 export const speakInput = z.object({
   text: z
@@ -460,6 +537,59 @@ export const spotInput = z.object({
   ...spot,
 })
 export const bringInput = z.object({ player: playerName, ...spot })
+export const findInput = z.object({
+  kind: z.enum(['structure', 'biome']),
+  id: z.string().regex(/^#?[\da-z_.-]{1,60}:[\da-z_./-]{1,100}$/),
+  dimension: spot.dimension,
+  x: spot.x,
+  z: spot.z,
+})
+export const borderInput = z.object({
+  dimension: spot.dimension,
+  x: spot.x,
+  z: spot.z,
+  size: z.coerce
+    .number()
+    .int()
+    .min(16, m`Mindestens 16 Blöcke`)
+    .max(59_999_968, m`Höchstens 59.999.968 Blöcke`),
+})
+export const dateInput = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, m`Trag einen Namen ein`)
+    .max(80, m`Höchstens 80 Zeichen`),
+  text: z.string().trim().max(1000).default(''),
+  at: z
+    .number(m`Wann soll es losgehen?`)
+    .int()
+    .min(0)
+    .max(8_640_000_000_000_000),
+  minutes: z.coerce
+    .number()
+    .int()
+    .min(5, m`Mindestens 5 Minuten`)
+    .max(20_160, m`Höchstens 14 Tage`),
+  weekly: z.boolean(),
+  remind: z.boolean(),
+  wake: z.boolean(),
+}) satisfies z.ZodType<DateWish>
+export const requestInput = z.object({
+  name: playerName,
+  text: z.string().trim().max(500).default(''),
+  mail: z.string().max(0).default(''),
+})
+export const decideInput = z.object({ yes: z.boolean() })
+const eventIds = z.array(z.enum(Object.keys(NOTIFY_EVENT) as [NotifyEvent, ...NotifyEvent[]])).max(20)
+export const pushInput = z.object({
+  endpoint: z.url().max(1000),
+  keys: z.object({ p256dh: z.string().regex(/^[\w-]{80,100}$/), auth: z.string().regex(/^[\w-]{20,30}$/) }),
+  agent: z.string().max(200),
+  events: eventIds,
+  servers: z.array(z.string().max(20)).max(500),
+})
+export const pushChange = pushInput.pick({ events: true, servers: true })
 export const readyInput = z.object({ version })
 
 export const paths = z.array(z.string().min(1).max(1000)).min(1).max(1000)
@@ -525,6 +655,15 @@ export const playerInput = z.object({
     .min(1, m`Trag einen Namen ein`)
     .max(45),
   reason: z.string().max(200).default(''),
+  until: z.number().int().nullable().default(null),
+})
+export const remarkInput = z.object({
+  kind: z.enum(['note', 'warn', 'letter']),
+  text: z
+    .string()
+    .trim()
+    .min(1, m`Schreib etwas hinein`)
+    .max(500),
 })
 export const switchInput = z.object({ on: z.boolean() })
 export const brakesInput = z.object({ seconds: z.coerce.number().int().min(2).max(120).default(30) })
@@ -556,7 +695,7 @@ const step = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('backup') }),
   z.object({ kind: z.literal('start') }),
-  z.object({ kind: z.literal('update') }),
+  z.object({ kind: z.literal('update'), careful: z.boolean().default(false) }),
   z.object({ kind: z.literal('announce'), announce: announceInput }),
   z.object({ kind: z.literal('restart'), warn }),
   z.object({ kind: z.literal('stop'), warn }),
@@ -707,7 +846,14 @@ export const marketInput = z.object({
   page: z.coerce.number().int().min(0).max(500).default(0),
 })
 export const buttonInput = z.object({ label: z.string(), player: z.string().regex(/^[.*]?\w{1,16}$/, m`So heißt kein Spieler`) })
-export const updateInput = z.object({ paths: z.array(z.string().max(1000)).max(1000) })
+export const cleanInput = z.object({
+  kinds: z
+    .array(z.enum(['logs', 'reports', 'drawings']))
+    .min(1)
+    .max(3),
+  days: z.number().int().min(0).max(3650),
+})
+export const updateInput = z.object({ paths: z.array(z.string().max(1000)).max(1000), careful: z.boolean().default(false) })
 
 export const planInput = z.object({
   settings: settingsInput.omit({ name: true, group: true, port: true, extraPorts: true, memory: true, listed: true, note: true }),

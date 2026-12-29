@@ -18,13 +18,14 @@ import { useMe } from '../app/session.tsx'
 import { ServerPage, useServerJob } from '../app/server.tsx'
 import { isUp } from '../app/power.tsx'
 import { useUploads } from '../app/uploads.ts'
+import { canSearch, SearchCause, VerdictNotice } from '../app/verdict.tsx'
 import { pictureOf, saveFile, send, upload, useApi, useAsk, useSend } from '../lib/api.ts'
 import { ago, bytes, count, date, few, listed, plural } from '../lib/format.ts'
 import { useFilters } from '../lib/search.ts'
-import { speech, t } from '../lib/i18n.ts'
+import { say, speech, t } from '../lib/i18n.ts'
 import { SIDE } from '../lib/words.ts'
 import { Button, Choice, DropZone, Field, Input, SearchField, Switch } from '../ui/controls.tsx'
-import { Empty, Facts, Loaded, Loading, Notice, Notices, Problem, Section, Tabs } from '../ui/layout.tsx'
+import { Empty, Facts, Loaded, Loading, Notice, Notices, Problem, Section, Setting, Tabs } from '../ui/layout.tsx'
 import { Picture, Progress, StatusMark } from '../ui/marks.tsx'
 import { complain, Confirm, Dialog, Drawer, notify } from '../ui/overlay.tsx'
 import { Table, type Column } from '../ui/table.tsx'
@@ -45,7 +46,7 @@ function Installed({ server }: { server: ServerDetail }) {
   const content = useApi<ContentState>(area)
   const job = useServerJob(server.id)
   const check = useSend(() => send<{ count: number }>('POST', `${area}/check`), [area])
-  const update = useSend((paths: string[]) => send<{ job: Job }>('POST', `${area}/update`, { paths }), [])
+  const [updating, setUpdating] = useState(false)
   const toggle = useSend((input: { paths: string[]; on: boolean }) => send('POST', `${area}/toggle`, input), [area])
   const remove = useSend((paths: string[]) => send('POST', `${area}/remove`, { paths }), [area])
   const uploads = useUploads(
@@ -156,6 +157,12 @@ function Installed({ server }: { server: ServerDetail }) {
         return (
           <>
             <Notices>
+              <VerdictNotice server={server} />
+              {server.state === 'crashed' && server.problem && canSearch(server) && (
+                <Notice tone="fail" title={say(server.problem.title)} action={<SearchCause server={server} />}>
+                  {t`Headland startet Kopien des Servers mit immer weniger Dateien, bis klar ist, welche schuld ist. Dein Server bleibt dabei, wie er ist.`}
+                </Notice>
+              )}
               {missing.length > 0 && (
                 <Notice
                   tone="wait"
@@ -225,13 +232,9 @@ function Installed({ server }: { server: ServerDetail }) {
                       {t`Nach Updates suchen`}
                     </Button>
                     {fresh.length > 0 && (
-                      <Confirm
-                        trigger={<Button disabled={Boolean(job)}>{t`Alle aktualisieren`}</Button>}
-                        title={t`${plural(fresh.length, t`Update`, t`Updates`)} installieren?`}
-                        text={t`Vorher entsteht ein Backup. Läuft der Server, gelten die neuen Dateien ab dem nächsten Start.`}
-                        action={t`Aktualisieren`}
-                        onConfirm={() => update.mutateAsync([]).then(() => undefined, complain)}
-                      />
+                      <Button disabled={Boolean(job)} onClick={() => setUpdating(true)}>
+                        {t`Alle aktualisieren`}
+                      </Button>
                     )}
                   </>
                 )}
@@ -284,10 +287,46 @@ function Installed({ server }: { server: ServerDetail }) {
             <Drawer open={Boolean(opened)} onClose={() => setFilters({ open: '' })} title={word.one}>
               {opened && <FileDetails server={server} file={opened} />}
             </Drawer>
+            <UpdateDialog server={server} count={fresh.length} open={updating} onClose={() => setUpdating(false)} />
           </>
         )
       }}
     </Loaded>
+  )
+}
+
+function UpdateDialog({
+  server,
+  count: number,
+  open,
+  onClose,
+}: {
+  server: ServerDetail
+  count: number
+  open: boolean
+  onClose: () => void
+}) {
+  const [careful, setCareful] = useState(false)
+  const update = useSend(() => send<{ job: Job }>('POST', `servers/${server.id}/content/update`, { paths: [], careful }), [])
+  return (
+    <Dialog open={open} onClose={onClose} title={t`${plural(number, t`Update`, t`Updates`)} installieren?`}>
+      <p className="pb-4 text-sm text-soft">
+        {t`Vorher entsteht ein Backup. Läuft der Server, gelten die neuen Dateien ab dem nächsten Start.`}
+      </p>
+      <div className="border-t border-line">
+        <Setting
+          title={t`Vorher in einer Kopie testen`}
+          hint={t`Headland startet eine Kopie ohne deine Welten mit den Updates. Installiert wird nur, womit sie startet. Das braucht noch einmal so viel RAM wie der Server und ein paar Minuten.`}
+        >
+          {(id) => <Switch id={id} label={t`Vorher in einer Kopie testen`} checked={careful} onChange={setCareful} />}
+        </Setting>
+      </div>
+      <div className="flex justify-end pt-6">
+        <Button look="solid" busy={update.isPending} onClick={() => update.mutate(undefined, { onSuccess: onClose, onError: complain })}>
+          {careful ? t`Testen und aktualisieren` : t`Aktualisieren`}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 

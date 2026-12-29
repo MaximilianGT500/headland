@@ -59,6 +59,7 @@ export function readConfig(env: Record<string, string | undefined>) {
     alone: values.PANEL_ONLY === '1' && !values.NODE_KEY,
     zone: values.TZ,
     version: manifest.version,
+    home: manifest.homepage,
     agent: `MaximilianGT500/headland/${manifest.version} (${manifest.homepage})`,
     folders: {
       servers: join(data, 'servers'),

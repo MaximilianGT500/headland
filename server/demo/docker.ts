@@ -58,6 +58,20 @@ const frame = (text: string, stream = 1) => {
 }
 
 const dashed = (id: string) => id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
+const scores = (line: string): string => {
+  const [, , action = '', name = '', ...rest] = line.split(' ')
+  if (action === 'add') return `Created new objective [${/"text":"([^"]*)"/.exec(line)?.[1] ?? name}]`
+  if (action === 'remove') return `Unknown scoreboard objective '${name}'`
+  if (action === 'modify') return `Changed the render type of objective [${name}]`
+  if (action === 'setdisplay') return `Set display slot ${name} to show objective [${rest[0]}]`
+  if (action === 'reset') return `Reset [${rest[0]}] for ${name}`
+  return `Set [${rest[0]}] for ${name} to ${rest[1]}`
+}
+const whereabouts = (id: string): [x: number, z: number] | null => {
+  if (/mushroom|mansion/.test(id)) return null
+  const mixed = [...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 99_991, 7)
+  return [(mixed % 1600) - 800, ((mixed * 7) % 1600) - 800]
+}
 
 export interface Stage {
   info: (container: FakeContainer, text: string) => void
@@ -80,8 +94,11 @@ export async function startDocker(
   {
     images = ['eclipse-temurin:25-jre', 'eclipse-temurin:21-jre', 'eclipse-temurin:17-jre'],
     play = null,
-  }: { images?: string[]; play?: Play | null } = {},
+    judge = null,
+  }: { images?: string[]; play?: Play | null; judge?: ((line: string) => boolean) | null } = {},
 ) {
+  const refused: string[] = []
+  const settings: { fault: ((loaded: string[], container: FakeContainer) => string[] | null) | null } = { fault: null }
   const containers = new Map<string, FakeContainer>()
   const networks = new Set(['bridge', 'host'])
   const known = new Set(images)
@@ -134,6 +151,11 @@ export async function startDocker(
       return void setTimeout(() => exit(container, 1), 5)
     }
     container.loaded = ['plugins', 'mods'].flatMap((place) => (existsSync(join(folder, place)) ? readdirSync(join(folder, place)) : []))
+    const said = settings.fault?.(container.loaded, container)
+    if (said) {
+      for (const line of said) print(container, line)
+      if (!said.some((line) => /^Could not load/.test(line))) return void setTimeout(() => exit(container, 1), 5)
+    }
     const saved = join(folder, TASK_FILE)
     if (existsSync(saved)) Object.assign(container.chunky, { ...JSON.parse(readFileSync(saved, 'utf8')), state: 'held' })
     if (play) return play.begin(container, stage)
@@ -228,10 +250,18 @@ export async function startDocker(
     }
   }
 
+  const unknown = (container: FakeContainer, line: string) => {
+    tell(container, 'Unknown or incomplete command. See below for error')
+    print(container, `${line}<--[HERE]`)
+  }
   const obey = (container: FakeContainer, line: string) => {
     if (play?.obey(container, line, stage)) return
     const [first = '', name = '', ...rest] = line.split(' ')
     if (first === 'chunky' && container.loaded.some((jar) => /^chunky.*\.jar$/i.test(jar))) return chunky(container, [name, ...rest])
+    if (judge && !/^(?:test|demo-|chunky|end$)/.test(first) && !judge(line)) {
+      refused.push(line)
+      return unknown(container, line)
+    }
     const seen = /^execute as @a run data get entity @s (Pos|Dimension)$/.exec(line)?.[1]
     if (seen) {
       for (const player of container.online) {
@@ -245,10 +275,40 @@ export async function startDocker(
     if (first === 'title') return tell(container, `Showing new ${rest[0]} for ${name}`)
     if (first === 'bossbar') return tell(container, `Custom bossbar [${rest[0]}] has changed`)
     if (first === 'execute' && line.includes(' run tp ')) return tell(container, `Teleported ${line.split(' run tp ')[1]!.split(' ')[0]}`)
-    if (first === 'give') {
-      const item = rest[0]!.replace(/^.*:/, '').replaceAll('_', ' ')
-      return tell(container, `Gave ${rest[1] ?? 1} [${item.replace(/\b\w/g, (letter) => letter.toUpperCase())}] to ${name}`)
+    const quest = /^execute in \S+ positioned (-?\d+) \S+ (-?\d+) run locate (structure|biome) (\S+)$/.exec(line)
+    if (quest) {
+      const [, fromX, fromZ, kind, id] = quest
+      const place = whereabouts(id!)
+      if (!place)
+        return tell(container, `Could not find a ${kind} of type "${id}" ${kind === 'biome' ? 'within a reasonable distance' : 'nearby'}`)
+      const [x, z] = place
+      const far = Math.round(Math.hypot(x - Number(fromX), z - Number(fromZ)))
+      const title = id!.startsWith('#') ? `${id} (${id!.slice(1)}_plains)` : id
+      return tell(container, `The nearest ${title} is at [${x}, ${kind === 'biome' ? 70 : '~'}, ${z}] (${far} blocks away)`)
     }
+    const fence = /^execute in \S+ run worldborder (center|set) (.+)$/.exec(line)
+    if (fence)
+      return tell(
+        container,
+        fence[1] === 'center'
+          ? `Set the center of the world border to ${fence[2]!.replace(' ', ', ')}`
+          : `Set the world border to ${fence[2]} block(s) wide`,
+      )
+    if (first === 'give') {
+      if (container.online.size === 0) return tell(container, 'No player was found')
+      const [, id = '', amount = '1'] = /^give \S+ (?:minecraft:)?([a-z0-9_]+)(?:[[{].*[\]}])?(?: (\d+))?$/.exec(line) ?? []
+      const item = id.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+      if (Number(amount) > (/sword|pickaxe|helmet|boots|elytra/.test(id) ? 100 : 6400))
+        return tell(container, `Can't give more than ${/sword/.test(id) ? 100 : 6400} of [${item}]`)
+      return tell(
+        container,
+        `Gave ${amount} [${item}] to ${name === '@a' && container.online.size > 1 ? `${container.online.size} players` : name}`,
+      )
+    }
+    if (first === 'effect')
+      return tell(container, name === 'clear' ? `Removed every effect from ${rest[0]}` : `Applied 1 effect(s) to ${rest[0]}`)
+    if (first === 'difficulty') return tell(container, `The difficulty has been set to ${name.charAt(0).toUpperCase()}${name.slice(1)}`)
+    if (first === 'scoreboard') return tell(container, scores(line))
     if (first === 'tp') return tell(container, `Teleported ${name} to ${rest.join(', ')}`)
     if (first === 'time') return tell(container, `Set the time to ${rest.join(' ')}`)
     if (first === 'weather') return tell(container, `Set the weather to ${name}`)
@@ -287,10 +347,7 @@ export async function startDocker(
     } else if (first === 'gamerule') tell(container, `Game rule ${name} is now set to ${rest.join(' ')}`)
     else if (first === 'whitelist') tell(container, `Whitelist is now turned ${name}`)
     else if (first === 'ban') tell(container, `Banned ${name}: ${rest.join(' ') || 'Banned by an operator.'}`)
-    else {
-      tell(container, 'Unknown or incomplete command. See below for error')
-      print(container, `${line}<--[HERE]`)
-    }
+    else unknown(container, line)
   }
 
   const portsOf = ({ spec }: FakeContainer) =>
@@ -497,6 +554,8 @@ export async function startDocker(
     containers,
     networks,
     pulled,
+    refused,
+    settings,
     maria,
     of: (server: string) => find(`headland-${server}`),
     close: () =>

@@ -20,6 +20,11 @@ const TABLES = {
   places: ['id', 'server_id', 'title', 'color', 'world', 'dimension', 'x', 'y', 'z', 'by_name', 'at'],
   rewarded: ['server_id', 'uuid', 'reward', 'mark'],
   polls: ['server_id', 'at', 'record'],
+  fetched: ['server_id', 'uuid', 'kit', 'at'],
+  remarks: ['id', 'server_id', 'uuid', 'name', 'kind', 'text', 'by_name', 'at', 'until'],
+  letters: ['id', 'server_id', 'to_name', 'from_name', 'text', 'at'],
+  dates: ['id', 'server_id', 'record', 'told'],
+  requests: ['id', 'server_id', 'name', 'text', 'at', 'state', 'by_name'],
   backups: ['id', 'server_id', 'at', 'note', 'reason', 'size', 'added', 'files', 'kept', 'checked_at', 'damaged', 'away_at'],
 } as const
 type Table = keyof typeof TABLES

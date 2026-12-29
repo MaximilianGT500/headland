@@ -111,6 +111,7 @@ export function createKit(panel: Panel, write: (c: Ctx, note: Note) => void) {
     const data = await readFile(file)
     const type =
       IMAGE_TYPES[extname(file)] ??
+      (extname(file) === '.schicht' ? 'application/octet-stream' : null) ??
       (data[0] === 0x89 ? 'image/png' : data[0] === 0xff ? 'image/jpeg' : data[0] === 0x47 ? 'image/gif' : 'image/webp')
     return c.body(data as never, 200, { 'content-type': type, 'cache-control': `private, max-age=${seconds}`, etag: tag })
   }

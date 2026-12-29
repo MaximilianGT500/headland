@@ -377,6 +377,10 @@ export function createAuth(db: Database) {
       return { ...whoOf(row), owes: false, key: { level: row.level, server: row.server_id } }
     },
 
+    whoIs(id: string): Who | null {
+      const row = rowOf(id)
+      return row && row.blocked === 0 && !whoOf(row).owes ? whoOf(row) : null
+    },
     blocked: () => db.get<{ n: number }>('SELECT count(*) AS n FROM users WHERE blocked = 1')!.n,
     first(): Who | null {
       const row = db.get<UserRow>('SELECT * FROM users ORDER BY created_at LIMIT 1')

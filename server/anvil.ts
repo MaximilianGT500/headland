@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { crc32, deflateSync, gunzipSync, inflateSync } from 'node:zlib'
-import { blend, colorOf } from './colors.ts'
+import { crc32, deflateSync, gunzipSync, gzipSync, inflateSync } from 'node:zlib'
+import { CELLS, LOWEST, NOTHING } from '../shared/tiles.ts'
+import { blend, colorOf, shineOf } from './colors.ts'
 import { unpackLz4 } from './lz4.ts'
 import { Reader } from './nbt.ts'
 
@@ -21,6 +22,8 @@ interface Section {
   bits: number
   data: number
   length: number
+  light: number
+  biomes: { names: string[]; data: number; length: number } | null
 }
 
 interface ChunkView {
@@ -69,7 +72,7 @@ export function openChunk(file: Buffer, { index, start }: Slot, outside: Outside
 }
 
 function readSection(reader: Reader): Section {
-  const section: Section = { y: 0, names: [], bits: 0, data: 0, length: 0 }
+  const section: Section = { y: 0, names: [], bits: 0, data: 0, length: 0, light: -1, biomes: null }
   const nameIn = (type: number): string => {
     if (type === 8) return reader.words()
     let name = 'minecraft:air'
@@ -94,6 +97,22 @@ function readSection(reader: Reader): Section {
     section.data = reader.at
     reader.at += section.length * 8
   }
+  const climate = () => {
+    const found = { names: [] as string[], data: 0, length: 0 }
+    for (let inner = reader.type(); inner !== 0; inner = reader.type()) {
+      const part = reader.text()
+      if (part === 'palette' && inner === 9) {
+        const kind = reader.type()
+        const size = reader.int()
+        for (let entry = 0; entry < size; entry++) found.names.push(nameIn(kind))
+      } else if (part === 'data' && inner === 12) {
+        found.length = reader.int()
+        found.data = reader.at
+        reader.at += found.length * 8
+      } else reader.skip(inner)
+    }
+    if (found.names.length > 0) section.biomes = found
+  }
   for (let type = reader.type(); type !== 0; type = reader.type()) {
     const key = reader.text()
     if (key === 'Y') section.y = type === 1 ? reader.data.readInt8(reader.at++) : reader.int()
@@ -106,7 +125,12 @@ function readSection(reader: Reader): Section {
       }
     } else if (key === 'Palette' && type === 9) palette()
     else if (key === 'BlockStates' && type === 12) states()
-    else reader.skip(type)
+    else if (key === 'biomes' && type === 10) climate()
+    else if (key === 'BlockLight' && type === 7) {
+      const size = reader.int()
+      if (size === 2048) section.light = reader.at
+      reader.at += size
+    } else reader.skip(type)
   }
   section.bits = Math.max(4, 32 - Math.clz32(Math.max(1, section.names.length - 1)))
   return section
@@ -182,9 +206,26 @@ export const outsideOf = (region: string): Outside => {
   }
 }
 
-export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): { pixels: Buffer; chunks: number; tops: Int16Array } {
+export interface Painted {
+  pixels: Buffer
+  chunks: number
+  tops: Int16Array
+  shine: Uint8Array
+  lived: Uint32Array
+  biomes: Uint8Array
+  names: string[]
+}
+
+const WET = 16
+
+export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): Painted {
   const pixels = Buffer.alloc(SIDE * SIDE * 4)
-  const tops = new Int16Array(SIDE * SIDE).fill(-32768)
+  const tops = new Int16Array(SIDE * SIDE).fill(NOTHING)
+  const shine = new Uint8Array(SIDE * SIDE)
+  const lived = new Uint32Array(1024)
+  const biomes = new Uint8Array(CELLS * CELLS)
+  const names = ['']
+  const lamps: [at: number, strength: number][] = []
   let chunks = 0
   for (const slot of slotsOf(file)) {
     const data = openChunk(file, slot, outside)
@@ -197,6 +238,8 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): {
     }
     if (view.sections.length === 0 || (view.status && !/full|postprocessed|spawn|heightmaps/.test(view.status))) continue
     chunks++
+    lived[slot.index] = Math.min(0xffffffff, Math.floor(view.inhabited / 20))
+    const lit = view.sections.some((section) => section.light >= 0)
     const padded = view.version >= PADDED_SINCE
     const byY = new Map<number, Section>()
     const colors = new Map<Section, Int32Array>()
@@ -215,6 +258,26 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): {
       section.length === 0 ? 0 : bitsAt(data, section.data, ((y & 15) << 8) | column, section.bits, padded)
     const baseX = (slot.index % 32) * 16
     const baseZ = Math.floor(slot.index / 32) * 16
+    const lightAt = (column: number, y: number) => {
+      const section = byY.get(y >> 4)
+      if (!section || section.light < 0) return 0
+      const index = ((y & 15) << 8) | column
+      return (data[section.light + (index >> 1)]! >> ((index & 1) * 4)) & 15
+    }
+    const nameAt = (column: number, y: number) => {
+      const section = byY.get(y >> 4)
+      return section ? (section.names[place(section, column, y)] ?? '') : ''
+    }
+    const biomeAt = (column: number, y: number) => {
+      const found = byY.get(y >> 4)?.biomes
+      if (!found) return 0
+      const bits = 32 - Math.clz32(found.names.length - 1)
+      const index = (((y & 15) >> 2) << 4) | ((column >> 6) << 2) | ((column & 15) >> 2)
+      const name = found.names[found.length === 0 || bits === 0 ? 0 : bitsAt(data, found.data, index, bits, true)] ?? ''
+      const known = names.indexOf(name)
+      if (known >= 0 || names.length > 255) return Math.max(0, known)
+      return names.push(name) - 1
+    }
 
     for (let column = 0; column < 256; column++) {
       let y = highest * 16 + 15
@@ -251,11 +314,18 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): {
       const z = baseZ + (column >> 4)
       const at = z * SIDE + x
       tops[at] = top
+      if (lit) shine[at] = Math.max(lightAt(column, top), lightAt(column, top + 1))
+      else {
+        const strength = Math.max(shineOf(nameAt(column, top)), shineOf(nameAt(column, top + 1)))
+        if (strength > 0) lamps.push([at, strength])
+      }
+      if (water > 0) shine[at]! |= WET
+      if ((column & 0x33) === 0x22) biomes[(z >> 2) * CELLS + (x >> 2)] = biomeAt(column, top)
       let final = color === -1 ? 0x3f60c8 : color
       if (water > 0) final = blend(final, 0x3558c0, Math.min(0.94, 0.5 + water * 0.045))
       else {
-        const north = z > 0 ? tops[at - SIDE]! : -32768
-        const step = north === -32768 ? 0 : top - north
+        const north = z > 0 ? tops[at - SIDE]! : NOTHING
+        const step = north === NOTHING ? 0 : top - north
         final = shade(final, step > 0 ? 1.13 : step < 0 ? 0.84 : 1)
       }
       pixels[at * 4] = (final >> 16) & 255
@@ -264,18 +334,35 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): {
       pixels[at * 4 + 3] = 255
     }
   }
-  return { pixels, chunks, tops }
+  for (const [at, strength] of lamps) spread(shine, tops, at, strength)
+  return { pixels, chunks, tops, shine, lived, biomes, names }
 }
 
-const LOWEST = 2048
+function spread(shine: Uint8Array, tops: Int16Array, from: number, strength: number) {
+  const [x, z] = [from % SIDE, Math.floor(from / SIDE)]
+  for (let row = Math.max(0, z - strength + 1); row < Math.min(SIDE, z + strength); row++)
+    for (let column = Math.max(0, x - strength + 1); column < Math.min(SIDE, x + strength); column++) {
+      const at = row * SIDE + column
+      if (tops[at] === NOTHING) continue
+      const left = strength - Math.abs(row - z) - Math.abs(column - x) - Math.max(0, Math.abs(tops[at]! - tops[from]!) - 1)
+      if (left > (shine[at]! & 15)) shine[at] = (shine[at]! & WET) | left
+    }
+}
 
-export function heightsOf(pixels: Buffer, tops: Int16Array): Buffer {
+export const packLayers = ({ lived, biomes, names }: Pick<Painted, 'lived' | 'biomes' | 'names'>): Buffer => {
+  const head = Buffer.alloc(lived.length * 4)
+  lived.forEach((value, index) => head.writeUInt32LE(value, index * 4))
+  return gzipSync(Buffer.concat([head, biomes, Buffer.from(JSON.stringify(names))]), { level: 5 })
+}
+
+export function heightsOf(pixels: Buffer, tops: Int16Array, shine?: Uint8Array): Buffer {
   const result = Buffer.alloc(pixels.length)
   for (let index = 0; index < tops.length; index++) {
     if (pixels[index * 4 + 3] === 0) continue
     const value = tops[index]! + LOWEST
     result[index * 4] = value >> 8
     result[index * 4 + 1] = value & 255
+    result[index * 4 + 2] = shine?.[index] ?? 0
     result[index * 4 + 3] = 255
   }
   return result

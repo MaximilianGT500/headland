@@ -49,7 +49,13 @@ export function StatusPage() {
                 <ul className="border-t border-line">
                   {list.map((server) => (
                     <li key={server.id} className="grid gap-x-6 gap-y-1 border-b border-line py-4 sm:grid-cols-[1fr_auto]">
-                      <span className="font-medium">{server.name}</span>
+                      {server.page ? (
+                        <a href={`/s/${server.page}`} className="w-fit font-medium underline-offset-4 hover:underline">
+                          {server.name}
+                        </a>
+                      ) : (
+                        <span className="font-medium">{server.name}</span>
+                      )}
                       <span className="flex items-center gap-4 text-sm">
                         {server.state === 'running' && <span className="num text-soft">{t`${server.online} von ${server.slots}`}</span>}
                         <StatusMark {...STATE[server.state]} />

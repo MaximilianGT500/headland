@@ -1,5 +1,6 @@
 import { createCipheriv, createHash } from 'node:crypto'
 import { encodePng } from '../anvil.ts'
+import { linesOf, REGISTRIES } from './game.ts'
 import { zipParts, type Packing } from '../zip.ts'
 import { createMinds, type Brain, type Minds } from './minds.ts'
 import { either } from './words.ts'
@@ -505,6 +506,7 @@ export interface Services {
   versions: FakeVersion[]
   slowDiscord: number
   minds: Minds
+  post?: (url: URL, body: Buffer, headers: Headers) => Response
 }
 
 const realFetch = globalThis.fetch
@@ -1167,9 +1169,20 @@ export async function createServices({
         return json({ id: 'a', topic, event: 'message' })
       }
       case 'raw.githubusercontent.com':
-        return /^\/misode\/mcmeta\/[\w.-]+-summary\/commands\/data\.min\.json$/.test(path)
-          ? json(commands)
-          : new Response('404: Not Found', { status: 404 })
+        if (path === '/misode/mcmeta/summary/versions/data.min.json')
+          return json(GAMES.map(([id, type]) => ({ id, name: id, type, stable: type === 'release' })))
+        switch (/^\/misode\/mcmeta\/[\w.]+-((?:summary|assets-json)\/.+)$/.exec(path)?.[1]) {
+          case 'summary/commands/data.min.json':
+            return json(commands)
+          case 'summary/registries/data.min.json':
+            return json(REGISTRIES)
+          case 'assets-json/assets/minecraft/lang/de_de.json':
+            return json(linesOf(true))
+          default:
+            return /-assets-json\/assets\/minecraft\/lang\/[a-z]{2}_[a-z]{2}\.json$/.test(path)
+              ? json(linesOf(false))
+              : new Response('404: Not Found', { status: 404 })
+        }
       case 'melder.example.com':
         received.push({ url: url.href, body: body!, headers: Object.fromEntries(headers) })
         return new Response('', { status: 200 })
@@ -1189,6 +1202,8 @@ export async function createServices({
       const url = new URL(input instanceof Request ? input.url : input)
       if (url.hostname === '127.0.0.1') return realFetch(input, init)
       const method = init.method ?? 'GET'
+      if (init.body instanceof Uint8Array)
+        return services.post?.(url, Buffer.from(init.body), new Headers(init.headers)) ?? new Response('', { status: 404 })
       const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
       const headers = new Headers(init.headers)
       if (body && headers.get('content-type') !== 'application/json') return new Response('', { status: 415 })

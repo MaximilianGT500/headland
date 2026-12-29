@@ -138,9 +138,19 @@ Under **Administration › Notifications**, Headland reports to Discord, Telegra
 - a server starts, stops or crashes,
 - somebody comes, goes or writes in the chat,
 - a backup is finished or has failed,
-- CPU, memory or disk space run short.
+- CPU, memory or disk space run short,
+- an [event](servers.md#meeting-point-and-public-page) is coming up or somebody wants to join in,
+- a week is over: on Mondays at nine, who played for how long and whether the server crashed.
 
 On Discord, a status message also keeps track of which servers are on and who is playing. Your own address gets every event as JSON by `POST`. The header `x-headland-signature` contains the signature with HMAC-SHA256, so that your program can check whether the message is genuine.
+
+### On your phone and computer
+
+Under **Account › Notifications on your devices**, Headland also reaches you directly on your device, even while the browser is closed. Everybody decides for themselves what they get, and only hears about servers they may see.
+
+- Headland needs a domain with [HTTPS](https.md) for this.
+- On iPhone and iPad it works from iOS 16.4. Add Headland to the home screen through **Share** first and open it from there.
+- Delivery goes through the browser’s service, that is Google, Mozilla, Apple or Microsoft. Headland encrypts the content beforehand, only your device can read it.
 
 ## Status page and badges
 
@@ -203,20 +213,24 @@ Everything is in the `data` folder next to `compose.yaml`:
 | `brand`        | Your logo, the icon and the sign-in image                                               |
 | `cache`        | Downloaded software, modpacks and pictures. You may delete it while Headland is stopped |
 
-| What                                        | How long                            |
-| ------------------------------------------- | ----------------------------------- |
-| Events such as chat, joins and commands     | 30 days                             |
-| Measurements                                | 30 days, two of them in full detail |
-| Load and reachability of the machines       | 30 days                             |
-| Visits of players                           | one year                            |
-| Playing time and last IP address of players | until you delete the server         |
-| Sign-ins with device and IP address         | 30 days after the last visit        |
-| Passkeys and connected accounts             | until you delete them               |
-| Places on the map                           | until you delete them               |
-| Polls                                       | the last 20 per server              |
-| Activity log                                | one year                            |
-| Conversations with the AI                   | 12 hours, only in memory            |
-| How often the AI was asked, per person      | 90 days                             |
+| What                                        | How long                             |
+| ------------------------------------------- | ------------------------------------ |
+| Events such as chat, joins and commands     | 30 days                              |
+| Measurements                                | 30 days, two of them in full detail  |
+| Load and reachability of the machines       | 30 days                              |
+| Visits of players                           | one year                             |
+| Playing time and last IP address of players | until you delete the server          |
+| Sign-ins with device and IP address         | 30 days after the last visit         |
+| Passkeys and connected accounts             | until you delete them                |
+| Places on the map                           | until you delete them                |
+| Notes, warnings and bans                    | until you delete them                |
+| Messages for later                          | until they are read, 90 days at most |
+| Events and decided requests                 | 60 days afterwards                   |
+| Devices for notifications                   | until you turn them off              |
+| Polls                                       | the last 20 per server               |
+| Activity log                                | one year                             |
+| Conversations with the AI                   | 12 hours, only in memory             |
+| How often the AI was asked, per person      | 90 days                              |
 
 ## Who Headland talks to
 
@@ -230,10 +244,12 @@ Headland sends no usage data to us or anyone else. It only connects to the outsi
 | Modrinth, CurseForge                                       | Mods, plugins, modpacks and data packs                                  |
 | GeyserMC                                                   | Geyser and Floodgate, if you set up Bedrock                             |
 | GitHub                                                     | Whether there is a new version, can be off                              |
+| GitHub, project `misode/mcmeta`                            | Names of items, biomes and advancements, commands to complete           |
 | Discord, GitHub, Google or your sign-in service            | Only if you set it up under **Administration › Sign-in**                |
 | mclo.gs                                                    | Only if you share a log                                                 |
 | The provider of your AI                                    | Only if you connect one under **Administration › AI** and somebody asks |
 | Discord, Telegram, Slack, ntfy, your S3 storage or machine | Only if you set it up                                                   |
+| Google, Mozilla, Apple, Microsoft                          | Only if you turn on notifications on a device, encrypted                |
 
 The browser loads everything from Headland itself, including fonts and pictures.
 

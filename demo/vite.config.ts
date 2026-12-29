@@ -18,9 +18,8 @@ const browserParts: Plugin = {
   enforce: 'pre',
   resolveId(source, importer) {
     if (!source.startsWith('.') || !importer) return null
-    return resolve(dirname(importer), source) === resolve(project, 'web/src/lib/catalogs.ts')
-      ? resolve(import.meta.dirname, 'src/catalogs.ts')
-      : null
+    const name = ['catalogs', 'push'].find((entry) => resolve(dirname(importer), source) === resolve(project, `web/src/lib/${entry}.ts`))
+    return name ? resolve(import.meta.dirname, `src/${name}.ts`) : null
   },
 }
 
@@ -43,15 +42,17 @@ const classicScript: Plugin = {
   transformIndexHtml: {
     order: 'post',
     handler(html, { bundle }) {
-      const app = bundle?.['app.js']
-      const version = createHash('sha256')
-        .update(app?.type === 'chunk' ? app.code : '')
-        .digest('hex')
-        .slice(0, 8)
+      const print = createHash('sha256')
+      for (const [name, file] of Object.entries(bundle ?? {}).sort(([one], [other]) => (one < other ? -1 : 1)))
+        print.update(name).update(file.type === 'chunk' ? file.code : file.source)
+      for (const name of ['de.js', 'en.js']) print.update(readFileSync(resolve(import.meta.dirname, 'public/data', name)))
+      const version = print.digest('hex').slice(0, 8)
       return html
         .replace(/\s*<script type="module"[^>]*><\/script>/, '')
         .replace(/<link rel="stylesheet" crossorigin/, '<link rel="stylesheet"')
         .replace('href="/icon.svg"', 'href="icon.svg"')
+        .replace('src="theme.js"', `src="theme.js?v=${version}"`)
+        .replace('href="./app.css"', `href="app.css?v=${version}"`)
         .replace('</body>', `  <script src="app.js?v=${version}"></script>\n  </body>`)
     },
   },

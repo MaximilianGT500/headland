@@ -4,6 +4,7 @@ import { SOFTWARE_INFO } from '@shared/software.ts'
 import type { Advice, Job, LiveStats, Sample, ServerDetail } from '@shared/types.ts'
 import { BrakesSection } from '../app/brakes.tsx'
 import { canGenerate, GenerateSection } from '../app/generate.tsx'
+import { StorageSection } from '../app/storage.tsx'
 import { isUp } from '../app/power.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { LineChart } from '../charts/lines.tsx'
@@ -199,6 +200,7 @@ export function PerformancePage() {
             {may(server, 'settings') && !proxy && <BrakesSection server={server} />}
             {may(server, 'settings') && !proxy && <Suggestions server={server} />}
             {canGenerate(server) && <GenerateSection server={server} />}
+            {may(server, 'files') && <StorageSection server={server} />}
           </>
         )
       }}

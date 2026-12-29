@@ -1,7 +1,18 @@
+import { NO_SCORES } from '@shared/gifts.ts'
+import { NO_PAGE } from '@shared/meeting.ts'
 import type { ServerDetail, ServerSettings } from '@shared/types.ts'
 import { send, useSend } from './api.ts'
 
-const EMPTY = { note: '', macros: [], replies: [], rewards: [] } satisfies Partial<ServerSettings>
+const EMPTY = {
+  note: '',
+  macros: [],
+  replies: [],
+  rewards: [],
+  kits: [],
+  scores: NO_SCORES,
+  post: false,
+  page: NO_PAGE,
+} satisfies Partial<ServerSettings>
 
 export const settingsOf = (server: ServerDetail): ServerSettings => ({ ...EMPTY, ...server.settings })
 

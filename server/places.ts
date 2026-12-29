@@ -1,7 +1,9 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { NEAREST, NOT_FOUND } from '../shared/finds.ts'
+import { atLeast } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
-import type { Place, PlaceInput, PlacesState, Spot } from '../shared/types.ts'
+import type { Border, Found, Place, PlaceInput, PlacesState, Spot } from '../shared/types.ts'
 import type { Database } from './db.ts'
 import { missing, Refusal } from './errors.ts'
 import type { Live } from './live.ts'
@@ -13,6 +15,8 @@ import { dimensionName, readFileNbt, type Worlds } from './worlds.ts'
 
 const MOST = 300
 const MOST_PLAYERS = 60
+const PATIENCE = 25_000
+const REPLY = new RegExp(`${NEAREST.source}|${NOT_FOUND.source}`)
 
 interface Row {
   id: string
@@ -141,6 +145,22 @@ export function createPlaces(tools: { db: Database; live: Live; servers: Servers
       db.run('DELETE FROM places WHERE server_id = ? AND id = ?', server, id)
       changed(server)
       return title
+    },
+    async find(server: string, wish: { kind: 'structure' | 'biome'; id: string; dimension: string; x: number; z: number }): Promise<Found> {
+      const unit = stage.ready(server)
+      if (!atLeast(unit.stored.version, '1.19')) throw new Refusal(409, m`Das geht ab Minecraft 1.19`)
+      const line = `execute in ${wish.dimension} positioned ${wish.x} 64 ${wish.z} run locate ${wish.kind} ${wish.id}`
+      const [answer] = await servers.ask(server, line, REPLY, REPLY, PATIENCE)
+      if (!answer) throw new Refusal(503, m`Der Server hat nicht geantwortet. Vielleicht sucht er noch.`)
+      const [, x, y, z, far] = NEAREST.exec(answer) ?? []
+      if (x === undefined) throw new Refusal(404, m`Davon gibt es hier in der Nähe nichts`)
+      return { x: Number(x), y: y === '~' ? null : Number(y), z: Number(z), far: Number(far) }
+    },
+    async fence(server: string, { dimension, x, z, size }: Border & { dimension: string }) {
+      stage.ready(server)
+      servers.send(server, `execute in ${dimension} run worldborder center ${x} ${z}`)
+      servers.send(server, `execute in ${dimension} run worldborder set ${size}`)
+      await worlds.saveNow(server)
     },
     async bring(server: string, player: string, to: { world: string; dimension: string; x: number; y: number | null; z: number }) {
       const unit = stage.ready(server)

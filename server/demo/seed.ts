@@ -1,8 +1,9 @@
 import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { m } from '../../shared/speech.ts'
 import { centered, faded } from '../../shared/stage.ts'
 import type { Hono } from 'hono'
-import type { BackupsState, EventKind, Job, Server, ServerDetail } from '../../shared/types.ts'
+import type { BackupsState, EventKind, Job, Server, ServerDetail, Verdict } from '../../shared/types.ts'
 import type { Env } from '../kit.ts'
 import type { Panel } from '../panel.ts'
 import { age, coresOf, createLot, DAY, HOUR, lastRestart, loadOf, memoryShareOf, MINUTE, NAP, ONLINE } from './past.ts'
@@ -231,6 +232,31 @@ export async function seedDemo(
     pack: { source: 'modrinth', project: 'Pack0022', release: 'Pa22V1xx' },
     memory: 8192,
   })
+  await mkdir(join(panel.config.folders.run, town), { recursive: true })
+  await writeFile(
+    join(panel.config.folders.run, town, 'suche.json'),
+    JSON.stringify({
+      at: Date.now() - 9 * HOUR,
+      kind: 'updates',
+      files: [
+        {
+          path: `mods/${either('rucksack', 'knapsack')}-1.2.4.jar`,
+          name: either('Rucksack', 'Knapsack'),
+          number: '1.3.0',
+          group: 0,
+          problem: {
+            title: m`Der Server hat sich unerwartet beendet`,
+            text: m`Er endete mit Code ${1}.`,
+            line: "Caused by: java.lang.NoSuchMethodError: 'void net.minecraft.world.Container.startOpen(net.minecraft.world.entity.player.Player)'",
+          },
+        },
+      ],
+      rest: 1,
+      solved: true,
+      runs: 4,
+      seconds: 214,
+    } satisfies Verdict),
+  )
   const creative = await make(either('Kreativ', 'Creative'), { software: 'purpur', memory: 4096 })
   await make(either('Altes Haus', 'Old house'), { software: 'vanilla', version: '1.20.1', memory: 2048 })
   const network = await make(either('Netzwerk', 'Network'), { software: 'velocity', version: '3.5.1', memory: 1024 })
@@ -280,15 +306,115 @@ export async function seedDemo(
       },
       { id: 'demo000002', hours: 1, again: true, command: 'give {player} minecraft:experience_bottle 8', say: '' },
     ],
+    kits: [
+      {
+        id: 'demokit001',
+        name: either('Start', 'Starter'),
+        open: true,
+        first: true,
+        wait: 0,
+        items: [
+          { item: 'stone_sword', count: 1, name: '', charms: [] },
+          { item: 'stone_pickaxe', count: 1, name: '', charms: [] },
+          { item: 'bread', count: 16, name: '', charms: [] },
+          { item: 'torch', count: 32, name: '', charms: [] },
+        ],
+      },
+      {
+        id: 'demokit002',
+        name: 'Nether',
+        open: true,
+        first: false,
+        wait: 168,
+        items: [
+          {
+            item: 'golden_helmet',
+            count: 1,
+            name: either('Schweinefreund', 'Friend of Pigs'),
+            charms: [
+              { id: 'fire_protection', level: 4 },
+              { id: 'unbreaking', level: 3 },
+            ],
+          },
+          { item: 'obsidian', count: 14, name: '', charms: [] },
+          { item: 'flint_and_steel', count: 1, name: '', charms: [] },
+        ],
+      },
+    ],
+    scores: { side: ['time', 'mined', 'way'], seconds: 30, tab: 'health', under: null },
+    post: true,
+    page: {
+      on: true,
+      slug: 'survival',
+      text: either(
+        '# Was ist das hier\nWir bauen seit dem Sommer an einem Dorf mit Hafen. Kein Wettbewerb, kein PvP, dafür viel Zeit.\n\n# Regeln\n- Fremde Häuser bleiben stehen\n- Löcher von Creepern bitte wieder zumachen\n- Redstone-Uhren ausschalten, wenn du gehst',
+        '# What this is\nSince the summer we have been building a village with a harbour. No competition, no PvP, plenty of time.\n\n# Rules\n- Other people’s houses stay standing\n- Please fill in creeper holes\n- Switch off redstone clocks when you leave',
+      ),
+      map: true,
+      places: true,
+      requests: true,
+      question: either('Woher kennst du uns?', 'How did you hear about us?'),
+    },
   })
+  for (const { days, weekday, hour, ...date } of [
+    {
+      weekday: 0,
+      days: 0,
+      hour: 19,
+      minutes: 180,
+      weekly: true,
+      remind: true,
+      wake: false,
+      title: either('Bauabend am Hafen', 'Building night at the harbour'),
+      text: either('Wir ziehen die Kaimauer bis zum Leuchtturm.', 'We extend the quay to the lighthouse.'),
+    },
+    {
+      weekday: null,
+      days: 4,
+      hour: 20,
+      minutes: 120,
+      weekly: false,
+      remind: true,
+      wake: true,
+      title: either('Drachenkampf', 'Dragon fight'),
+      text: either(
+        'Treffpunkt am Portal im Steinbruch. Bringt Betten und Pfeile mit.',
+        'Meet at the portal in the quarry. Bring beds and arrows.',
+      ),
+    },
+    {
+      weekday: null,
+      days: -6,
+      hour: 18,
+      minutes: 60,
+      weekly: false,
+      remind: true,
+      wake: false,
+      title: either('Rundgang durch das Dorf', 'Tour of the village'),
+      text: '',
+    },
+  ]) {
+    const at = new Date()
+    at.setHours(hour, 0, 0, 0)
+    at.setDate(at.getDate() + (weekday === null ? days : (weekday - at.getDay() + 7) % 7 || 7))
+    await api('POST', `servers/${survival}/meeting/dates`, { ...date, at: at.getTime() })
+  }
+  for (const [name, text] of [
+    ['Lea_B', either('Emily hat mir den Leuchtturm gezeigt', 'Emily showed me the lighthouse')],
+    [
+      'Emily_K',
+      either('Ich spiele mit Mia Handball. Am liebsten baue ich Häfen.', 'I play handball with Mia. I like building harbours best.'),
+    ],
+  ] as const)
+    await api('POST', 'public/survival/requests', { name, text })
   await api('PUT', `servers/${survival}/properties`, {
     motd: `${centered(faded('Survival', ['#ffd23f', '#ff7a18'], '§l'))}\n${centered(either('§7Bauen, handeln, Zeit haben', '§7Build, trade, take your time'))}`,
   })
   for (const [title, color, x, z] of [
     [either('Dorfplatz', 'Village square'), '#d9b01c', 8, 8],
     [either('Steinbruch', 'Quarry'), '#8f73ff', -118, -74],
-    [either('Bootssteg', 'Jetty'), '#2f81f7', 92, 66],
-    [either('Aussicht', 'Lookout'), '#e5484d', 150, -140],
+    [either('Bootssteg', 'Jetty'), '#2f81f7', 74, 21],
+    [either('Aussicht', 'Lookout'), '#e5484d', 186, 199],
   ] as const)
     await api('POST', `servers/${survival}/places`, { title, color, world: 'world', dimension: 'minecraft:overworld', x, y: null, z })
   for (const [days, question, options, votes] of [
@@ -474,13 +600,18 @@ export async function seedDemo(
   await rememberHosts(now, cellar)
   for (const id of [survival, town, creative, network]) await age(servers.folderOf(id), now)
   await age(cellarPanel.servers.folderOf(far), now)
-  for (const [days, note] of [
-    [6, REBUILD],
-    [3, ''],
-    [2, ''],
-    [1, ''],
-    [0, ''],
-  ] as const) {
+  for (const [index, [days, note]] of (
+    [
+      [6, REBUILD],
+      [3, ''],
+      [2, ''],
+      [1, ''],
+      [0, ''],
+    ] as const
+  ).entries()) {
+    const land = join(servers.folderOf(survival), 'world')
+    await createWorld(77, index + 1)(land, 'world', 20, now - days * DAY, ['overworld'])
+    await age(join(land, 'dimensions/minecraft/overworld/region'), now - days * DAY)
     await write(survival, MARKS, marksWith(118 - days))
     const edited = new Date(now - days * DAY - 19 * HOUR)
     await utimes(join(servers.folderOf(survival), MARKS), edited, edited)
@@ -555,6 +686,33 @@ function lookBack({ db }: Panel, now: number) {
 function remember(panel: Panel, survival: string, creative: string, now: number) {
   const { db } = panel
   backdate(panel, now)
+  for (const [index, { id }] of db.all<{ id: string }>('SELECT id FROM requests ORDER BY at DESC').entries())
+    db.run('UPDATE requests SET at = ? WHERE id = ?', Math.round(now - (3 + index * 19) * HOUR), id)
+  for (const [index, [name, kind, by, days, text]] of (
+    [
+      [
+        'Mia',
+        'note',
+        'Emi',
+        31,
+        either('Kümmert sich um den Hafen, darf die Kräne umbauen', 'Looks after the harbour, may rebuild the cranes'),
+      ],
+      ['Lea', 'warn', 'Mia', 12, either('Bitte keine Creeper ins Dorf locken', 'Please do not lure creepers into the village')],
+      ['Lea', 'note', 'Emi', 11, either('Haben wir geklärt, war ein Versehen', 'We sorted it out, it was an accident')],
+      ['Emily', 'kick', 'Mia', 4, either('Verbindung hing', 'Connection was stuck')],
+    ] as const
+  ).entries())
+    db.run(
+      'INSERT INTO remarks (id, server_id, uuid, name, kind, text, by_name, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      `demo${index}`,
+      survival,
+      idOf(name),
+      name,
+      kind,
+      text,
+      by,
+      now - days * DAY - index * HOUR,
+    )
   const random = createLot(4711)
   const visits: [from: number, until: number][] = ONLINE.filter(({ server }) => server === 'survival').map(({ minutes }) => [
     now - minutes * MINUTE,

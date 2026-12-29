@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { WebSocket } from 'ws'
+import { type Meeting, NO_PAGE, type PublicView } from '../shared/meeting.ts'
 import type {
   AuditEntry,
   Backup,
@@ -19,6 +20,7 @@ import type {
   Task,
   World,
 } from '../shared/types.ts'
+import { newPhone, refusalOf } from './testserver/post.ts'
 import { german, openBench, PASSWORD, until, type Bench } from './werkzeug.ts'
 
 let main: Bench
@@ -245,6 +247,41 @@ test('Benachrichtigungen verschickt der Node selbst', async () => {
   await until(() => [...node.services.received, ...main.services.received].some(({ body }) => body.player === 'Lea'), 'die Nachricht')
 })
 
+test('die öffentliche Seite und die Meldungen aufs Handy gibt es auch für Server auf einem Node', async () => {
+  const { settings } = await main.emi.get<ServerDetail>(`servers/${far}`)
+  await main.emi.call('PUT', `servers/${far}`, {
+    ...settings,
+    listed: 'names',
+    page: { ...NO_PAGE, on: true, slug: 'fern', requests: true },
+  })
+  const guest = main.visitor()
+  const view = await until(() => guest.get<PublicView>('public/fern').catch(() => null), 'die Seite')
+  assert.deepEqual([view.name, view.address, view.players?.map(({ name }) => name)], ['Fern', 'keller.example.com:26565', ['Emi', 'Lea']])
+  const phone = newPhone('https://updates.push.services.mozilla.com/wpush/v2/abcdefghijklmnopqrstuvwx')
+  const { key } = await main.emi.get<{ key: string }>('account/push')
+  const got: { title: string; text: string }[] = []
+  main.services.post = node.services.post = (url, body, headers) => {
+    const refused = refusalOf(url, headers, key)
+    if (refused === null) got.push(JSON.parse(phone.open(body)) as (typeof got)[number])
+    return new Response('', { status: refused ?? 201 })
+  }
+  await main.emi.post('account/push', { endpoint: phone.endpoint, keys: phone.keys, agent: '', events: ['request'], servers: [] })
+  await guest.post('public/fern/requests', { name: 'Mia', text: 'Hallo' })
+  await until(() => got.length === 1, 'die Meldung')
+  assert.deepEqual([got[0]!.title, got[0]!.text], ['Fern: Mia möchte mitspielen', 'Hallo'])
+  const { requests } = await main.emi.get<Meeting>(`servers/${far}/meeting`)
+  await main.emi.post(`servers/${far}/meeting/requests/${requests[0]!.id}`, { yes: false })
+  await main.emi.post(`servers/${far}/meeting/dates`, {
+    title: 'Bauabend',
+    text: '',
+    at: Date.now() + 86_400_000,
+    minutes: 60,
+    weekly: false,
+    remind: true,
+    wake: false,
+  })
+})
+
 test('ohne Verbindung bleibt der Server sichtbar und kommt von selbst zurück', async () => {
   await wire.close()
   const gone = await until(async () => (await servers()).find(({ id: known, state }) => known === far && state === 'away'), 'der Abschied')
@@ -334,6 +371,8 @@ test('ein Server zieht samt Welt, Backups und Aufgaben um und wieder zurück', a
   assert.equal(german(backups[0]!.note), 'Vor dem Umzug')
   await done(await main.emi.post<{ job: Job }>(`servers/${far}/backups/${backups[0]!.id}/check`))
   assert.equal((await main.emi.get<Task[]>(`servers/${far}/tasks`))[0]!.name, 'Nachts sichern')
+  const { dates, requests } = await main.emi.get<Meeting>(`servers/${far}/meeting`)
+  assert.deepEqual([dates[0]!.title, requests[0]!.name, requests[0]!.state], ['Bauabend', 'Mia', 'no'])
   assert.ok((await main.emi.get<GameEvent[]>(`servers/${far}/events`)).length > 3)
   await done(await main.emi.post<{ job: Job }>(`servers/${far}/move`, { node: id }))
   await reach(far, 'running')

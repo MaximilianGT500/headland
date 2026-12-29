@@ -13,6 +13,7 @@ import { Progress, StatusMark } from '../ui/marks.tsx'
 import { complain, notify } from '../ui/overlay.tsx'
 import { GeneratingBar } from './generate.tsx'
 import { usePower } from './power.tsx'
+import { canSearch, SearchCause } from './verdict.tsx'
 
 const useServerId = () => (useParams({ strict: false }) as { id: string }).id
 export const useServer = () => {
@@ -144,6 +145,7 @@ export function ProblemNotice({ server, onAsk }: { server: ServerDetail; onAsk?:
                 {say(wanted.label)}
               </Button>
             ))}
+          {!wanted && canSearch(server) && may(server, 'content') && <SearchCause server={server} />}
           {onAsk && <Button look={wanted ? 'quiet' : 'line'} onClick={() => onAsk(title)}>{t`KI fragen`}</Button>}
         </>
       }

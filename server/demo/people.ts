@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { REGISTRIES } from './game.ts'
 import { nbtOf, tag } from './region.ts'
 import { uuidOf } from './services.ts'
 
@@ -77,6 +78,7 @@ export async function savePerson(world: string, name: string) {
       'minecraft:walk_one_cm': 18_400_000 * number,
       'minecraft:jump': 9120 * number,
     },
+    'minecraft:crafted': { 'minecraft:torch': 640 * number, 'minecraft:oak_planks': 1480 * number },
     'minecraft:mined': {
       'minecraft:stone': stone,
       'minecraft:deepslate': stone / 2,
@@ -86,7 +88,15 @@ export async function savePerson(world: string, name: string) {
       'minecraft:ancient_debris': number,
     },
   }
-  for (const folder of ['data', 'stats']) await mkdir(join(world, 'players', folder), { recursive: true })
+  const reached = REGISTRIES.advancement.filter((id, index) => /\/root$/.test(id!) || (index * 7 + number * 5) % 11 > number + 2)
+  const feats = Object.fromEntries(
+    reached.map((id, index) => {
+      const at = new Date(Date.now() - (118 - index * 3.1 - number * 2) * 24 * 3_600_000)
+      return [`minecraft:${id}`, { criteria: { demo: `${at.toISOString().slice(0, 19).replace('T', ' ')} +0000` }, done: true }]
+    }),
+  )
+  for (const folder of ['data', 'stats', 'advancements']) await mkdir(join(world, 'players', folder), { recursive: true })
+  await writeFile(join(world, 'players/advancements', `${idOf(name)}.json`), JSON.stringify({ ...feats, DataVersion: 5141 }))
   await writeFile(join(world, 'players/data', `${idOf(name)}.dat`), gzipSync(data))
   await writeFile(join(world, 'players/stats', `${idOf(name)}.json`), JSON.stringify({ stats, DataVersion: 5141 }))
 }

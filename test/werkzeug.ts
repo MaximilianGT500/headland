@@ -16,6 +16,7 @@ import { createSpeech } from '../shared/speech.ts'
 import type { ErrorBody, Job, NewServer, ServerDetail, ServerState } from '../shared/types.ts'
 import { createServices } from '../server/demo/services.ts'
 import { startDocker } from '../server/demo/docker.ts'
+import { accepts } from './testserver/richter.ts'
 
 export const { say: german } = createSpeech('de')
 export const PASSWORD = 'geheim-genug-1'
@@ -50,7 +51,7 @@ export async function emptyFolder() {
 
 export async function openBench(env: Record<string, string> = {}, images?: string[]) {
   const folder = await emptyFolder()
-  const docker = await startDocker(join(folder.path, 'docker.sock'), images ? { images } : {})
+  const docker = await startDocker(join(folder.path, 'docker.sock'), { judge: accepts, ...(images ? { images } : {}) })
   const services = await createServices()
   const realFetch = globalThis.fetch
   globalThis.fetch = services.fetch
@@ -178,6 +179,7 @@ export async function openBench(env: Record<string, string> = {}, images?: strin
     },
     async close() {
       await panel.close()
+      if (process.env.ABGELEHNT) for (const line of new Set(docker.refused)) console.log(`ABGELEHNT ${line}`)
       globalThis.fetch = realFetch
       await docker.close()
       await folder.remove()

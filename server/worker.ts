@@ -2,18 +2,21 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import { packText } from '../shared/speech.ts'
-import { encodePng, heightsOf, outsideOf, paintRegion, shrink, spliceRegion, trimRegion } from './anvil.ts'
+import { encodePng, heightsOf, outsideOf, packLayers, paintRegion, shrink, spliceRegion, trimRegion } from './anvil.ts'
 import { checkBlocks, fingerprint, hashFile, restoreFile, storeFile } from './blocks.ts'
 import { textOf } from './errors.ts'
+import { wasteIn, weigh, weighServer } from './weigh.ts'
 
 const SIDE = 512
 
 function paintTile(region: string, roofed: boolean, target: string): boolean {
-  const { pixels, chunks, tops } = paintRegion(readFileSync(region), roofed, outsideOf(region))
+  const painted = paintRegion(readFileSync(region), roofed, outsideOf(region))
+  const { pixels, chunks, tops, shine } = painted
   mkdirSync(dirname(target), { recursive: true })
   for (const [name, body] of [
     [`${target}.klein.png`, encodePng(shrink(pixels, SIDE, 4), SIDE / 4)],
-    [`${target}.hoch.png`, encodePng(heightsOf(pixels, tops), SIDE)],
+    [`${target}.hoch.png`, encodePng(heightsOf(pixels, tops, shine), SIDE)],
+    [`${target}.schicht`, packLayers(painted)],
     [`${target}.png`, encodePng(pixels, SIDE)],
   ] as const) {
     writeFileSync(`${name}.neu`, body)
@@ -22,7 +25,19 @@ function paintTile(region: string, roofed: boolean, target: string): boolean {
   return chunks > 0
 }
 
-const tasks = { storeFile, restoreFile, checkBlocks, hashFile, fingerprint, paintTile, spliceRegion, trimRegion }
+const tasks = {
+  storeFile,
+  restoreFile,
+  checkBlocks,
+  hashFile,
+  fingerprint,
+  paintTile,
+  spliceRegion,
+  trimRegion,
+  weigh,
+  weighServer,
+  wasteIn,
+}
 
 export type Tasks = typeof tasks
 

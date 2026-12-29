@@ -6,6 +6,7 @@ import { inner, m } from '../shared/speech.ts'
 import type { ContentFile, ContentState, ReadyFile, Side, Source } from '../shared/types.ts'
 import type { Backups } from './backups.ts'
 import type { Database } from './db.ts'
+import type { Swap } from './detective.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
 import type { Files } from './files.ts'
 import { missingOf, readJar, type JarInfo } from './jars.ts'
@@ -52,6 +53,7 @@ export function createContent(tools: {
 }) {
   const { db, servers, files, worlds, market, pool, jobs, live, backups, web } = tools
   const updates = new Map<string, { at: number; found: Map<string, FullRelease> }>()
+  let sieve: ((server: string, swaps: Swap[], job: JobControl) => Promise<FullRelease[]>) | null = null
 
   const placeOf = (server: string): { unit: Unit; root: string; folder: string; kind: ContentKind; loaders: string[] } => {
     const unit = servers.need(server)
@@ -423,7 +425,10 @@ export function createContent(tools: {
       )
     },
 
-    update(server: string, paths: string[]) {
+    useSieve(work: typeof sieve) {
+      sieve = work
+    },
+    update(server: string, paths: string[], careful = false) {
       const { unit } = placeOf(server)
       const fresh = updates.get(server)
       if (!fresh) throw new Refusal(409, m`Such zuerst nach Updates`)
@@ -435,11 +440,30 @@ export function createContent(tools: {
           return release && release.id !== known.release ? [release] : []
         })
         if (releases.length === 0) throw new Refusal(409, m`Dafür gibt es keine Updates`)
-        await backups.make(unit, 'update', releases.length === 1 ? m`Vor einem Update` : m`Vor ${releases.length} Updates`, job)
         const all = new Map<string, FullRelease>()
         for (const release of releases)
           for (const entry of (await plan(server, release)).releases) all.set(`${entry.source}:${entry.project}`, entry)
-        await put(server, [...all.values()], job)
+        let chosen = [...all.values()]
+        if (careful && sieve) {
+          const titles = await titlesOf(chosen)
+          const swaps = chosen
+            .filter(({ blocked }) => !blocked)
+            .map((release): Swap => {
+              const old = found.find(({ known }) => known.source === release.source && known.project === release.project)
+              return {
+                release,
+                title: titles.get(`${release.source}:${release.project}`)?.title ?? release.name,
+                path: old?.path ?? '',
+                old: old?.name ?? null,
+                fresh: nameFor(release),
+              }
+            })
+          const [off, active] = [swaps.filter(({ old }) => old?.endsWith(OFF)), swaps.filter(({ old }) => !old?.endsWith(OFF))]
+          chosen = [...off.map(({ release }) => release), ...(active.length > 0 ? await sieve(server, active, job) : [])]
+          if (chosen.length === 0) throw new Refusal(409, m`Kein Update hat den Probelauf bestanden. Es wurde nichts geändert.`)
+        }
+        await backups.make(unit, 'update', chosen.length === 1 ? m`Vor einem Update` : m`Vor ${chosen.length} Updates`, job)
+        await put(server, chosen, job)
       })
     },
 

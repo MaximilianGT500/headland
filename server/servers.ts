@@ -4,6 +4,8 @@ import { constants, readFileSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
+import { NO_SCORES } from '../shared/gifts.ts'
+import { NO_PAGE } from '../shared/meeting.ts'
 import { atLeast, SOFTWARE_INFO, type Software } from '../shared/software.ts'
 import { WHOLE, type Access } from '../shared/rights.ts'
 import { inner, m } from '../shared/speech.ts'
@@ -35,7 +37,7 @@ import { containerOf, heapFor, INNER_PORT, javaCommand, LABEL, type Runtime, typ
 import type { Launch } from './software.ts'
 import { inOwn } from './speech.ts'
 
-export const DRAWN = 'karten-3'
+export const DRAWN = 'karten-4'
 
 const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789'
 const HOUR = 60 * 60 * 1000
@@ -137,6 +139,10 @@ export const defaults = (name: string, port: number, memory: number): ServerSett
   macros: [],
   replies: [],
   rewards: [],
+  kits: [],
+  scores: NO_SCORES,
+  post: false,
+  page: NO_PAGE,
 })
 
 const NO_DOOR = { close: () => Promise.resolve() }
@@ -195,6 +201,7 @@ export function createServers(tools: {
     node: null,
     address: '',
     listed: unit.stored.settings.listed,
+    page: unit.stored.settings.page.on ? unit.stored.settings.page.slug : null,
     generating: unit.generating,
   })
   const tell = (unit: Unit) => {

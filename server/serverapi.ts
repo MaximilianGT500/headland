@@ -3,7 +3,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { MANAGED } from '../shared/properties.ts'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { may } from '../shared/rights.ts'
-import { inner, m } from '../shared/speech.ts'
+import { inner, isLanguage, m } from '../shared/speech.ts'
 import type { BackupsState, Report } from '../shared/types.ts'
 import { missing, Refusal } from './errors.ts'
 import * as input from './input.ts'
@@ -163,6 +163,12 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     noted(c, m`Spieleinstellungen geändert`, m`${Object.keys(wish).join(', ')}`)
     return c.json({ restart: isUp(servers.need(idOf(c)).state) })
   })
+  one.get('/words', need(), async (c) => {
+    const language = c.req.query('language') ?? ''
+    const words = await panel.dictionary.words(idOf(c), isLanguage(language) ? language : 'en')
+    if (words) c.header('cache-control', 'private, max-age=3600')
+    return c.json(words)
+  })
   one.get('/rules', need('settings'), async (c) => c.json(await panel.commands.rules(idOf(c))))
   one.put('/rules', need('settings'), async (c) => {
     const { name, value } = await body(c, input.ruleInput)
@@ -212,14 +218,57 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     return c.json({ ok: true })
   })
   one.post('/players', need('players'), async (c) => {
-    const { action, name, reason } = await body(c, input.playerInput)
+    const { action, name, reason, until } = await body(c, input.playerInput)
     if ((action === 'op' || action === 'deop') && !may(auth.accessOf(c.get('who'), idOf(c))!, 'console'))
       throw new Refusal(403, m`Operatorrechte vergibt nur, wer den Server verwaltet`)
-    await panel.players.act(idOf(c), action, name, reason)
+    await panel.records.act(idOf(c), action, name, reason, c.get('who').name, until)
     noted(c, ACTS[action], reason ? m`${name}: ${reason}` : m`${name}`)
     return c.json({ ok: true })
   })
+  one.get('/players/:uuid/remarks', need('players'), (c) => c.json(panel.records.list(idOf(c), c.req.param('uuid'))))
+  one.post('/players/:uuid/remarks', need('players'), async (c) => {
+    const wish = await body(c, input.remarkInput)
+    const name = panel.records.note(idOf(c), c.req.param('uuid'), wish, c.get('who').name)
+    if (wish.kind === 'warn') noted(c, m`Verwarnt`, m`${name}: ${wish.text}`)
+    return c.json({ ok: true })
+  })
+  one.delete('/players/:uuid/remarks/:remark', need('players'), (c) => {
+    panel.records.drop(idOf(c), c.req.param('uuid'), c.req.param('remark'))
+    noted(c, m`Eintrag aus der Akte gelöscht`)
+    return c.json({ ok: true })
+  })
   one.get('/ranks', need(), async (c) => c.json(await panel.players.ranks(idOf(c))))
+  one.get('/feats', need(), async (c) => c.json(await panel.feats.list(idOf(c))))
+  one.post('/master/give', need('console'), async (c) => {
+    const { to, gifts } = await body(c, input.giveInput)
+    await panel.master.give(idOf(c), to, gifts)
+    noted(c, m`Gegenstände gegeben`, m`${to === '@a' ? '*' : to}: ${gifts.map(({ item, count }) => `${count} ${item}`).join(', ')}`)
+    return c.json({ ok: true })
+  })
+  one.post('/master/effect', need('console'), async (c) => {
+    const wish = await body(c, input.effectInput)
+    await panel.master.effect(idOf(c), wish)
+    noted(
+      c,
+      wish.effect ? m`Effekt gegeben` : m`Effekte entfernt`,
+      m`${[wish.to === '@a' ? '*' : wish.to, wish.effect].filter(Boolean).join(': ')}`,
+    )
+    return c.json({ ok: true })
+  })
+  one.get('/master/scores', need(), async (c) => c.json(await panel.master.tops(idOf(c))))
+  one.post('/master/sky', need('players'), async (c) => {
+    const wish = await body(c, input.skyInput)
+    if ('difficulty' in wish && !may(auth.accessOf(c.get('who'), idOf(c))!, 'settings'))
+      throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    await panel.master.sky(idOf(c), wish)
+    return c.json({ ok: true })
+  })
+  one.post('/master/kits/:kit', need('players'), async (c) => {
+    const { to } = await body(c, input.kitInput)
+    const { name } = await panel.master.handOut(idOf(c), c.req.param('kit'), to)
+    noted(c, m`Kit gegeben`, m`${name}: ${to === '@a' ? '*' : to}`)
+    return c.json({ ok: true })
+  })
   one.post('/players/button', need('players'), async (c) => {
     const { label, player } = await body(c, input.buttonInput)
     const button = servers.need(idOf(c)).stored.settings.buttons.find((entry) => entry.label === label)
@@ -251,9 +300,18 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     return started(c, panel.content.install(idOf(c), source, project, release))
   })
   one.post('/content/update', need('content'), async (c) => {
-    const { paths } = await body(c, input.updateInput)
+    const { paths, careful } = await body(c, input.updateInput)
     noted(c, m`Updates installiert`, paths.length > 0 ? m`${paths.join(', ')}` : inner(m`Alle`))
-    return started(c, panel.content.update(idOf(c), paths))
+    return started(c, panel.content.update(idOf(c), paths, careful))
+  })
+  one.get('/content/verdict', need('content'), async (c) => c.json(await panel.detective.last(idOf(c))))
+  one.delete('/content/verdict', need('content'), async (c) => {
+    await panel.detective.forget(idOf(c))
+    return c.json({ ok: true })
+  })
+  one.post('/content/search', need('content'), (c) => {
+    noted(c, m`Ursache gesucht`)
+    return started(c, panel.detective.search(idOf(c)))
   })
   one.post('/content/toggle', need('content'), async (c) => {
     const { paths, on } = await body(c, input.toggleInput)
@@ -382,6 +440,61 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     panel.greeter.dropPoll(idOf(c), Number(c.req.param('at')) || 0)
     return c.json({ ok: true })
   })
+  one.get('/meeting', need(), (c) => {
+    const state = panel.meetings.state(idOf(c))
+    return c.json(may(auth.accessOf(c.get('who'), idOf(c))!, 'players') ? state : { ...state, requests: [] })
+  })
+  one.post('/meeting/dates', need('players'), async (c) => {
+    const date = panel.meetings.addDate(idOf(c), await body(c, input.dateInput))
+    noted(c, m`Termin angelegt`, m`${date.title}`)
+    return c.json(date, 201)
+  })
+  one.put('/meeting/dates/:date', need('players'), async (c) => {
+    panel.meetings.changeDate(idOf(c), c.req.param('date'), await body(c, input.dateInput))
+    return c.json({ ok: true })
+  })
+  one.delete('/meeting/dates/:date', need('players'), (c) => {
+    noted(c, m`Termin gelöscht`, m`${panel.meetings.dropDate(idOf(c), c.req.param('date'))}`)
+    return c.json({ ok: true })
+  })
+  one.post('/meeting/requests/:request', need('players'), async (c) => {
+    const { yes } = await body(c, input.decideInput)
+    const name = await panel.meetings.answer(idOf(c), c.req.param('request'), yes, c.get('who').name)
+    noted(c, yes ? m`Anfrage angenommen` : m`Anfrage abgelehnt`, m`${name}`)
+    return c.json({ ok: true })
+  })
+  one.delete('/meeting/requests/:request', need('players'), (c) => {
+    panel.meetings.dropRequest(idOf(c), c.req.param('request'))
+    return c.json({ ok: true })
+  })
+  one.get('/public', need(), async (c) => c.json(await panel.meetings.show(idOf(c))))
+  one.get('/public/dates', need(), (c) =>
+    c.text(panel.meetings.calendar(idOf(c), c.req.query('address') ?? ''), 200, { 'content-type': 'text/calendar; charset=utf-8' }),
+  )
+  one.get('/public/map', need(), async (c) => c.json(await panel.meetings.map(idOf(c))))
+  one.get('/public/map/:world/:dimension/:place', need(), async (c) => {
+    const [, x, z] = /^(-?\d{1,6})\.(-?\d{1,6})$/.exec(c.req.param('place')) ?? []
+    if (!x || !z || !(await panel.meetings.mapOpen(idOf(c), c.req.param('world')))) throw missing(m`Diese Kachel`)
+    const kind = c.req.query('klein') ? 'small' : c.req.query('hoch') ? 'heights' : 'whole'
+    return picture(
+      c,
+      await panel.worlds.tile(idOf(c), c.req.param('world'), c.req.param('dimension'), Number(x), Number(z), kind),
+      31536000,
+    )
+  })
+  one.post('/public/requests', need(), async (c) => {
+    const { name, text } = await body(c, input.requestInput)
+    panel.meetings.request(idOf(c), { name, text })
+    return c.json({ ok: true }, 201)
+  })
+  one.get('/storage', need('files'), async (c) =>
+    c.json(await panel.storages.state(idOf(c), Math.max(0, Number(c.req.query('days')) || 0))),
+  )
+  one.post('/storage/clean', need('files'), async (c) => {
+    const { kinds, days } = await body(c, input.cleanInput)
+    noted(c, m`Speicherplatz aufgeräumt`)
+    return c.json(await panel.storages.clean(idOf(c), kinds, days))
+  })
   one.get('/rhythm', need(), async (c) => c.json(await panel.reviews.rhythm(idOf(c))))
   one.get('/review', need(), async (c) => c.json(await panel.reviews.review(idOf(c), Number(c.req.query('year')) || null)))
   one.get('/places', need(), async (c) => c.json(await panel.places.state(idOf(c), c.req.query('world') || null)))
@@ -404,7 +517,19 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     noted(c, m`Ort gelöscht`, m`${panel.places.remove(idOf(c), c.req.param('place'))}`)
     return c.json({ ok: true })
   })
-  one.get('/map', need(), async (c) => c.json(await panel.worlds.map(idOf(c), c.req.query('world') || null)))
+  one.get('/map', need(), async (c) =>
+    c.json(await panel.worlds.map(idOf(c), c.req.query('world') || null, may(auth.accessOf(c.get('who'), idOf(c))!, 'worlds'))),
+  )
+  one.get('/map/past', need('backups'), async (c) =>
+    c.json(await panel.worlds.past(idOf(c), c.req.query('world') || null, c.req.query('dimension') || 'minecraft:overworld')),
+  )
+  one.post('/map/find', need('worlds'), async (c) => c.json(await panel.places.find(idOf(c), await body(c, input.findInput))))
+  one.post('/map/border', need('worlds'), async (c) => {
+    const wish = await body(c, input.borderInput)
+    await panel.places.fence(idOf(c), wish)
+    noted(c, m`Weltgrenze geändert`, m`${wish.size} Blöcke`)
+    return c.json({ ok: true })
+  })
   one.post('/map/save', need('worlds'), async (c) => {
     await panel.worlds.saveNow(idOf(c))
     return c.json({ ok: true })
@@ -412,18 +537,11 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   one.get('/map/:world/:dimension/:place', need(), async (c) => {
     const [, x, z] = /^(-?\d{1,6})\.(-?\d{1,6})$/.exec(c.req.param('place')) ?? []
     if (!x || !z) throw missing(m`Diese Kachel`)
-    return picture(
-      c,
-      await panel.worlds.tile(
-        idOf(c),
-        c.req.param('world'),
-        c.req.param('dimension'),
-        Number(x),
-        Number(z),
-        c.req.query('klein') === '1' ? 'small' : c.req.query('hoch') === '1' ? 'heights' : 'whole',
-      ),
-      31536000,
-    )
+    const kind = c.req.query('klein') ? 'small' : c.req.query('hoch') ? 'heights' : c.req.query('schicht') ? 'layers' : 'whole'
+    const spot = [idOf(c), c.req.param('world'), c.req.param('dimension'), Number(x), Number(z), kind] as const
+    const past = c.req.query('stand')
+    if (past && !may(auth.accessOf(c.get('who'), idOf(c))!, 'backups')) throw missing(m`Dieses Backup`)
+    return picture(c, past ? await panel.worlds.pastTile(...spot, past) : await panel.worlds.tile(...spot), 31536000)
   })
 
   one.post('/uploads', need('content', 'worlds', 'files'), async (c) =>

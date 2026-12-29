@@ -8,7 +8,7 @@ import { DAYS, readPlan, sayPlan, writePlan, type Plan, type Rhythm } from '../l
 import { ago, plural } from '../lib/format.ts'
 import { rich, say, t } from '../lib/i18n.ts'
 import { HAPPENING, HAPPENINGS, STEP, STEPS } from '../lib/words.ts'
-import { Button, Field, Input, Select, Switch } from '../ui/controls.tsx'
+import { Button, Checkbox, Field, Input, Select, Switch } from '../ui/controls.tsx'
 import { Empty, Loaded, Section } from '../ui/layout.tsx'
 import { StatusMark } from '../ui/marks.tsx'
 import { complain, complainOutsideFields, Confirm, Dialog, Menu, notify } from '../ui/overlay.tsx'
@@ -141,6 +141,16 @@ function StepRow({
             onChange={(announce) => onChange({ ...step, announce })}
           />
         </div>
+      )}
+      {step.kind === 'update' && (
+        <label className="flex items-center gap-2.5 pl-7 text-sm">
+          <Checkbox
+            label={t`Vorher in einer Kopie testen`}
+            checked={step.careful ?? false}
+            onChange={(careful) => onChange({ ...step, careful })}
+          />
+          {t`Vorher in einer Kopie testen`}
+        </label>
       )}
       {'warn' in step && (
         <div className="pl-7">

@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { Readable } from 'node:stream'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { inner, m, type Text } from '../shared/speech.ts'
-import type { Datapack, Dimension, MapInfo, NewWorld, TrimResult, World } from '../shared/types.ts'
+import type { Border, Datapack, Dimension, MapInfo, NewWorld, PastMoment, TrimResult, World } from '../shared/types.ts'
 import { heightIn } from './anvil.ts'
 import type { Backups } from './backups.ts'
 import { filesBelow } from './backups.ts'
@@ -13,7 +14,7 @@ import { missing, Refusal } from './errors.ts'
 import type { Files } from './files.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
-import { dig, numberIn, readNbt, textIn, type Compound } from './nbt.ts'
+import { dig, isCompound, numberIn, readNbt, textIn, type Compound, type Tag } from './nbt.ts'
 import type { Pool } from './pool.ts'
 import { readProperties, writeProperties } from './properties.ts'
 import { DRAWN, isUp, type Servers, type Unit } from './servers.ts'
@@ -48,9 +49,15 @@ export interface DimensionPlace {
 export interface WorldPlaces {
   playerData: string
   stats: string
+  advancements: string
 }
 
 const MOST_CHUNKS = 16_384
+const MOMENTS = 60
+const OLD = '~frueher'
+const ENDLESS = 59_000_000
+const SALT = '987234911'
+const keyOf = (blocks: string[]) => createHash('sha1').update(blocks.join()).digest('hex').slice(0, 16)
 const DEEPEST = 3
 const NO_DIMENSION = new Set(['region', 'entities', 'poi', 'data'])
 const SEEN = /^(.+) has the following entity data: (.+)$/
@@ -112,8 +119,24 @@ export async function dimensionsOf(root: string, world: string): Promise<Dimensi
   return found.sort((a, b) => (order.indexOf(a.id) + 1 || 9) - (order.indexOf(b.id) + 1 || 9) || a.id.localeCompare(b.id))
 }
 
+const bounded = (border: Border): Border | null => (border.size >= ENDLESS ? null : border)
+export function borderIn(tag: Tag | undefined): Border | null {
+  if (!isCompound(tag)) return null
+  const found = new Map(
+    Object.entries(tag).map(([name, value]) => [
+      name
+        .toLowerCase()
+        .replace(/^border/, '')
+        .replaceAll('_', ''),
+      numberIn(value),
+    ]),
+  )
+  const size = found.get('size')
+  return size ? { x: found.get('centerx') ?? 0, z: found.get('centerz') ?? 0, size } : null
+}
+
 export type TileKind = keyof typeof TILE
-const TILE = { whole: '', small: '.klein', heights: '.hoch' } as const
+const TILE = { whole: '.png', small: '.klein.png', heights: '.hoch.png', layers: '.schicht' } as const
 
 export function placesOf(root: string, world: string): WorldPlaces {
   const base = join(root, world)
@@ -121,8 +144,12 @@ export function placesOf(root: string, world: string): WorldPlaces {
     existsSync(join(base, 'players')) ||
     (existsSync(join(base, 'dimensions', 'minecraft', 'overworld')) && !existsSync(join(base, 'playerdata')))
   return modern
-    ? { playerData: join(base, 'players', 'data'), stats: join(base, 'players', 'stats') }
-    : { playerData: join(base, 'playerdata'), stats: join(base, 'stats') }
+    ? {
+        playerData: join(base, 'players', 'data'),
+        stats: join(base, 'players', 'stats'),
+        advancements: join(base, 'players', 'advancements'),
+      }
+    : { playerData: join(base, 'playerdata'), stats: join(base, 'stats'), advancements: join(base, 'advancements') }
 }
 
 export const titleOf = (dimension: string): Text => {
@@ -153,6 +180,7 @@ export function createWorlds(tools: {
 }) {
   const { config, servers, files, jobs, live, pool, backups } = tools
   const painting = new Map<string, Promise<boolean>>()
+  const layouts = new Map<string, PastMoment['regions']>()
   const seen = new Map<string, { at: number; spots: Promise<Map<string, Spot>> }>()
 
   const spotsOf = (unit: Unit): Promise<Map<string, Spot>> => {
@@ -206,6 +234,22 @@ export function createWorlds(tools: {
       if (seed !== undefined) return String(seed)
     }
     return null
+  }
+
+  const borderOf = async (dimension: string, folder: string, data: Tag | undefined): Promise<Border | null> => {
+    for (const place of [join(folder, 'data', 'minecraft', 'world_border.dat'), join(folder, 'data', 'world_border.dat')]) {
+      const file = await readFileNbt(place)
+      const border = file && borderIn(dig(file, 'data') ?? file)
+      if (border) return bounded(border)
+    }
+    const border = dimension === 'minecraft:overworld' ? borderIn(data) : null
+    return border && bounded(border)
+  }
+  const slimeOf = async (root: string, world: string, level: Compound | null): Promise<MapInfo['slime']> => {
+    const seed = await seedOf(join(root, world), level)
+    if (!seed || !/^-?\d+$/.test(seed)) return null
+    const settings = await readFile(join(root, 'spigot.yml'), 'utf8').catch(() => '')
+    return { seed, salt: /^\s+seed-slime:\s*(-?\d+)\s*$/m.exec(settings)?.[1] ?? SALT }
   }
 
   const datapacksOf = async (folder: string, level: Compound | null): Promise<Datapack[]> => {
@@ -520,7 +564,7 @@ export function createWorlds(tools: {
       changed(server)
     },
 
-    async map(server: string, wanted: string | null): Promise<MapInfo> {
+    async map(server: string, wanted: string | null, open: boolean): Promise<MapInfo> {
       const { unit, root } = need(server)
       const world = wanted ? await known(root, wanted) : await activeName(root)
       const level = await readFileNbt(join(root, world, 'level.dat'))
@@ -542,6 +586,7 @@ export function createWorlds(tools: {
               }),
             )
           ).filter((entry) => entry !== null),
+          border: await borderOf(id, folder, data),
         })),
       )
       const { playerData } = placesOf(root, world)
@@ -564,6 +609,9 @@ export function createWorlds(tools: {
         dimensions,
         spawn,
         supported: version >= 1451 || version === 0,
+        finds: !SOFTWARE_INFO[unit.stored.software].proxy && atLeast(unit.stored.version, '1.19'),
+        time: numberIn(dig(data, 'DayTime')) ?? null,
+        slime: open ? await slimeOf(root, world, level) : null,
         players: players.filter((player) => player !== null),
       }
     },
@@ -576,6 +624,58 @@ export function createWorlds(tools: {
       live.changed(`servers/${server}/map`)
     },
 
+    async past(server: string, world: string | null, dimension: string): Promise<PastMoment[]> {
+      const { root } = need(server)
+      const name = world ? await known(root, world) : await activeName(root)
+      const place = (await dimensionsOf(root, name)).find(({ id }) => id === dimension)
+      if (!place) throw missing(m`Diese Dimension`)
+      const folder = `${relative(root, join(place.folder, 'region')).replaceAll('\\', '/')}/`
+      const moments: PastMoment[] = []
+      for (const { id, at, note, damaged } of backups.list(server).backups.slice(0, MOMENTS)) {
+        if (damaged) continue
+        const key = `${id} ${folder}`
+        let regions = layouts.get(key)
+        if (!regions) {
+          const files = await backups.filesIn(server, id, folder).catch(() => [])
+          regions = files.flatMap(({ path, size, blocks }): [number, number, string][] => {
+            const match = /^r\.(-?\d+)\.(-?\d+)\.mca$/.exec(path.slice(folder.length))
+            return match && size > 8192 ? [[Number(match[1]), Number(match[2]), keyOf(blocks)]] : []
+          })
+          if (layouts.size > MOMENTS * 4) layouts.clear()
+          layouts.set(key, regions)
+        }
+        if (regions.length > 0) moments.push({ id, at, note, regions })
+      }
+      return moments.reverse()
+    },
+
+    async pastTile(server: string, world: string, dimension: string, x: number, z: number, kind: TileKind, backup: string) {
+      const { root } = need(server)
+      await known(root, world)
+      const place = (await dimensionsOf(root, world)).find(({ id }) => id === dimension)
+      if (!place) return null
+      const path = relative(root, join(place.folder, 'region', `r.${x}.${z}.mca`)).replaceAll('\\', '/')
+      const [file] = await backups.filesIn(server, backup, path)
+      if (!file || file.size <= 8192) return null
+      const roofed = dimension === 'minecraft:the_nether'
+      const target = join(config.folders.cache, DRAWN, server, OLD, `${keyOf(file.blocks)}${roofed ? '-unten' : ''}`)
+      const picture = `${target}${TILE[kind]}`
+      if (existsSync(picture)) return picture
+      let work = painting.get(target)
+      if (!work) {
+        work = (async () => {
+          const source = `${target}.mca`
+          await mkdir(dirname(target), { recursive: true })
+          await writeFile(source, (await backups.file(server, backup, path))!.data)
+          await pool.run('paintTile', source, roofed, target).finally(() => rm(source, { force: true }))
+          return true
+        })().finally(() => painting.delete(target))
+        painting.set(target, work)
+      }
+      await work
+      return picture
+    },
+
     async tile(server: string, world: string, dimension: string, x: number, z: number, kind: TileKind): Promise<string | null> {
       const { root } = need(server)
       await known(root, world)
@@ -585,7 +685,7 @@ export function createWorlds(tools: {
       const info = await stat(region).catch(() => null)
       if (!info || info.size <= 8192) return null
       const target = join(config.folders.cache, DRAWN, server, world, dimension.replace(':', '~'), `${x}.${z}`)
-      const file = `${target}${TILE[kind]}.png`
+      const file = `${target}${TILE[kind]}`
       const drawn = await stat(file).catch(() => null)
       if (drawn && drawn.mtimeMs >= info.mtimeMs) return file
       let work = painting.get(target)

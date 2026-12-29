@@ -33,6 +33,7 @@ export const tag = {
   half: (value: number): Value => ({ type: 5, body: half(value) }),
   real: (value: number): Value => ({ type: 6, body: real(value) }),
   byte: (value: number): Value => ({ type: 1, body: Buffer.from([value & 255]) }),
+  bytes: (values: Buffer): Value => ({ type: 7, body: Buffer.concat([int(values.length), values]) }),
   int: (value: number): Value => ({ type: 3, body: int(value) }),
   long: (value: number): Value => ({ type: 4, body: long(value) }),
   text: (value: string): Value => ({ type: 8, body: words(value) }),
@@ -78,6 +79,7 @@ export function regionOf(
   chunks: FakeChunk[],
   pack: { kind: number; work: (data: Buffer) => Buffer } = { kind: 2, work: (data) => deflateSync(data) },
   form: Form = 'ids',
+  more: Record<string, Value> = {},
 ): Buffer {
   const head = Buffer.alloc(8192)
   const bodies: Buffer[] = []
@@ -92,6 +94,7 @@ export function regionOf(
         [form === 'names' ? 'Status' : 'status']: tag.text('minecraft:full'),
         InhabitedTime: tag.long(minutes * 1200),
         sections: tag.list([tag.map({ Y: tag.byte(4), block_states: tag.map(palettes[form](block)) })]),
+        ...more,
       }),
     )
     const body = Buffer.alloc(Math.ceil((data.length + 5) / 4096) * 4096)

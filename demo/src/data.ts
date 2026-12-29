@@ -24,9 +24,11 @@ interface Shelf {
 }
 export const shelf = globalThis as Shelf
 
+const version = document.currentScript instanceof HTMLScriptElement ? new URL(document.currentScript.src).search : ''
+
 export function loadScript(address: string): Promise<void> {
   const script = document.createElement('script')
-  script.src = address
+  script.src = `${address}${version}`
   return new Promise((done, fail) => {
     script.onload = () => done()
     script.onerror = () => fail(new Error(address))

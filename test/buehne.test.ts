@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { marksOf } from '../server/greeter.ts'
-import { paintRegion, heightsOf, encodePng, heightIn } from '../server/anvil.ts'
+import { encodePng, heightIn, heightsOf, packLayers, paintRegion } from '../server/anvil.ts'
 import { nbtOf, tag } from '../server/demo/region.ts'
 import { spotsIn } from '../server/places.ts'
 import { readNbt } from '../server/nbt.ts'
@@ -192,7 +192,6 @@ test('Höhen überleben den Weg durch das Bild', () => {
     [heightIn(picture, 0, 0), heightIn(picture, 511, 0), heightIn(picture, 5, 511), heightIn(picture, 6, 6)],
     [-64, 319, 70, null],
   )
-  assert.equal(typeof paintRegion, 'function')
 })
 
 test('Tod und Bett stehen in alten und neuen Spielerdaten', () => {

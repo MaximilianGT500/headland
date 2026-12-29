@@ -134,7 +134,7 @@ SFTP is off until you turn it on under **Administration › Settings**.
 | `TZ`                | `Europe/Berlin`               | Time zone for schedules, daily backups and history                                                                                                                                       |
 | `HEADLAND_LANGUAGE` | `de`                          | Language of Headland until another one is chosen under **Settings**: `de`, `en`, `fr`, `es`, `it`, `nl`, `pl` or `pt`                                                                    |
 | `RUN_AS`            | `1000:1000`                   | User and group that Headland and the Minecraft servers run as. Stop your servers before you change it. Headland then hands over the `data` folder at the next start.                     |
-| `APP_TAG`           | `latest`                      | Which version of the image runs, for example `0.3` or `0.3.0`                                                                                                                            |
+| `APP_TAG`           | `latest`                      | Which version of the image runs, for example `0.4` or `0.4.0`                                                                                                                            |
 | `DOCKER_HOST`       | `unix:///var/run/docker.sock` | Where Headland finds Docker. A socket proxy works as `tcp://proxy:2375`.                                                                                                                 |
 | `DATA_HOST_DIR`     | empty                         | The `data` folder as the machine sees it, for example `/opt/headland/data`. Headland finds it by itself. You only need it if the start-up message says it cannot find its own container. |
 

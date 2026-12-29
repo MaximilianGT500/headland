@@ -15,7 +15,10 @@ rmSync(data, { recursive: true, force: true })
 mkdirSync(data, { recursive: true })
 await Promise.all(['de', 'en'].map((language) => run('demo/record.ts', language)))
 const pictures = readdirSync(data)
-  .filter((name) => name.endsWith('.png'))
-  .map((name) => [name, `data:image/png;base64,${readFileSync(join(data, name), 'base64')}`])
+  .filter((name) => /\.(?:png|bin)$/.test(name))
+  .map((name) => [
+    name,
+    `data:${name.endsWith('.png') ? 'image/png' : 'application/octet-stream'};base64,${readFileSync(join(data, name), 'base64')}`,
+  ])
 writeFileSync(join(data, 'pictures.js'), `globalThis.pictures=${JSON.stringify(Object.fromEntries(pictures))}`)
 await run('node_modules/vite/bin/vite.js', 'build', '-c', 'demo/vite.config.ts')

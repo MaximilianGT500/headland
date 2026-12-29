@@ -290,11 +290,11 @@ export function createDocker(address: string) {
       }
     },
 
-    async network(name: string) {
+    async network(name: string, closed = false) {
       const found = await orNull(ask<{ Id: string }>('GET', `/networks/${encodeURIComponent(name)}`))
       if (found) return
       await ask('POST', '/networks/create', {
-        body: { Name: name, Driver: 'bridge', Options: { 'com.docker.network.bridge.enable_icc': 'true' } },
+        body: { Name: name, Driver: 'bridge', Internal: closed, Options: { 'com.docker.network.bridge.enable_icc': 'true' } },
       }).catch((error: unknown) => {
         if (!(error instanceof DockerError && error.status === 409)) throw error
       })

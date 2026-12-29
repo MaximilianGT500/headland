@@ -144,6 +144,34 @@ const STEPS = [
     server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, at INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY (server_id, at)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  CREATE TABLE fetched (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, uuid TEXT NOT NULL, kit TEXT NOT NULL, at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, uuid, kit)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE remarks (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, uuid TEXT NOT NULL, name TEXT NOT NULL,
+    kind TEXT NOT NULL, text TEXT NOT NULL, by_name TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER
+  ) STRICT;
+  CREATE INDEX remarks_by_person ON remarks (server_id, uuid, at);
+  CREATE TABLE letters (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, to_name TEXT NOT NULL COLLATE NOCASE,
+    from_name TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX letters_by_name ON letters (server_id, to_name);
+  CREATE TABLE dates (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, record TEXT NOT NULL, told INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE INDEX dates_by_server ON dates (server_id);
+  CREATE TABLE requests (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, name TEXT NOT NULL COLLATE NOCASE,
+    text TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'open', by_name TEXT NOT NULL DEFAULT ''
+  ) STRICT;
+  CREATE INDEX requests_by_server ON requests (server_id, at);
+  CREATE TABLE pushes (
+    endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, record TEXT NOT NULL, at INTEGER NOT NULL
+  ) STRICT;
+  `,
 ]
 
 export type Database = ReturnType<typeof openDatabase>

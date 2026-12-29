@@ -1,26 +1,15 @@
 import { Camera as CameraIcon, Crosshair, Minus, Orbit, Plus, RotateCcw, RotateCw } from 'lucide-react'
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import type { MapInfo } from '@shared/types.ts'
-import { pictureOf } from '../lib/api.ts'
 import { saveCanvas } from '../lib/card.ts'
 import { t } from '../lib/i18n.ts'
+import type { TileSet } from '../lib/tiles.ts'
 import { Button, Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Empty } from '../ui/layout.tsx'
 import { complain } from '../ui/overlay.tsx'
 import { createRelief, type Relief } from '../ui/relief-gl.ts'
 import { PinMark, type Pin } from './pins.tsx'
-
-export const tileAddress = (
-  server: string,
-  world: string,
-  dimension: string,
-  x: number,
-  z: number,
-  at: number,
-  drawing: string,
-  more = '',
-) => `servers/${server}/map/${encodeURIComponent(world)}/${encodeURIComponent(dimension)}/${x}.${z}?at=${at}&v=${drawing}${more}`
 
 const toneOf = (element: Element): [number, number, number] => {
   const text = getComputedStyle(element).getPropertyValue('--color-edge').trim()
@@ -30,30 +19,36 @@ const SPEED = 0.16
 const TAP = 6
 
 export function ReliefMap({
-  server,
+  tiles,
+  hour,
   info,
-  dimension,
   pins,
   start,
   selected,
   placing,
   file,
+  lens,
+  stage,
   onSelect,
   onPlace,
   onLook,
+  onLeft,
   children,
 }: {
-  server: string
+  tiles: TileSet
+  hour: number | null
   info: MapInfo
-  dimension: string
   pins: Pin[]
   start: { x: number; z: number; count: number }
   selected: string | null
   placing: boolean
   file: string
+  lens: RefObject<{ x: number; z: number; scale: number }>
+  stage: RefObject<Relief | null>
   onSelect: (id: string | null) => void
   onPlace: (spot: [x: number, y: number | null, z: number]) => void
   onLook: (spot: [x: number, y: number | null, z: number] | null) => void
+  onLeft: (count: number) => void
   children?: ReactNode
 }) {
   const box = useRef<HTMLDivElement>(null)
@@ -66,12 +61,10 @@ export function ReliefMap({
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const tap = useRef<{ x: number; y: number } | null>(null)
   const grip = useRef<[x: number, z: number] | null>(null)
-  const place = info.dimensions.find(({ id }) => id === dimension)!
-  const regions = JSON.stringify(place.regions)
-
   const settle = () => {
     const view = relief.current
     if (!view) return
+    lens.current = { ...lens.current, x: view.camera.x, z: view.camera.z }
     for (const pin of shown.current) {
       const element = marks.current.get(pin.id)
       if (!element) continue
@@ -91,26 +84,31 @@ export function ReliefMap({
     canvas.className = 'absolute inset-0 size-full'
     holder.prepend(canvas)
     const made = createRelief(canvas, {
-      regions: JSON.parse(regions) as MapInfo['dimensions'][number]['regions'],
-      addressOf: (x, z, at, heights) =>
-        pictureOf(tileAddress(server, info.world, dimension, x, z, at, info.drawing, heights ? '&hoch=1' : '')),
       haze: toneOf(holder),
-      onLoad: setLeft,
+      onLoad: (count) => {
+        setLeft(count)
+        onLeft(count)
+      },
     })
     if (!made) setFailed(true)
     else {
       made.onDraw(settle)
-      made.move({ ...(relief.current?.camera ?? {}), x: start.x, z: start.z })
+      made.show(tiles)
+      made.dawn(hour)
+      made.move({ x: lens.current.x, z: lens.current.z })
     }
-    relief.current = made
+    relief.current = stage.current = made
     const watch = new ResizeObserver(() => made?.wake())
     watch.observe(holder)
     return () => {
       watch.disconnect()
       made?.drop()
+      stage.current = null
       canvas.remove()
     }
-  }, [server, info.world, info.drawing, dimension, regions])
+  }, [])
+  useEffect(() => relief.current?.show(tiles), [tiles])
+  useEffect(() => relief.current?.dawn(hour), [hour])
 
   useEffect(() => {
     shown.current = pins
@@ -265,7 +263,7 @@ export function ReliefMap({
         run()
       }}
       className={cx(
-        'relative isolate h-[calc(100dvh-17rem-var(--room,0rem))] min-h-96 touch-none overflow-hidden bg-linear-to-b from-raise to-ground select-none focus-visible:-outline-offset-2',
+        'relative isolate h-[calc(100dvh-17rem-var(--bars,0rem)-var(--room,0rem))] min-h-96 touch-none overflow-hidden bg-linear-to-b from-raise to-ground select-none focus-visible:-outline-offset-2',
         placing ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing',
       )}
     >

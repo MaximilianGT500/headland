@@ -166,6 +166,29 @@ const FLOWERS: Record<string, Rgb> = {
   wither_rose: 0x2a2a20,
 }
 
+const SHINING: [pattern: RegExp, strength: number][] = [
+  [/^(?:soul_(?:torch|wall_torch|lantern|campfire|fire)|crying_obsidian)$/, 10],
+  [/^(?:wall_torch|torch|copper_torch|copper_wall_torch|end_rod|cave_vines(?:_plant)?)$/, 14],
+  [/^(?:redstone_torch|redstone_wall_torch|ender_chest|enchanting_table|glow_lichen)$/, 7],
+  [/^(?:nether_portal)$/, 11],
+  [/^magma_block$/, 3],
+  [
+    /^(?:lantern|(?:waxed_)?(?:exposed_|weathered_|oxidized_)?copper_lantern|glowstone|sea_lantern|shroomlight|jack_o_lantern|lava|fire|campfire|beacon|conduit|end_portal|end_gateway|(?:ochre|verdant|pearlescent)_froglight)$/,
+    15,
+  ],
+]
+const strengths = new Map<string, number>()
+
+export function shineOf(name: string): number {
+  let strength = strengths.get(name)
+  if (strength === undefined) {
+    const block = name.slice(name.indexOf(':') + 1)
+    strength = SHINING.find(([pattern]) => pattern.test(block))?.[1] ?? 0
+    strengths.set(name, strength)
+  }
+  return strength
+}
+
 const known = new Map<string, Rgb>()
 
 export function colorOf(name: string): Rgb {

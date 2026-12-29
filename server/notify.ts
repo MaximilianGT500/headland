@@ -5,6 +5,8 @@ import type { Backups } from './backups.ts'
 import { checkTarget, deliver, TOGETHER, type Message } from './channels.ts'
 import type { Database } from './db.ts'
 import { missing, Refusal, textOf } from './errors.ts'
+import type { Live } from './live.ts'
+import type { Told } from './push.ts'
 import type { Servers, Unit } from './servers.ts'
 import { inOwn } from './speech.ts'
 import type { Stats } from './stats.ts'
@@ -37,8 +39,10 @@ export function createNotify({
   servers,
   backups,
   stats,
+  live,
 }: {
   db: Database
+  live: Live
   web: Web
   servers: Servers
   backups: Backups
@@ -50,6 +54,7 @@ export function createNotify({
   const alarms = new Map<string, { since: number; told: boolean }>()
 
   let closed = false
+  let listener: (told: Told) => void = () => undefined
 
   const store = () => {
     if (!closed) db.writeSetting('hooks', hooks)
@@ -93,6 +98,9 @@ export function createNotify({
     for (const hook of hooks)
       if (hook.events.includes(event) && (hook.servers.length === 0 || !server || hook.servers.includes(server.id)))
         enqueue(hook, { ...message, server })
+    const told: Told = { event, server, title: message.title, text: message.text }
+    listener(told)
+    live.publish('told', told)
   }
 
   servers.bus.on('ready', (unit) => tell('start', unit, m`${unit.stored.name} läuft`))
@@ -179,6 +187,10 @@ export function createNotify({
   }
   return {
     lateBackup,
+    listen: (work: (told: Told) => void) => void (listener = work),
+    meet: (unit: Unit, title: Text, text: Text) => tell('date', unit, title, text),
+    wish: (unit: Unit, title: Text, text: Text) => tell('request', unit, title, text),
+    weekly: (unit: Unit, title: Text, text: Text) => tell('weekly', unit, title, text),
     list: () => hooks.map(show),
     all: () => hooks,
     problems: () => Object.fromEntries(hooks.map(({ id, lastError }) => [id, lastError])),

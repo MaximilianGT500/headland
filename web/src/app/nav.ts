@@ -58,6 +58,8 @@ const SERVER_PAGES: { path: string; title: string | ((server: Server) => string)
   { path: '/netzwerk', title: t`Netzwerk`, area: 'settings', shown: ({ software }) => SOFTWARE_INFO[software].proxy },
   { path: '/spieler', title: t`Spieler` },
   { path: '/chat', title: t`Chat`, shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
+  { path: '/spielleitung', title: t`Spielleitung`, area: 'players', shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
+  { path: '/treffpunkt', title: t`Treffpunkt` },
   { path: '/karte', title: t`Karte`, shown: ({ software }) => !SOFTWARE_INFO[software].proxy },
   { path: '/inhalte', title: contentTitle, area: 'content', shown: ({ software }) => SOFTWARE_INFO[software].content !== null },
   { path: '/welten', title: t`Welten`, area: 'worlds', shown: ({ software }) => !SOFTWARE_INFO[software].proxy },

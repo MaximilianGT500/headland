@@ -138,9 +138,19 @@ Unter **Verwaltung › Benachrichtigungen** meldet Headland an Discord, Telegram
 - ein Server startet, stoppt oder abstürzt,
 - jemand kommt, geht oder etwas im Chat schreibt,
 - ein Backup fertig oder gescheitert ist,
-- CPU, Arbeitsspeicher oder Speicherplatz knapp werden.
+- CPU, Arbeitsspeicher oder Speicherplatz knapp werden,
+- ein [Termin](server.md#treffpunkt-und-öffentliche-seite) ansteht oder jemand mitspielen möchte,
+- eine Woche vorbei ist: montags um neun, wer wie lange gespielt hat und ob der Server abgestürzt ist.
 
 Bei Discord hält eine Statusnachricht außerdem laufend fest, welche Server an sind und wer spielt. Eine eigene Adresse bekommt jedes Ereignis als JSON per `POST`. Der Kopf `x-headland-signature` enthält die Unterschrift mit HMAC-SHA256, damit dein Programm prüfen kann, ob die Nachricht echt ist.
+
+### Auf dem Handy und am Rechner
+
+Unter **Konto › Benachrichtigungen auf deinen Geräten** meldet sich Headland auch direkt auf deinem Gerät, sogar wenn der Browser zu ist. Jede Person entscheidet selbst, was sie bekommt, und erfährt nur von Servern, die sie sehen darf.
+
+- Headland braucht dafür eine Domain mit [HTTPS](https.md).
+- Auf iPhone und iPad geht es ab iOS 16.4. Leg Headland dort zuerst über **Teilen** auf den Home-Bildschirm und öffne es von dort.
+- Zugestellt wird über den Dienst des Browsers, also Google, Mozilla, Apple oder Microsoft. Den Inhalt verschlüsselt Headland vorher, lesen kann ihn nur dein Gerät.
 
 ## Statusseite und Abzeichen
 
@@ -213,6 +223,10 @@ Alles liegt im Ordner `data` neben der `compose.yaml`:
 | Anmeldungen mit Gerät und IP-Adresse        | 30 Tage nach dem letzten Besuch         |
 | Passkeys und verbundene Konten              | bis du sie löschst                      |
 | Orte auf der Karte                          | bis du sie löschst                      |
+| Notizen, Verwarnungen und Sperren           | bis du sie löschst                      |
+| Nachrichten für später                      | bis sie gelesen sind, höchstens 90 Tage |
+| Termine und entschiedene Anfragen           | 60 Tage danach                          |
+| Geräte für Benachrichtigungen               | bis du sie ausschaltest                 |
 | Umfragen                                    | die letzten 20 je Server                |
 | Protokoll der Änderungen                    | ein Jahr                                |
 | Gespräche mit der KI                        | 12 Stunden, nur im Arbeitsspeicher      |
@@ -222,18 +236,20 @@ Alles liegt im Ordner `data` neben der `compose.yaml`:
 
 Headland schickt keine Nutzungsdaten an uns oder andere. Verbindungen nach draußen baut es nur auf, wenn es etwas braucht:
 
-| Ziel                                                          | Wofür                                                                    |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Docker Hub                                                    | Java und MariaDB                                                         |
-| Mojang, Paper, Purpur, Fabric, Quilt, Forge, NeoForge         | Versionen und Downloads der Software                                     |
-| Mojang                                                        | Namen und Köpfe der Spieler                                              |
-| Modrinth, CurseForge                                          | Mods, Plugins, Modpacks und Datenpakete                                  |
-| GeyserMC                                                      | Geyser und Floodgate, wenn du Bedrock einrichtest                        |
-| GitHub                                                        | Ob es eine neue Version gibt, abschaltbar                                |
-| Discord, GitHub, Google oder dein Anmeldedienst               | Nur, wenn du ihn unter **Verwaltung › Anmeldung** einrichtest            |
-| mclo.gs                                                       | Nur, wenn du ein Protokoll teilst                                        |
-| Der Anbieter deiner KI                                        | Nur, wenn du unter **Verwaltung › KI** einen verbindest und jemand fragt |
-| Discord, Telegram, Slack, ntfy, dein S3-Speicher oder Rechner | Nur, wenn du es einrichtest                                              |
+| Ziel                                                          | Wofür                                                                       |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Docker Hub                                                    | Java und MariaDB                                                            |
+| Mojang, Paper, Purpur, Fabric, Quilt, Forge, NeoForge         | Versionen und Downloads der Software                                        |
+| Mojang                                                        | Namen und Köpfe der Spieler                                                 |
+| Modrinth, CurseForge                                          | Mods, Plugins, Modpacks und Datenpakete                                     |
+| GeyserMC                                                      | Geyser und Floodgate, wenn du Bedrock einrichtest                           |
+| GitHub                                                        | Ob es eine neue Version gibt, abschaltbar                                   |
+| GitHub, Projekt `misode/mcmeta`                               | Namen von Gegenständen, Biomen und Fortschritten, Befehle zum Ergänzen      |
+| Discord, GitHub, Google oder dein Anmeldedienst               | Nur, wenn du ihn unter **Verwaltung › Anmeldung** einrichtest               |
+| mclo.gs                                                       | Nur, wenn du ein Protokoll teilst                                           |
+| Der Anbieter deiner KI                                        | Nur, wenn du unter **Verwaltung › KI** einen verbindest und jemand fragt    |
+| Discord, Telegram, Slack, ntfy, dein S3-Speicher oder Rechner | Nur, wenn du es einrichtest                                                 |
+| Google, Mozilla, Apple, Microsoft                             | Nur, wenn du Benachrichtigungen auf einem Gerät einschaltest, verschlüsselt |
 
 Der Browser lädt alles von Headland selbst, auch Schriften und Bilder.
 

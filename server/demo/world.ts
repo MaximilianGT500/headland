@@ -9,6 +9,16 @@ const BOTTOM = -64
 const HEIGHT = 384
 const LAYER = 256
 const TOWN = { x: 8, z: 8, side: 52 }
+const QUARRY = { x: -118, z: -74 }
+const JETTY = { x: 74, z: 21 }
+const LOOKOUT = { x: 186, z: 199 }
+const LIVELY = [
+  { ...TOWN, hours: 46, wide: 46 },
+  { ...QUARRY, hours: 19, wide: 26 },
+  { ...JETTY, hours: 9, wide: 22 },
+  { ...LOOKOUT, hours: 4, wide: 18 },
+]
+export const STAGES = 5
 const LOT = 26
 const ROOFS = ['spruce_planks', 'dark_oak_planks', 'bricks', 'red_terracotta', 'cobblestone', 'blue_terracotta']
 
@@ -74,7 +84,7 @@ class Writer {
   done = () => this.#data.subarray(0, this.#at)
 }
 
-export function createWorld(seed: number) {
+export function createWorld(seed: number, stage = STAGES) {
   const names = ['minecraft:air']
   const ids = new Map([['air', 0]])
   const blocks = new Uint16Array(HEIGHT * LAYER)
@@ -119,9 +129,18 @@ export function createWorld(seed: number) {
   }
   const near = (x: number, z: number, side: number) => Math.abs(x - TOWN.x) < side && Math.abs(z - TOWN.z) < side
 
+  const builtIn = (houseX: number, houseZ: number) =>
+    Math.min(STAGES - 1, Math.floor((Math.hypot(houseX, houseZ) * 0.9 + random(houseX, houseZ, 57) * 2.4) * 0.9))
+  const isBuilt = (x: number, z: number) => near(x, z, TOWN.side) && builtIn(Math.floor(x / LOT), Math.floor(z / LOT)) < stage
+
   const village = (dx: number, top: number, dz: number, x: number, z: number) => {
     const column = ((x % LOT) + LOT) % LOT
     const row = ((z % LOT) + LOT) % LOT
+    if ((column === 3 && row === 3) || (column === 16 && row === 3)) {
+      put(dx, top + 1, dz, id('oak_fence'))
+      put(dx, top + 2, dz, id('oak_fence'))
+      return put(dx, top + 3, dz, id('lantern'))
+    }
     if (column < 3 || row < 3) return put(dx, top, dz, id('dirt_path'))
     if (column < 6 || column > 18 || row < 7 || row > 17) return
     const [houseX, houseZ] = [Math.floor(x / LOT), Math.floor(z / LOT)]
@@ -132,8 +151,46 @@ export function createWorld(seed: number) {
     }
     const roof = ROOFS[Math.floor(random(houseX, houseZ, 52) * ROOFS.length)]!
     const edge = Math.min(column - 6, 18 - column, row - 7, 17 - row)
-    if (edge === 1) for (let y = 1; y <= 4; y++) put(dx, top + y, dz, id('oak_planks'))
-    put(dx, top + 4 + Math.min(4, edge), dz, id(roof))
+    if (edge === 1) for (let y = 1; y <= 4; y++) put(dx, top + y, dz, id(y === 3 && (column + row) % 4 === 0 ? 'glowstone' : 'oak_planks'))
+    if (edge === 0 && (column === 9 || column === 15) && (row === 7 || row === 17)) put(dx, top + 1, dz, id('torch'))
+    else put(dx, top + 4 + Math.min(4, edge), dz, id(column === 8 && row === 12 && edge === 2 ? 'campfire' : roof))
+  }
+
+  const extras = (dx: number, top: number, dz: number, x: number, z: number): boolean => {
+    const pit = Math.max(Math.abs(x - QUARRY.x), Math.abs(z - QUARRY.z))
+    const deep = stage * 3
+    if (stage > 1 && pit <= deep + 6) {
+      const floor = top - Math.max(0, Math.ceil((deep + 6 - pit) / 2)) * 2
+      for (let y = floor + 1; y <= top + 1; y++) put(dx, y, dz, 0)
+      put(dx, floor, dz, id(pit % 2 === 0 ? 'cobblestone' : 'stone'))
+      if (pit % 6 === 3 && Math.abs(x - QUARRY.x) % 6 === 3 && Math.abs(z - QUARRY.z) % 6 === 3) put(dx, floor + 1, dz, id('torch'))
+      return true
+    }
+    if (stage > 2 && Math.abs(z - JETTY.z) <= 1 && x >= JETTY.x - 14 && x <= JETTY.x + 14 && top < 63) {
+      put(dx, 63, dz, id('oak_planks'))
+      if (z !== JETTY.z && (x - JETTY.x) % 7 === 0) {
+        put(dx, 64, dz, id('oak_fence'))
+        put(dx, 65, dz, id('lantern'))
+      }
+      return true
+    }
+    const light = Math.max(Math.abs(x - JETTY.x - 17), Math.abs(z - JETTY.z))
+    if (stage > 4 && light <= 2) {
+      for (let y = top; y <= 74; y++) put(dx, y, dz, id(y > 63 && Math.floor(y / 3) % 2 === 0 ? 'red_concrete' : 'white_concrete'))
+      if (light <= 1) for (let y = 75; y <= 76; y++) put(dx, y, dz, id('sea_lantern'))
+      if (light <= 1) put(dx, 77, dz, id('red_concrete'))
+      return true
+    }
+    const tower = Math.max(Math.abs(x - LOOKOUT.x), Math.abs(z - LOOKOUT.z))
+    if (stage > 3 && tower <= 3) {
+      const height = 17
+      if (tower === 3) for (let y = 1; y <= height; y++) put(dx, top + y, dz, id('stone_bricks'))
+      put(dx, top + height, dz, id('spruce_planks'))
+      if (tower === 3 && (x + z) % 2 === 0) put(dx, top + height + 1, dz, id('stone_brick_wall'))
+      if (tower === 0) put(dx, top + height + 1, dz, id('campfire'))
+      return true
+    }
+    return false
   }
 
   const tree = (dx: number, top: number, dz: number, wood: string, size: number) => {
@@ -182,7 +239,8 @@ export function createWorld(seed: number) {
             put(dx, top + 1, dz, id('snow'))
             if (cover === 'grass_block') put(dx, top, dz, id('grass_block[snowy=true]'))
           }
-          if (near(x, z, TOWN.side) && top > 62) village(dx, top, dz, x, z)
+          if (extras(dx, top, dz, x, z)) continue
+          if (isBuilt(x, z) && top > 62) village(dx, top, dz, x, z)
           else if (cover === 'grass_block' && random(x, z, 31) < 0.02)
             put(dx, top + 1, dz, id(random(x, z, 32) < 0.5 ? 'poppy' : 'dandelion'))
           else if (cover === 'sand' && desert && top > 64 && random(x, z, 33) < 0.004)
@@ -194,8 +252,19 @@ export function createWorld(seed: number) {
           const z = chunkZ * 16 + dz
           const top = tops[dz * 16 + dx]!
           const heat = heats[dz * 16 + dx]!
-          if (top < 65 || top > 92 || heat > 0.6 || near(x, z, TOWN.side + 4)) continue
-          if (random(x, z, 42) > (layers(x / 95, z / 95, 41) > 0.52 ? 0.035 : 0.002)) continue
+          if (
+            top < 65 ||
+            top > 92 ||
+            heat > 0.6 ||
+            isBuilt(x, z) ||
+            isBuilt(x + 4, z) ||
+            isBuilt(x - 4, z) ||
+            isBuilt(x, z + 4) ||
+            isBuilt(x, z - 4)
+          )
+            continue
+          if (Math.max(Math.abs(x - QUARRY.x), Math.abs(z - QUARRY.z)) < 24) continue
+          if (random(x, z, 42) > (layers(x / 95, z / 95, 41) > 0.52 ? 0.035 : near(x, z, TOWN.side) ? 0.012 : 0.002)) continue
           tree(dx, top, dz, heat < 0.45 ? 'spruce' : random(x, z, 43) < 0.25 ? 'birch' : 'oak', 5 + Math.floor(random(x, z, 44) * 3))
         }
     },
@@ -233,9 +302,35 @@ export function createWorld(seed: number) {
     },
   }
 
+  const biomeOf = (dimension: Dimension, x: number, z: number): string => {
+    if (dimension === 'the_end') return Math.hypot(x, z) < 110 ? 'the_end' : 'small_end_islands'
+    if (dimension === 'the_nether') {
+      const zone = layers(x / 140, z / 140, 71)
+      return zone < 0.4 ? 'warped_forest' : zone > 0.6 ? 'crimson_forest' : zone > 0.53 ? 'soul_sand_valley' : 'nether_wastes'
+    }
+    const top = ground(x, z)
+    const heat = layers(x / 330, z / 330, 21)
+    const woods = layers(x / 95, z / 95, 41) > 0.52
+    if (top <= 61) return heat < 0.4 ? 'frozen_river' : 'river'
+    if (top > 104) return 'frozen_peaks'
+    if (top > 92) return 'stony_peaks'
+    if (top <= 63) return heat < 0.4 ? 'snowy_beach' : 'beach'
+    if (heat > 0.6) return 'desert'
+    if (heat < 0.4) return woods ? 'snowy_taiga' : 'snowy_plains'
+    if (woods) return heat < 0.45 ? 'taiga' : 'forest'
+    return layers(x / 120, z / 120, 45) > 0.6 ? 'meadow' : 'plains'
+  }
+
   const chunk = (dimension: Dimension, chunkX: number, chunkZ: number, inhabited: number): Buffer => {
     blocks.fill(0)
     paint[dimension](chunkX, chunkZ)
+    const climates: string[] = []
+    const quarters = new Uint16Array(64)
+    for (let cell = 0; cell < 16; cell++) {
+      const climate = biomeOf(dimension, chunkX * 16 + (cell % 4) * 4 + 2, chunkZ * 16 + Math.floor(cell / 4) * 4 + 2)
+      const place = climates.includes(climate) ? climates.indexOf(climate) : climates.push(climate) - 1
+      for (let layer = 0; layer < 4; layer++) quarters[layer * 16 + cell] = place
+    }
     const surface = new Uint16Array(LAYER)
     for (let column = 0; column < LAYER; column++)
       for (let y = HEIGHT - 1; y >= 0; y--)
@@ -285,7 +380,10 @@ export function createWorld(seed: number) {
           else out.open(8, '').words(name!).byte(0)
       }
       if (order.length > 1) out.packed('data', cells, Math.max(4, 32 - Math.clz32(order.length - 1)))
-      out.byte(0).open(10, 'biomes').open(9, 'palette').byte(8).int(1).words('minecraft:plains').byte(0).byte(0)
+      out.byte(0).open(10, 'biomes').open(9, 'palette').byte(8).int(climates.length)
+      for (const climate of climates) out.words(`minecraft:${climate}`)
+      if (climates.length > 1) out.packed('data', quarters, 32 - Math.clz32(climates.length - 1))
+      out.byte(0).byte(0)
     }
     out.open(9, 'block_entities').byte(10).int(0).byte(0)
     return out.done()
@@ -300,7 +398,12 @@ export function createWorld(seed: number) {
       const chunkZ = regionZ * 32 + Math.floor(index / 32)
       const far = Math.hypot(chunkX + 0.5, chunkZ + 0.5)
       if (far > radius) continue
-      const packed = deflateSync(chunk(dimension, chunkX, chunkZ, far > radius * 0.7 ? 0 : 90_000 / (1 + far)), { level: 6 })
+      const lived = LIVELY.reduce(
+        (sum, { x, z, hours, wide }) =>
+          sum + hours * 72_000 * Math.exp(-(((chunkX * 16 + 8 - x) / wide) ** 2) - ((chunkZ * 16 + 8 - z) / wide) ** 2),
+        90_000 / (1 + far),
+      )
+      const packed = deflateSync(chunk(dimension, chunkX, chunkZ, far > radius * 0.7 ? 0 : lived), { level: 6 })
       const body = Buffer.alloc(Math.ceil((packed.length + 5) / 4096) * 4096)
       body.writeUInt32BE(packed.length + 1)
       body[4] = 2
@@ -313,12 +416,18 @@ export function createWorld(seed: number) {
     return bodies.length > 0 ? Buffer.concat([head, ...bodies]) : null
   }
 
-  return async (folder: string, name: string, radius: number, at = Date.now()) => {
+  const write = async (
+    folder: string,
+    name: string,
+    radius: number,
+    at = Date.now(),
+    dimensions: Dimension[] = ['overworld', 'the_nether', 'the_end'],
+  ) => {
     const save = async (path: string, data: Buffer) => {
       await mkdir(dirname(join(folder, path)), { recursive: true })
       await writeFile(join(folder, path), data)
     }
-    const { byte, int, list, long, map, text, ints } = tag
+    const { byte, int, list, long, map, real, text, ints } = tag
     await save(
       'level.dat',
       gzipSync(
@@ -345,16 +454,23 @@ export function createWorld(seed: number) {
       'data/minecraft/world_gen_settings.dat',
       gzipSync(nbtOf({ data: map({ seed: long(seed), generate_structures: byte(1), bonus_chest: byte(0) }) })),
     )
+    await save(
+      'dimensions/minecraft/overworld/data/minecraft/world_border.dat',
+      gzipSync(
+        nbtOf({
+          DataVersion: int(DATA_VERSION),
+          data: map({ center_x: real(TOWN.x), center_z: real(TOWN.z), size: real(radius * 32 - 64) }),
+        }),
+      ),
+    )
     const reach = Math.ceil(radius / 32)
-    for (const [dimension, size] of [
-      ['overworld', radius],
-      ['the_nether', Math.min(radius, 12)],
-      ['the_end', Math.min(radius, 8)],
-    ] as const)
+    const sizes: Record<Dimension, number> = { overworld: radius, the_nether: Math.min(radius, 12), the_end: Math.min(radius, 8) }
+    for (const dimension of dimensions)
       for (let regionX = -reach; regionX < reach; regionX++)
         for (let regionZ = -reach; regionZ < reach; regionZ++) {
-          const data = region(dimension, regionX, regionZ, size, at)
+          const data = region(dimension, regionX, regionZ, sizes[dimension], at)
           if (data) await save(`dimensions/minecraft/${dimension}/region/r.${regionX}.${regionZ}.mca`, data)
         }
   }
+  return Object.assign(write, { biomeOf })
 }
