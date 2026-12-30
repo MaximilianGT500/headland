@@ -115,6 +115,14 @@ export function createKit(panel: Panel, write: (c: Ctx, note: Note) => void) {
       (data[0] === 0x89 ? 'image/png' : data[0] === 0xff ? 'image/jpeg' : data[0] === 0x47 ? 'image/gif' : 'image/webp')
     return c.body(data as never, 200, { 'content-type': type, 'cache-control': `private, max-age=${seconds}`, etag: tag })
   }
+  const drawing = async (c: Context, server: string | null, space: string) => {
+    const wish = c.req.query('tint') ?? ''
+    const tint = /^[\da-f]{6}$/.test(wish) ? Number.parseInt(wish, 16) : null
+    const body = await panel.pictures.draw(server, space, (c.req.param('name') ?? '').replace(/\.png$/, ''), tint)
+    if (!body) return c.body(null, 404, { 'cache-control': 'private, max-age=60' })
+    const keep = space === 'minecraft' ? 'max-age=31536000, immutable' : 'max-age=86400'
+    return c.body(body as never, 200, { 'content-type': 'image/png', 'cache-control': `private, ${keep}` })
+  }
   const titleOf = async (source: Source, project: string) =>
     (await market.projects(source, [project]).catch(() => new Map<string, { title: string }>())).get(project)?.title ?? project
   const started = (c: Context, { job }: { job: Job }) => {
@@ -128,6 +136,7 @@ export function createKit(panel: Panel, write: (c: Ctx, note: Note) => void) {
     beforeOf,
     body,
     download,
+    drawing,
     idOf,
     ipOf,
     need,

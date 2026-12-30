@@ -32,6 +32,22 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
     <td>The world in 3D, by day and by night</td>
   </tr>
   <tr>
+    <td><img src="docs/bilder/en/whitelist.webp" alt="Whitelist: people at the door at the top with buttons to let them in, below them the list with the day somebody drops off by themselves"></td>
+    <td><img src="docs/bilder/en/key.webp" alt="A key for the whitelist as a QR code and link, behind it the list of all keys"></td>
+  </tr>
+  <tr>
+    <td>Who plays, who is at the door and who has been away for too long</td>
+    <td>One link is enough, and your friends are on the whitelist</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/en/inventory.webp" alt="Inventory of a player with pictures, amounts and durability, next to it the enchantments of a sword"></td>
+    <td><img src="docs/bilder/en/bell.webp" alt="News: somebody wants to join in, somebody is at the door, below it updates and a crash"></td>
+  </tr>
+  <tr>
+    <td>Inventories with pictures, our own drawings here, the real ones from Minecraft on your server</td>
+    <td>Learn what is happening and answer right away</td>
+  </tr>
+  <tr>
     <td><img src="docs/bilder/en/time-travel.webp" alt="Map from above, on the left the world of 19 December, on the right today with the new houses, below it a slider with all backups"></td>
     <td><img src="docs/bilder/en/game-master.webp" alt="A kit with a stone sword, a pickaxe, bread and torches that players fetch in the chat"></td>
   </tr>
@@ -40,7 +56,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
     <td>Kits, effects and leaderboards without a single command</td>
   </tr>
   <tr>
-    <td><img src="docs/bilder/en/public-page.webp" alt="Public page of a server with its address, three players and the standings of a fishing contest"></td>
+    <td><img src="docs/bilder/en/public-page.webp" alt="Public page of a server with its address, who is playing and the standings of a fishing contest"></td>
     <td><img src="docs/bilder/en/mods.webp" alt="List of mods, above it the note that one update was left out because the server does not start with it"></td>
   </tr>
   <tr>
@@ -48,7 +64,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
     <td>Test updates in a copy first and find the mod to blame</td>
   </tr>
   <tr>
-    <td><img src="docs/bilder/en/contests.webp" alt="A fishing contest with 18 minutes left, Lea is ahead of Emi and Mia, below it the next contest that is planned"></td>
+    <td><img src="docs/bilder/en/contests.webp" alt="A fishing contest with 16 minutes left, Lea is ahead of Emi and Mia, below it the next contest that is planned"></td>
     <td><img src="docs/bilder/en/form.webp" alt="The config.yml of a plugin as a form, with number fields and the explanations from the file"></td>
   </tr>
   <tr>
@@ -65,7 +81,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
   </tr>
   <tr>
     <td><img src="docs/bilder/en/chat.webp" alt="An announcement with a colour gradient, next to it a preview of how it stands large in the middle of the game"></td>
-    <td><img src="docs/bilder/en/review.webp" alt="You played 182 hours here in 2026, below it people, visits, the busiest day and hours per month"></td>
+    <td><img src="docs/bilder/en/review.webp" alt="You played 183 hours here in 2026, below it people, visits, the busiest day and hours per month"></td>
   </tr>
   <tr>
     <td>Design announcements, join the chat and run polls</td>
@@ -102,10 +118,11 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 - **Mods and plugins:** Search, install with dependencies, update and switch off. If you like, updates run in a copy of the server first. If it does not start, Headland finds the mod that is to blame. You change their settings in a form, and the voice chat is set up with one click. Plus data packs, resource packs and Bedrock players through Geyser.
 - **Map:** In 3D and from above, by day and night, with places, biomes and the world border. Travel through the backups, compare then with now, turn it into a video and find the nearest village.
 - **Worlds:** New worlds, import and export, game rules, reset the Nether and the End. Delete unused chunks or bring back a section from a backup.
-- **Players:** Whitelist, operators and bans, on all servers at once if you like. Inventory, statistics, visits and rankings, plus an earlier state from a backup, rewards for playtime, advancements, timed bans, a record for each person and when it is busiest.
+- **Whitelist:** A link or QR code puts friends straight on it, forever or for a weekend. Whoever stays away too long drops off by themselves and comes back without asking. Plus places with a waiting list, a play time per day, invitations between players and the people who are at the door right now.
+- **Players:** Operators and bans, on all servers at once if you like. Inventory with pictures, where on the server each item is, statistics, visits and rankings, plus an earlier state from a backup, rewards for playtime, advancements, timed bans, a record for each person and when it is busiest.
 - **Game master:** Items, effects, weather and time of day without commands, kits to fetch in the chat and leaderboards on the scoreboard. Contests in 14 disciplines, with standings in the game and prizes.
 - **Meeting point:** Events with reminders in the game, a public page for each server with map, calendar and the matching modpack, and requests for the whitelist.
-- **Discord:** A bot of your own that carries the chat in both directions, always shows who is playing and starts or stops the server on command. Your roles decide who may do that.
+- **Discord:** A bot of your own that carries the chat in both directions, always shows who is playing and starts or stops the server on command. Your roles decide who may do that, and if you like, a role puts itself on the whitelist.
 - **Chat:** Read along and answer, announcements with colour gradients, polls, your own chat commands and messages for everyone who is away.
 - **Look back:** What happened on the server in a year, with an image to share.
 - **Console:** In real time, with completion for commands, quick commands and a search through old logs. After a crash it says in plain words what went wrong, often with a button to fix it.
@@ -121,7 +138,7 @@ Headland manages Minecraft servers in the browser. You pick a modpack or a versi
 - **Sign-in:** With password and second factor, with a passkey or through Discord, GitHub, Google and any service with OpenID Connect.
 - **Templates:** A proven server as a pattern for others, with settings, mods or plugins and tasks.
 - **Appearance:** Your name, logo and colour, 26 themes and custom ones, five sign-in designs and custom CSS.
-- **Notifications:** Straight to your phone, through Discord, Telegram, Slack, ntfy or to your own address, with a weekly report on Mondays. Plus a public status page and metrics for Prometheus.
+- **Notifications:** In the bell, where you answer right away, straight to your phone, through Discord, Telegram, Slack, ntfy or to your own address, with a weekly report on Mondays. Plus a public status page and metrics for Prometheus.
 
 If you come from Pterodactyl, you can [bring your servers along](docs/en/servers.md#moving-from-pterodactyl-and-others). The interface speaks German, English, French, Spanish, Italian, Dutch, Polish and Portuguese.
 

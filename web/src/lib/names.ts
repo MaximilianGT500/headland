@@ -2,7 +2,7 @@ import type { Words } from '@shared/types.ts'
 import { useApi } from './api.ts'
 import { wanted } from './i18n.ts'
 
-type Kind = Exclude<keyof Words, 'version' | 'placed' | 'advancement'>
+type Kind = Exclude<keyof Words, 'version' | 'placed' | 'advancement' | 'brew' | 'wear'>
 
 const plain = (id: string) => {
   const text = id.replace(/^[\w.-]+:/, '').replaceAll('_', ' ')

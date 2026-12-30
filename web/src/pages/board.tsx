@@ -1,5 +1,5 @@
 import { MoreHorizontal, Plus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { BoardNotice, NoticePlace, Tone } from '@shared/types.ts'
 import { Only } from '../app/session.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
@@ -53,7 +53,7 @@ function NoticeForm({ notice, onDone }: { notice: BoardNotice | null; onDone: ()
     ['board', 'session'],
   )
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

@@ -1,5 +1,6 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Check, ChevronDown } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { t } from '../lib/i18n.ts'
 import type { Option } from './controls.tsx'
 import { cx } from './cx.ts'
@@ -12,6 +13,7 @@ export function Combo({
   options,
   onChange,
   placeholder,
+  picture,
   invalid = false,
   className,
 }: {
@@ -20,6 +22,7 @@ export function Combo({
   options: Option<string>[]
   onChange: (value: string) => void
   placeholder?: string
+  picture?: ((value: string) => ReactNode) | undefined
   invalid?: boolean
   className?: string
 }) {
@@ -38,12 +41,13 @@ export function Combo({
           className,
         )}
       >
+        {picture && value && <span className="ml-2.5 flex size-5 shrink-0 items-center justify-center empty:hidden">{picture(value)}</span>}
         <Combobox.Input
           id={id}
           placeholder={placeholder}
           aria-invalid={invalid || undefined}
           spellCheck={false}
-          className="h-full min-w-0 flex-1 bg-transparent pl-3 text-sm outline-hidden placeholder:text-faint"
+          className={cx('h-full min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-faint', picture ? 'pl-2.5' : 'pl-3')}
         />
         <Combobox.Trigger aria-label={t`Auswahl öffnen`} className="flex h-full w-9 items-center justify-center text-faint hover:text-ink">
           <ChevronDown size={14} />
@@ -61,8 +65,12 @@ export function Combo({
                 <Combobox.Item
                   key={option.value}
                   value={option}
-                  className="grid cursor-default grid-cols-[1fr_16px] items-center gap-4 rounded-md py-1.5 pr-2 pl-3 outline-hidden select-none data-highlighted:bg-raise"
+                  className={cx(
+                    'grid cursor-default items-center rounded-md py-1.5 pr-2 pl-3 outline-hidden select-none data-highlighted:bg-raise',
+                    picture ? 'grid-cols-[20px_1fr_16px] gap-3' : 'grid-cols-[1fr_16px] gap-4',
+                  )}
                 >
+                  {picture && <span className="flex size-5 items-center justify-center">{picture(option.value)}</span>}
                   <span className="min-w-0">
                     <span className="block truncate">{option.label}</span>
                     {option.hint && <span className="block truncate text-xs text-faint">{option.hint}</span>}

@@ -1,7 +1,8 @@
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from 'node:crypto'
+import { isQuiet, placeOfNews, type QuietTime, URGENT } from '../shared/news.ts'
 import { m } from '../shared/speech.ts'
 import type { NotifyEvent, PushDevice } from '../shared/types.ts'
-import type { Auth } from './auth.ts'
+import type { Auth, Who } from './auth.ts'
 import type { Database } from './db.ts'
 import { missing, Refusal } from './errors.ts'
 import { inOwn } from './speech.ts'
@@ -21,6 +22,8 @@ interface StoredDevice extends Subscription {
   agent: string
   events: NotifyEvent[]
   servers: string[]
+  quiet?: QuietTime | null
+  zone?: string
 }
 interface Vapid {
   publicKey: string
@@ -34,6 +37,15 @@ export interface Told {
   player?: string | null
   face?: string | null
   ref?: string | null
+  user?: string | null
+}
+
+function hourIn(zone: string | undefined): number {
+  try {
+    return Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: zone }).format(Date.now()))
+  } catch {
+    return new Date().getHours()
+  }
 }
 
 const hkdf = (salt: Buffer, secret: Buffer, info: Buffer, length: number) => Buffer.from(hkdfSync('sha256', secret, salt, info, length))
@@ -103,7 +115,21 @@ export function checkEndpoint(endpoint: string, own: string[] = []) {
 
 export type Pushes = ReturnType<typeof createPushes>
 
-export function createPushes({ auth, contact, db, icon }: { auth: Auth; contact: string; db: Database; icon: () => string }) {
+export function createPushes({
+  allows,
+  watches,
+  auth,
+  contact,
+  db,
+  icon,
+}: {
+  allows: (who: Who, told: Told) => boolean
+  watches: (user: string, event: NotifyEvent, face: string | null) => boolean
+  auth: Auth
+  contact: string
+  db: Database
+  icon: () => string
+}) {
   const vapid = (): Vapid => {
     const known = db.readSetting<Vapid>('vapid')
     if (known) return known
@@ -137,11 +163,11 @@ export function createPushes({ auth, contact, db, icon }: { auth: Auth; contact:
     if (GONE.has(response.status)) db.run('DELETE FROM pushes WHERE endpoint = ?', endpoint)
     return response.status
   }
-  const messageOf = ({ title, text, server }: Pick<Told, 'title' | 'text' | 'server'>) => ({
+  const messageOf = ({ event, title, text, server }: Told) => ({
     title: (server && !title.includes(server.name) ? `${server.name}: ${title}` : title).slice(0, 200),
     text: text.slice(0, LONGEST / 3),
-    to: server ? `/server/${server.id}` : '/',
-    tag: server?.id ?? 'headland',
+    to: placeOfNews(event, server?.id ?? null),
+    tag: `${server?.id ?? 'headland'}-${event}`,
     icon: icon(),
   })
 
@@ -151,8 +177,8 @@ export function createPushes({ auth, contact, db, icon }: { auth: Auth; contact:
       rows()
         .filter(({ user_id }) => user_id === user)
         .map(({ endpoint, record }) => {
-          const { agent, events, servers } = JSON.parse(record) as StoredDevice
-          return { id: idOf(endpoint), agent, events, servers }
+          const { agent, events, servers, quiet = null } = JSON.parse(record) as StoredDevice
+          return { id: idOf(endpoint), agent, events, servers, quiet }
         }),
     add(user: string, device: StoredDevice) {
       checkEndpoint(device.endpoint)
@@ -168,7 +194,7 @@ export function createPushes({ auth, contact, db, icon }: { auth: Auth; contact:
       )
       return idOf(device.endpoint)
     },
-    change(user: string, id: string, wish: Pick<StoredDevice, 'events' | 'servers'>) {
+    change(user: string, id: string, wish: Pick<StoredDevice, 'events' | 'servers' | 'quiet' | 'zone'>) {
       const { row, device } = find(user, id)
       db.run('UPDATE pushes SET record = ? WHERE endpoint = ?', JSON.stringify({ ...device, ...wish }), row.endpoint)
     },
@@ -192,14 +218,16 @@ export function createPushes({ auth, contact, db, icon }: { auth: Auth; contact:
       if (status >= 400) throw new Refusal(502, m`Der Dienst des Browsers antwortet mit ${status}`)
     },
     async tell(told: Told) {
-      const urgent = told.event === 'crash' || told.event === 'resources'
+      const urgent = URGENT.includes(told.event)
       await Promise.allSettled(
         rows().flatMap(({ user_id, record }) => {
           const device = JSON.parse(record) as StoredDevice
-          if (!device.events.includes(told.event)) return []
-          if (told.server && device.servers.length > 0 && !device.servers.includes(told.server.id)) return []
+          const watched = watches(user_id, told.event, told.face ?? null)
+          if (!watched && !device.events.includes(told.event)) return []
+          if (!watched && told.server && device.servers.length > 0 && !device.servers.includes(told.server.id)) return []
+          if (!urgent && isQuiet(device.quiet ?? null, hourIn(device.zone))) return []
           const who = auth.whoIs(user_id)
-          if (!who || (told.server ? !auth.accessOf(who, told.server.id) : !(who.admin || who.rights.includes('settings')))) return []
+          if (!who || !allows(who, told)) return []
           return [send(device, messageOf(told), urgent)]
         }),
       )

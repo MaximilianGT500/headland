@@ -22,7 +22,7 @@ export type Demo = Awaited<ReturnType<typeof createDemo>>
 
 export async function createDemo() {
   const folder = await mkdtemp(join(tmpdir(), 'headland-demo-'))
-  const services = await createServices({ weight: 30, brain: demoBrain })
+  const services = await createServices({ weight: 30, brain: demoBrain, everyone: true })
   services.minds.pause = 18
   globalThis.fetch = services.fetch
   const me = `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`

@@ -1,12 +1,12 @@
 import { CalendarPlus, Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { type DateWish, type Meeting, type MeetingDate, nextOf, NO_PAGE, PACK_FOLDERS, type PublicPage, slugOf } from '@shared/meeting.ts'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import type { Server, ServerDetail } from '@shared/types.ts'
 import { ServerPage } from '../app/server.tsx'
 import { HabitSettings, Moment, nextEvening } from '../app/when.tsx'
-import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
+import { fieldsOf, linkTo, send, useApi, useSend } from '../lib/api.ts'
 import { ago, dateTime } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { useFilters } from '../lib/search.ts'
@@ -33,7 +33,7 @@ function DateDialog({ server, date, onClose }: { server: string; date: MeetingDa
   }, [area])
   const problems = fieldsOf(save.error)
   const set = (patch: Partial<DateWish>) => setWish({ ...wish, ...patch })
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, { onSuccess: onClose, onError: complainOutsideFields })
   }
@@ -248,7 +248,7 @@ function PublicSettings({ server }: { server: ServerDetail }) {
   const page = draft ?? stored
   const set = (patch: Partial<PublicPage>) => setDraft({ ...page, ...patch })
   const taken = others.some((other) => other.id !== server.id && other.page !== null && other.page === page.slug)
-  const address = `${location.origin}/s/${page.slug}`
+  const address = linkTo(`/s/${page.slug}`)
   const proxy = SOFTWARE_INFO[server.software].proxy
   return (
     <>

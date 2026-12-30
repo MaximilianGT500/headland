@@ -8,6 +8,12 @@ import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import { Refusal } from './errors.ts'
 
+export interface Sign {
+  title: string
+  text: string
+  image: string
+  url: string
+}
 interface StoredFile {
   type: string
   stamp: string
@@ -108,7 +114,7 @@ export function createBrand({ db, config }: { db: Database; config: Config }) {
             ),
       }
     },
-    dress(page: string, bare: boolean) {
+    dress(page: string, bare: boolean, sign: Sign | null = null) {
       const brand = read()
       const look = `data-mode="${brand.mode}" data-dark="${brand.dark}" data-light="${brand.light}" data-choice="${brand.choice ? 'yes' : 'no'}" data-own="${stylesOf(brand.own)}"`
       const style = brandStyle(brand)
@@ -116,12 +122,24 @@ export function createBrand({ db, config }: { db: Database; config: Config }) {
       const extra = [
         style && `<style id="marke">${style}</style>`,
         brand.styled && !bare && `<link rel="stylesheet" href="/brand/style.css?v=${brand.styled}" />`,
+        ...(sign
+          ? Object.entries({
+              type: 'website',
+              site_name: brand.name,
+              title: sign.title,
+              description: sign.text,
+              image: sign.image,
+              url: sign.url,
+            })
+              .map(([name, value]) => `<meta property="og:${name}" content="${escape(value)}" />`)
+              .concat(`<meta name="description" content="${escape(sign.text)}" />`, '<meta name="twitter:card" content="summary" />')
+          : []),
       ]
         .filter(Boolean)
         .join('')
       return page
         .replace('<html lang="de">', `<html lang="de" ${look}>`)
-        .replace(/<title>[^<]*<\/title>/, () => `<title>${escape(brand.name)}</title>`)
+        .replace(/<title>[^<]*<\/title>/, () => `<title>${escape(sign?.title ?? brand.name)}</title>`)
         .replace(/<link rel="icon"[^>]*>/, (own) => (icon ? `<link rel="icon" href="${icon}" />` : own))
         .replace('</head>', () => `${extra}</head>`)
     },

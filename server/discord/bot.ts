@@ -12,6 +12,7 @@ import {
   ORDERS,
   type OrderId,
 } from '../../shared/discord.ts'
+import type { Entrance } from '../../shared/gate.ts'
 import type { Meeting } from '../../shared/meeting.ts'
 import { SOFTWARE_INFO } from '../../shared/software.ts'
 import { inner, LANGUAGE_IDS, m, type Text } from '../../shared/speech.ts'
@@ -20,6 +21,7 @@ import type { Who } from '../auth.ts'
 import type { Config } from '../config.ts'
 import type { Database } from '../db.ts'
 import { missing, reasonOf, Refusal, textOf } from '../errors.ts'
+import type { GateKeys } from '../gatekeys.ts'
 import type { Live } from '../live.ts'
 import type { Told } from '../push.ts'
 import { inOwn, ownLanguage, speechOf } from '../speech.ts'
@@ -46,6 +48,12 @@ const COLORS: Partial<Record<NotifyEvent, number>> = {
   backup: 0x12a37f,
   date: 0x8f73ff,
   request: 0x35b5c4,
+  knock: 0xf5a524,
+  gate: 0x8f73ff,
+  lag: 0xf5a524,
+  newcomer: 0x12a37f,
+  task: 0xff5147,
+  update: 0x5bb4ff,
   weekly: 0xd6d6d6,
 }
 const GREEN = 0x12a37f
@@ -56,7 +64,11 @@ const LONGEST = 2000
 const MOST_WAITING = 200
 const ROUND = 15_000
 const OLD = 10 * 60_000
+const SWEEP = 60 * 60_000
 const MOST_CHOICES = 25
+const MOST_TRIES = 10
+const HOUR = 60 * 60_000
+const NAME_IN_GAME = /^[.*]?\w{1,16}$/
 const NO_PINGS = { allowed_mentions: { parse: [] } }
 const HEADS = 'https://mc-heads.net/avatar'
 
@@ -66,6 +78,11 @@ interface Stored {
   token: string
   app: { id: string; name: string; icon: string | null }
   links: StoredLink[]
+}
+interface Seat {
+  user: string
+  name: string
+  uuid: string
 }
 interface Posted {
   channel: string
@@ -122,11 +139,30 @@ const agent = (name: string): Who => ({
   given: { level: 'view', areas: ['power', 'players', 'console'], owner: false },
 })
 const HEADLAND = agent('Headland')
+const ENTERED: Record<Entrance, (name: string, door: string) => Text> = {
+  in: (name, door) => m`**${name}** steht jetzt auf der Whitelist von **${door}**.`,
+  longer: (_name, door) => m`Dein Zugang zu **${door}** gilt jetzt länger.`,
+  known: (_name, door) => m`Du stehst schon auf der Whitelist von **${door}**.`,
+  waiting: (_name, door) => m`Auf **${door}** ist gerade kein Platz frei. Du stehst auf der Warteliste.`,
+}
 
 export type Discord = ReturnType<typeof createDiscord>
 
-export function createDiscord({ config, db, fleet, live }: { config: Config; db: Database; fleet: () => Promise<Server[]>; live: Live }) {
+export function createDiscord({
+  config,
+  db,
+  fleet,
+  keys,
+  live,
+}: {
+  config: Config
+  db: Database
+  fleet: () => Promise<Server[]>
+  keys: Pick<GateKeys, 'use' | 'view'>
+  live: Live
+}) {
   let stored = db.readSetting<Stored>('discord')
+  const seats = new Map(Object.entries(db.readSetting<Record<string, Seat[]>>('discord-players') ?? {}))
   const boards = new Map(Object.entries(db.readSetting<Record<string, Posted>>('discord-boards') ?? {}))
   const ordered = new Map(Object.entries(db.readSetting<Record<string, string>>('discord-orders') ?? {}))
   const guilds = createGuilds()
@@ -142,10 +178,16 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
   const pace = { haste: 2000, first: 1000 }
   let soon: NodeJS.Timeout | null = null
   let busy = false
+  const tries = new Map<string, number[]>()
 
   const changed = () => live.changed('discord')
   const save = () => db.writeSetting('discord', stored)
-  const links = () => stored?.links ?? []
+  const links = () => (stored?.links ?? []).map((link) => ({ ...link, players: link.players ?? [] }))
+  const keepSeats = (server: string, list: Seat[]) => {
+    if (list.length > 0) seats.set(server, list)
+    else seats.delete(server)
+    db.writeSetting('discord-players', Object.fromEntries(seats))
+  }
   const linkOf = (server: string) => links().find((link) => link.server === server) ?? null
   const trouble = (server: string, text: Text | null) => {
     if (JSON.stringify(problems.get(server) ?? null) === JSON.stringify(text)) return
@@ -346,9 +388,14 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
         Object.entries(ORDERS[id].names).map(([language, name]) => [LOCALES[language as keyof typeof LOCALES], name]),
       ),
       options: [
-        ...(id === 'whitelist' ? [option('name', m`Name in Minecraft`, { required: true, min_length: 1, max_length: 17 })] : []),
+        ...(id === 'key' ? [option('code', m`Der Schlüssel`, { required: true, min_length: 6, max_length: 40 })] : []),
+        ...(id === 'whitelist' || id === 'key' || id === 'join'
+          ? [option('name', m`Name in Minecraft`, { required: true, min_length: 1, max_length: 17 })]
+          : []),
         ...(id === 'command' ? [option('text', m`Der Befehl, ohne Schrägstrich`, { required: true, min_length: 1, max_length: 200 })] : []),
-        ...(names.length > 1 ? [option('server', m`Welcher Server, sonst der aus diesem Kanal`, { required: false, choices: names })] : []),
+        ...(names.length > 1 && id !== 'key'
+          ? [option('server', m`Welcher Server, sonst der aus diesem Kanal`, { required: false, choices: names })]
+          : []),
       ],
     }))
   }
@@ -395,7 +442,40 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
   const timer = setInterval(() => void tick(), ROUND)
   timer.unref()
 
-  const allowed = (link: StoredLink, needs: 'crew' | 'chiefs', person: Person | undefined) =>
+  const sweep = async () => {
+    for (const link of links()) {
+      const mine = seats.get(link.server) ?? []
+      if (link.players.length === 0 || !guilds.has(link.guild)) continue
+      const gone: Seat[] = []
+      for (const seat of mine) {
+        const roles = await rest!.ask<Person>('GET', `guilds/${link.guild}/members/${seat.user}`).then(
+          (person) => [...(person.roles ?? []), link.guild],
+          (error: unknown) => {
+            if (error instanceof DiscordError && (error.code === CODE.member || error.code === CODE.user)) return []
+            throw error
+          },
+        )
+        if (!roles.some((role) => link.players.includes(role))) gone.push(seat)
+      }
+      for (const { name } of gone)
+        await reach(HEADLAND, 'POST', `servers/${link.server}/players`, { action: 'disallow', name, reason: '' }).catch(
+          (error: unknown) => {
+            if (!(error instanceof Refusal && error.status === 404)) throw error
+          },
+        )
+      if (gone.length > 0)
+        keepSeats(
+          link.server,
+          (seats.get(link.server) ?? []).filter(({ user }) => !gone.some((seat) => seat.user === user)),
+        )
+    }
+  }
+  const rounds = setInterval(() => {
+    if (state === 'up') void sweep().catch((error: unknown) => console.error('Discord:', reasonOf(error)))
+  }, SWEEP)
+  rounds.unref()
+
+  const allowed = (link: StoredLink, needs: 'crew' | 'chiefs' | 'players', person: Person | undefined) =>
     link[needs].includes(link.guild) || (person?.roles ?? []).some((role) => link[needs].includes(role))
 
   const answer = (call: Interaction, type: number, data?: object) =>
@@ -408,7 +488,29 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
     await reach(agent(nameOf(person)), 'POST', `servers/${link.server}/power`, { action })
     return m`**${(await look(link.server)).name}** ${inner(DONE[action])}.`
   }
-  const obey = async (call: Interaction, link: StoredLink, order: OrderId): Promise<object> => {
+  const enroll = async (link: StoredLink, person: Person | undefined, wanted: string): Promise<Text> => {
+    const user = person?.user?.id ?? ''
+    const { server } = link
+    if (!NAME_IN_GAME.test(wanted)) return m`So heißt kein Spieler.`
+    const others = (seats.get(server) ?? []).filter((seat) => seat.user !== user)
+    if (others.some(({ name }) => name.toLowerCase() === wanted.toLowerCase()))
+      return m`**${forDiscord(wanted)}** hat sich hier schon jemand anderes eingetragen.`
+    const before = seats.get(server)?.find((seat) => seat.user === user)
+    const { entrance, name, uuid } = await reach<{ entrance: Entrance; name: string; uuid: string }>(
+      agent(nameOf(person)),
+      'POST',
+      `servers/${server}/gate/admit`,
+      { name: wanted, by: nameOf(person), how: 'discord' },
+    )
+    if (before && before.uuid !== uuid)
+      await reach(agent(nameOf(person)), 'POST', `servers/${server}/players`, { action: 'disallow', name: before.name, reason: '' }).catch(
+        (error: unknown) => console.error('Discord:', reasonOf(error)),
+      )
+    if (entrance !== 'known' || before) keepSeats(server, [...others, { user, name, uuid }])
+    const { name: title } = await look(server)
+    return ENTERED[entrance](forDiscord(name), forDiscord(title))
+  }
+  const obey = async (call: Interaction, link: StoredLink, order: Exclude<OrderId, 'key'>): Promise<object> => {
     const given = (name: string) => String(call.data?.options?.find((option) => option.name === name)?.value ?? '').trim()
     switch (order) {
       case 'status': {
@@ -431,6 +533,8 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
           ],
         }
       }
+      case 'join':
+        return { content: inOwn(await enroll(link, call.member, given('name'))) }
       case 'whitelist': {
         const name = given('name')
         await reach(agent(nameOf(call.member)), 'POST', `servers/${link.server}/players`, { action: 'allow', name, reason: '' })
@@ -455,6 +559,26 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
     }
   }
 
+  const redeem = async (call: Interaction): Promise<object> => {
+    const given = (name: string) => String(call.data?.options?.find((option) => option.name === name)?.value ?? '').trim()
+    const user = call.member?.user?.id ?? ''
+    const recent = (tries.get(user) ?? []).filter((at) => at > Date.now() - HOUR)
+    if (recent.length >= MOST_TRIES) return { content: inOwn(m`Das waren viele Versuche. Probier es in einer Stunde noch einmal.`) }
+    tries.set(user, [...recent, Date.now()])
+    if (!NAME_IN_GAME.test(given('name'))) return { content: inOwn(m`So heißt kein Spieler.`) }
+    const { text } = await keys.view(given('code'))
+    const { name, doors } = await keys.use(given('code'), given('name'), true, 'discord')
+    return {
+      content: doors
+        .map(({ name: door, address, entrance, problem }) =>
+          entrance
+            ? `${inOwn(ENTERED[entrance](forDiscord(name), forDiscord(door)))}${address && entrance !== 'waiting' ? ` \`${address}\`` : ''}`
+            : `**${forDiscord(door)}**: ${inOwn(problem ?? '')}`,
+        )
+        .concat(text ? ['', `**${inOwn(m`Diese Regeln gelten`)}**`, forDiscord(text).slice(0, 1200)] : [])
+        .join('\n'),
+    }
+  }
   const onOrder = async (call: Interaction) => {
     const order = ORDER_IDS.find((id) => id === call.data?.name)
     const mine = links().filter((link) => link.guild === call.guild_id)
@@ -465,13 +589,20 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
       : ((here.length === 1 ? here[0] : null) ?? (mine.length === 1 ? mine[0] : null))
     const alone = (text: Text) => answer(call, REPLY.say, { content: inOwn(text), flags: ONLY_YOU })
     if (!order) return alone(m`Diesen Befehl kennt Headland nicht mehr.`)
+    if (order === 'key') {
+      await answer(call, REPLY.later, { flags: ONLY_YOU })
+      return void (await settle(
+        call,
+        await redeem(call).catch((error: unknown) => ({ content: inOwn(m`Das hat nicht geklappt: ${inner(textOf(error))}`) })),
+      ))
+    }
     if (!link)
       return alone(
         mine.length > 0 ? m`Welchen Server meinst du? Wähl ihn beim Befehl unter **server** aus.` : m`Hier ist kein Server verbunden.`,
       )
     const { needs } = ORDERS[order]
     if (needs && !allowed(link, needs, call.member)) return alone(m`Dafür fehlt dir auf Discord die Rolle.`)
-    await answer(call, REPLY.later, order === 'command' ? { flags: ONLY_YOU } : undefined)
+    await answer(call, REPLY.later, order === 'command' || order === 'join' ? { flags: ONLY_YOU } : undefined)
     const result = await obey(call, link, order).catch((error: unknown) => ({
       content: inOwn(m`Das hat nicht geklappt: ${inner(textOf(error))}`),
     }))
@@ -489,6 +620,20 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
       const by = nameOf(call.member)
       const said = await reach(agent(by), 'POST', `servers/${server}/meeting/requests/${ref}`, { yes: act === 'yes' }).then(
         () => (act === 'yes' ? m`Angenommen von ${forDiscord(by)}` : m`Abgelehnt von ${forDiscord(by)}`),
+        (error: unknown) => textOf(error),
+      )
+      const [card = {}] = call.message?.embeds ?? []
+      return settle(call, { embeds: [{ ...card, footer: { text: inOwn(said).replace(/\\/g, '').slice(0, 200) } }], components: [] })
+    }
+    if (act === 'let' || act === 'hush') {
+      await answer(call, REPLY.laterHere)
+      const by = nameOf(call.member)
+      const work =
+        act === 'let'
+          ? reach<{ failed: { why: Text }[] }>(agent(by), 'POST', `servers/${server}/gate/guests`, { names: [ref], how: 'knock' })
+          : reach<{ failed?: { why: Text }[] }>(agent(by), 'PUT', `servers/${server}/gate/knocks`, { name: ref, quiet: true })
+      const said = await work.then(
+        ({ failed }) => failed?.[0]?.why ?? (act === 'let' ? m`Zugelassen von ${forDiscord(by)}` : m`Ausgeblendet von ${forDiscord(by)}`),
         (error: unknown) => textOf(error),
       )
       const [card = {}] = call.message?.embeds ?? []
@@ -584,6 +729,7 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
   return {
     pace,
     tick,
+    sweep,
     serve: (work: Reach) => void (reach = work),
     open: connect,
     info: (): DiscordInfo => ({
@@ -626,6 +772,8 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
       save()
       ordered.clear()
       boards.clear()
+      seats.clear()
+      db.writeSetting('discord-players', {})
       db.writeSetting('discord-orders', {})
       db.writeSetting('discord-boards', {})
       changed()
@@ -651,8 +799,9 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
     async unlink(server: string) {
       const link = linkOf(server)
       if (!link) throw missing(m`Diese Verbindung`)
-      stored!.links = links().filter((entry) => entry !== link)
+      stored!.links = links().filter((entry) => entry.server !== server)
       save()
+      keepSeats(server, [])
       const board = boards.get(server)
       boards.delete(server)
       db.writeSetting('discord-boards', Object.fromEntries(boards))
@@ -695,14 +844,20 @@ export function createDiscord({ config, db, fleet, live }: { config: Config; db:
                   button(`hl:yes:${server.id}:${ref}`, m`Annehmen`, STYLE.green),
                   button(`hl:no:${server.id}:${ref}`, m`Ablehnen`, STYLE.grey),
                 )
-              : steer && (event === 'crash' || event === 'stop')
-                ? row(button(`hl:start:${server.id}`, m`Starten`, STYLE.green))
-                : [],
+              : steer && event === 'knock' && ref
+                ? row(
+                    button(`hl:let:${server.id}:${ref}`, m`Zulassen`, STYLE.green),
+                    button(`hl:hush:${server.id}:${ref}`, m`Ausblenden`, STYLE.grey),
+                  )
+                : steer && (event === 'crash' || event === 'stop')
+                  ? row(button(`hl:start:${server.id}`, m`Starten`, STYLE.green))
+                  : [],
         },
       })
     },
     close() {
       clearInterval(timer)
+      clearInterval(rounds)
       if (soon) clearTimeout(soon)
       gateway?.close()
       rest?.close()

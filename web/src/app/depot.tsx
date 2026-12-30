@@ -1,5 +1,5 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { DepotInfo, DepotServer, Job, PanelSettings } from '@shared/types.ts'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { ago, count } from '../lib/format.ts'
@@ -34,7 +34,7 @@ function DepotForm({ depot, onDone }: { depot: DepotInfo | null; onDone: () => v
   const save = useSend(() => send('PUT', 'settings/depot', draft), ['settings'])
   const problems = fieldsOf(save.error)
   const kept = depot?.kind === draft.kind
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

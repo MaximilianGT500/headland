@@ -1,5 +1,5 @@
 import { MoreHorizontal, Plus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { RIGHT_IDS, type Right, type Role } from '@shared/rights.ts'
 import type { Level } from '@shared/types.ts'
 import { AdminOnly } from '../app/session.tsx'
@@ -26,7 +26,7 @@ function RoleForm({ role, onDone }: { role: Role | null; onDone: () => void }) {
     ['roles', 'users', 'admin'],
   )
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

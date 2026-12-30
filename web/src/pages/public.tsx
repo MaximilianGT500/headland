@@ -1,6 +1,6 @@
-import { useParams } from '@tanstack/react-router'
+import { Link, useParams } from '@tanstack/react-router'
 import { CalendarPlus, Download, ExternalLink } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { nextOf, type PackOffer, type PublicView } from '@shared/meeting.ts'
 import type { MapInfo } from '@shared/types.ts'
 import { Ambient } from '../app/ambient.tsx'
@@ -131,7 +131,7 @@ function Ask({ view }: { view: PublicView }) {
   const [done, setDone] = useState(false)
   const ask = useSend(() => send('POST', `public/${view.slug}/requests`, wish), [])
   const problems = fieldsOf(ask.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     ask.mutate(undefined, { onSuccess: () => setDone(true), onError: complainOutsideFields })
   }
@@ -296,8 +296,15 @@ function Body({ view }: { view: PublicView }) {
             {t`In Minecraft unter Mehrspieler auf „Server hinzufügen“ und die Adresse einfügen.`}
             {view.bedrock !== null && ` ${t`Bedrock: ${host}, Port ${String(view.bedrock)}.`}`}
             {view.voice && ` ${t`Mit dem Mod Simple Voice Chat redest du im Spiel mit allen in deiner Nähe.`}`}
-            {view.whitelist &&
-              ` ${view.requests ? t`Der Server hat eine Whitelist. Melde dich unten an.` : t`Der Server hat eine Whitelist.`}`}
+            {view.whitelist && (
+              <>
+                {' '}
+                {view.requests ? t`Der Server hat eine Whitelist. Melde dich unten an.` : t`Der Server hat eine Whitelist.`}{' '}
+                <Link to="/k" className="text-ink underline underline-offset-4 hover:text-soft">
+                  {t`Schlüssel einlösen`}
+                </Link>
+              </>
+            )}
           </p>
           {view.players && view.players.length > 0 && (
             <ul

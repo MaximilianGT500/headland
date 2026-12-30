@@ -2,6 +2,34 @@
 
 Alle wichtigen Änderungen an Headland stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.6.0 (2026-12-30)
+
+Freunde kommen mit einem Link auf die Whitelist, und wer zu lange nicht da war, fliegt von selbst wieder raus. Headland sagt dir Bescheid, wenn etwas passiert, und im Inventar siehst du Bilder statt Namen.
+
+### Neu
+
+- **Schlüssel für die Whitelist**: Wer deinen Link oder QR-Code öffnet und seinen Namen aus Minecraft eintippt, darf sofort mitspielen. Einmal oder für viele, für immer oder für ein Wochenende, auf Wunsch mit Kit und Rang zum ersten Besuch. [So geht es](docs/server.md#schlüssel)
+- **Rauswurf bei Inaktivität**: Nach Stunden, Tagen oder Wochen ohne Besuch fliegt jemand von der Liste. Zeiten, in denen der Server aus war, zählen nicht mit, Stammspieler bleiben auf Wunsch, und wer wiederkommt, ist ohne Nachfragen zurück. [Mehr dazu](docs/server.md#wer-zu-lange-nicht-da-ist)
+- **Vor der Tür**: Headland zeigt, wer beitreten wollte und nicht auf der Liste steht. Ein Klick lässt die Person rein
+- **Plätze, Spielzeit und Einladungen**: Eine Grenze mit Warteliste, eine Spielzeit am Tag, und Spieler holen mit `!einladen Emi` selbst Freunde dazu. Mit `!weg 14` hält sich jemand im Urlaub den Platz frei. [Mehr dazu](docs/server.md#plätze-spielzeit-und-einladungen)
+- **Offene Tür**: Für ein paar Stunden darf jeder rein, danach gilt die Liste von selbst wieder
+- **Glocke**: Neuigkeiten von allen Servern an einem Ort. Anfragen beantwortest du gleich dort, und einen abgestürzten Server startest du mit einem Klick wieder. [Mehr dazu](docs/betrieb.md#die-glocke)
+- **Mehr Meldungen**, auch für Handy, Discord und die anderen Kanäle: der erste Besuch, Leute vor der Tür, Ruckeln, gescheiterte Aufgaben, Updates, ausgefallene Rechner und Anmeldungen von einem neuen Gerät. Auf dem Handy gibt es **Nachts Ruhe**, und bei einzelnen Spielern sagt Headland Bescheid, wenn sie kommen
+- **Echte Bilder der Gegenstände** im Inventar, in Kits und überall sonst. Headland lädt das Spiel dafür einmal von Mojang und zeichnet sie auf deinem Rechner. Dazu Verzauberungen, Haltbarkeit und der Inhalt von Shulkerkisten. [Mehr dazu](docs/server.md#bilder-aus-minecraft)
+- **Wo liegt was?** Headland zählt alle Kisten, Fässer, Loren und Inventare und führt dich auf der Karte dorthin. [Mehr dazu](docs/server.md#wo-liegt-was)
+- **Gegenstände wegnehmen**, direkt aus dem Inventar von jemandem, der gerade spielt
+- **Selbst auf die Whitelist über Discord**: Wer die passende Rolle hat, tippt `/mitspielen`. Schlüssel gehen dort mit `/schlüssel`, und Leute vor der Tür lässt du mit einem Knopf rein. [So geht es](docs/verwaltung.md#discord)
+- **Vorschau für Links**: Verschickst du die öffentliche Seite oder einen Schlüssel, steht in Discord und WhatsApp dabei, welcher Server das ist und wie viele gerade spielen
+
+### Geändert
+
+- Die Whitelist hat bei jedem Server eine eigene Seite und steht nicht mehr unter **Spieler**
+- **Nach neuen Versionen sehen** gilt jetzt auch für Mods und Plugins. Headland fragt zweimal am Tag nach und meldet sich in der Glocke
+
+### Behoben
+
+- Spieler mit Bedrock lassen sich jetzt auf die Whitelist setzen, mit dem Punkt vor dem Namen
+
 ## 0.5.0 (2026-12-29)
 
 Deine Server kommen nach Discord, im Spiel gibt es Wettbewerbe mit Preisen, und Plugins stellst du in einem Formular ein statt in einer Textdatei.

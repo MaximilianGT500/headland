@@ -67,6 +67,7 @@ export function buildFrame() {
       if (!address) throw new Error(path)
       return address.startsWith('data:') ? unpacked(address) : new Uint8Array(await (await fetch(address)).arrayBuffer())
     },
+    link: (path) => `${location.href.split('#')[0]}#${path.slice(1)}`,
     save: () => notify(t`Das ist nur eine Demo`, t`Downloads gibt es erst in deiner eigenen Installation.`),
   })
   submitWithoutFormPermission()

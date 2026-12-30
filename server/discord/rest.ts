@@ -5,7 +5,17 @@ const HOME = 'https://discord.com/api/v10'
 const TRIES = 5
 const LONGEST_WAIT = 60
 
-export const CODE = { channel: 10003, message: 10008, webhook: 10015, crowded: 30007, answered: 40060, access: 50001, permission: 50013 }
+export const CODE = {
+  channel: 10003,
+  member: 10007,
+  user: 10013,
+  message: 10008,
+  webhook: 10015,
+  crowded: 30007,
+  answered: 40060,
+  access: 50001,
+  permission: 50013,
+}
 
 export class DiscordError extends Spoken {
   readonly status: number

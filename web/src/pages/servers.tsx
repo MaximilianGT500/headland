@@ -1,6 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { Megaphone, Play, Plus, Square } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { may } from '@shared/rights.ts'
 import type { PowerAction, Server } from '@shared/types.ts'
 import { isUp, PowerIcon } from '../app/power.tsx'
@@ -119,7 +119,7 @@ const COLUMNS: Column<Server>[] = [
 function SayAll({ open, onClose, ids }: { open: boolean; onClose: () => void; ids: string[] }) {
   const [text, setText] = useState('')
   const say = useSend(() => send<{ count: number }>('POST', 'say', { text, servers: ids }), [])
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     say.mutate(undefined, {
       onSuccess: ({ count }) => {

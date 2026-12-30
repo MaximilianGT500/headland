@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
+import { agentOf } from '../shared/agent.ts'
 import { isLanguage, m, type Language } from '../shared/speech.ts'
 import type { Look } from '../shared/look.ts'
 import { may, RIGHT_IDS, WHOLE, type Access, type Area, type Quota, type Right, type Role } from '../shared/rights.ts'
@@ -25,6 +26,8 @@ const COST = { N: 32768, r: 8, p: 1, maxmem: 96 * 1024 * 1024 }
 const DAY = 24 * 60 * 60 * 1000
 const SESSION_DAYS = 30
 const TRIES = 5
+const MOST_DEVICES = 30
+const devicesOf = (user: string) => `devices:${user}`
 
 interface UserRow {
   id: string
@@ -57,6 +60,14 @@ export interface Wish {
   quota: Quota | null
   password?: string | undefined
   servers: Grant[]
+}
+
+export interface SignIn {
+  user: string
+  name: string
+  ip: string
+  browser: string | null
+  system: string | null
 }
 
 export interface Who {
@@ -151,8 +162,11 @@ export function createAuth(db: Database) {
     if (entry && entry.until > Date.now())
       throw new Refusal(429, m`Zu viele Versuche. Probier es in ${Math.ceil((entry.until - Date.now()) / 1000)} Sekunden noch einmal.`)
   }
-  const fail = (place: string) => {
+  let onLogin: (login: SignIn) => void = () => undefined
+  let onSiege: (name: string, ip: string) => void = () => undefined
+  const fail = (place: string, name = '', ip = '') => {
     const count = (failures.get(place)?.count ?? 0) + 1
+    if (count === TRIES && name) onSiege(name, ip)
     failures.set(place, { count, until: count < TRIES ? 0 : Date.now() + Math.min(900, 2 ** (count - TRIES) * 15) * 1000 })
     if (failures.size > 10000) failures.clear()
   }
@@ -166,7 +180,7 @@ export function createAuth(db: Database) {
       if (row.blocked === 1) throw new Refusal(403, m`Dein Konto ist gesperrt. Frag eine Person aus der Verwaltung.`)
       return row
     }
-    fail(placeOf(name, ip))
+    fail(placeOf(name, ip), row?.name, ip)
     throw new Refusal(401, m`Name oder Passwort stimmt nicht`)
   }
 
@@ -185,6 +199,13 @@ export function createAuth(db: Database) {
       strong ? 1 : 0,
     )
     db.run('UPDATE users SET seen_at = ? WHERE id = ?', now, user)
+    const { browser, system } = agentOf(agent)
+    const mark = `${browser ?? ''}/${system ?? ''}`
+    const known = db.readSetting<string[]>(devicesOf(user))
+    if (!known?.includes(mark)) {
+      db.writeSetting(devicesOf(user), [mark, ...(known ?? [])].slice(0, MOST_DEVICES))
+      if (known) onLogin({ user, name: rowOf(user)!.name, ip, browser, system })
+    }
     return secret
   }
 
@@ -271,6 +292,10 @@ export function createAuth(db: Database) {
 
   return {
     setupCode: () => setupCode,
+    watch(login: typeof onLogin, siege: typeof onSiege) {
+      onLogin = login
+      onSiege = siege
+    },
     guard,
     fail,
     enter(id: string, ip: string, agent: string, strong: boolean) {
@@ -665,6 +690,7 @@ export function createAuth(db: Database) {
       checkTarget(by, row)
       if (row.admin === 1 && admins() === 1) throw new Refusal(409, m`Eine Person muss Administrator bleiben`)
       db.run('DELETE FROM users WHERE id = ?', id)
+      db.run('DELETE FROM settings WHERE key = ?', devicesOf(id))
     },
 
     keys: (user: string): Key[] =>

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import type { GenerateInfo, Generating, Realm, ServerDetail } from '@shared/types.ts'
@@ -99,7 +99,7 @@ export function GenerateSection({ server }: { server: ServerDetail }) {
       </p>
       <Loaded query={info}>
         {({ installed, needs }) => {
-          const submit = (event: FormEvent) => {
+          const submit = (event: SubmitEvent) => {
             event.preventDefault()
             if (needs === 'restart' && server.online.length > 0) setAsking(true)
             else void run()

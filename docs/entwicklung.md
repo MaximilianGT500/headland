@@ -68,6 +68,7 @@ Der Server läuft direkt aus den TypeScript-Dateien, Node.js entfernt die Typen 
 - **Konsole und Messwerte** kommen über eine WebSocket-Leitung je Browser. `server/live.ts` verteilt sie, jede Seite bestellt nur, was sie zeigt.
 - **Rechenarbeit** wie Karten zeichnen, Welten durchsuchen und Backups packen läuft in Worker-Threads (`server/pool.ts`), damit die Oberfläche flüssig bleibt.
 - **Backups** zerlegt `server/backups.ts` in Blöcke und legt gleiche nur einmal ab.
+- **Bilder der Gegenstände** zeichnet `server/pictures` aus den Modellen und Texturen im Client von Mojang, den Headland nach `data/cache/bilder` lädt. Die Texturen gehören Mojang und nie ins Repository. In der Demo, in Tests und auf Bildern für die Anleitung stehen deshalb eigene Zeichnungen aus `server/demo/art.ts`.
 - **Der Java-Agent** liest die Dauer jedes Ticks aus, ohne den Server zu verändern. `agent/messen.jar` liegt fertig im Repository. Nach einer Änderung baust du sie mit `sh agent/build.sh` neu, dafür brauchst du ein JDK.
 - **Nodes** sind dieselbe Anwendung ohne Oberfläche. Der Hauptrechner reicht Anfragen an sie weiter (`server/nodes.ts` und `server/nodeapi.ts`).
 

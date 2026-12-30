@@ -5,6 +5,7 @@ import { t } from '../lib/i18n.ts'
 import { useNames, type Names } from '../lib/names.ts'
 import { Button, Input } from '../ui/controls.tsx'
 import { Combo } from '../ui/combo.tsx'
+import { Thing } from './things.tsx'
 
 export const FRESH_GIFT: Gift = { item: 'diamond', count: 1, name: '', charms: [] }
 
@@ -18,6 +19,21 @@ export const withOwn = (options: { value: string; label: string }[], value: stri
 
 export const summaryOf = (gifts: Gift[], nameOf: Names['nameOf']) =>
   gifts.map(({ count, item, name }) => `${count} ${name || nameOf('item', item)}`).join(', ')
+
+export function GiftRow({ server, gifts, nameOf }: { server: string; gifts: Gift[]; nameOf: Names['nameOf'] }) {
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-soft">
+      {gifts.map((gift, index) => (
+        <li key={index} className="flex items-center gap-1.5">
+          <Thing server={server} item={{ id: gift.item, enchanted: gift.charms.length > 0 }} size={20} />
+          <span>
+            <span className="num">{gift.count}</span> {gift.name || nameOf('item', gift.item)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 function Charms({
   charms,
@@ -97,6 +113,7 @@ export function GiftList({
                   options={withOwn(items, gift.item, (id) => nameOf('item', id))}
                   onChange={(item) => set(index, { item })}
                   placeholder={t`Gegenstand`}
+                  picture={(id) => <Thing server={server} item={{ id }} size={20} />}
                   invalid={Boolean(problem)}
                   className="min-w-40 flex-1 max-sm:min-w-3/4"
                 />

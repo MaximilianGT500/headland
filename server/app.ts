@@ -10,6 +10,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
 import { BRAND_FILES, type Brand } from '../shared/look.ts'
+import type { KeyView } from '../shared/gate.ts'
 import type { PublicView } from '../shared/meeting.ts'
 import { may, WHOLE, type Access, type Quota } from '../shared/rights.ts'
 import { SOFTWARE, SOFTWARE_INFO, type Software } from '../shared/software.ts'
@@ -37,12 +38,13 @@ import {
 import { createTalks } from './ai/talks.ts'
 import { SCRIPTS } from './parcel.ts'
 import { isStaff, type Who } from './auth.ts'
-import { readUpTo } from './brand.ts'
+import { readUpTo, type Sign } from './brand.ts'
 import { findChecks } from './checks.ts'
 import { missing, Refusal } from './errors.ts'
 import { badge, metrics } from './figures.ts'
 import * as input from './input.ts'
 import { answerError, createKit, type Ctx, type Env, failure, type Note, QUIET } from './kit.ts'
+import type { Fresh } from './news.ts'
 import type { Panel } from './panel.ts'
 import { ACTS, serverRoutes } from './serverapi.ts'
 import { createShell, spokenIn } from './shell.ts'
@@ -63,6 +65,10 @@ const SAFE = {
 const AUTO = 'auto'
 const HOUR = 3_600_000
 const MOST_WISHES = 5
+const MOST_MISSES = 10
+const MOST_ENTRIES = 30
+const EVERYONE = '*'
+const LOOKERS = /bot|whatsapp|facebookexternalhit|telegram|slack|signal|preview|embed/i
 const GUEST: Who = {
   id: 'gast',
   name: 'Gast',
@@ -96,7 +102,7 @@ export function createApp(panel: Panel, webRoot: string) {
   }
   const nameOf = (server: string) => servers.units.get(server)?.stored.name ?? nodes.nameOf(server)
   const kit = createKit(panel, audit)
-  const { beforeOf, body, idOf, ipOf, need, needAdmin, needPerson, needRight, note, picture, started } = kit
+  const { beforeOf, body, drawing, idOf, ipOf, need, needAdmin, needPerson, needRight, note, picture, started } = kit
 
   const signedIn = (c: Context, secret: string) =>
     setCookie(c, COOKIE, secret, {
@@ -347,14 +353,18 @@ export function createApp(panel: Panel, webRoot: string) {
     answer.headers.set('cache-control', `public, max-age=${seconds}`)
     return answer
   }
-  const wishes = new Map<string, number[]>()
-  const slowDown = (ip: string) => {
-    const now = Date.now()
-    const recent = (wishes.get(ip) ?? []).filter((at) => at > now - HOUR)
-    if (recent.length >= MOST_WISHES) throw new Refusal(429, m`Das waren viele Anfragen. Versuch es in einer Stunde noch einmal.`)
-    wishes.set(ip, [...recent, now])
-    if (wishes.size > 5000) for (const [key, times] of wishes) if (times.every((at) => at < now - HOUR)) wishes.delete(key)
+  const hourly = (most: number) => {
+    const known = new Map<string, number[]>()
+    return (ip: string) => {
+      const now = Date.now()
+      const recent = (known.get(ip) ?? []).filter((at) => at > now - HOUR)
+      if (recent.length >= most) throw new Refusal(429, m`Das waren viele Anfragen. Versuch es in einer Stunde noch einmal.`)
+      known.set(ip, [...recent, now])
+      if (known.size > 5000) for (const [key, times] of known) if (times.every((at) => at < now - HOUR)) known.delete(key)
+    }
   }
+  const slowDown = hourly(MOST_WISHES)
+  const inTurn = hourly(MOST_ENTRIES)
   api.get('/public/:slug', async (c) => {
     const server = await openServer(c.req.param('slug'))
     const answer = await passOn(await asGuest('GET', `servers/${server.id}/public`), 10)
@@ -386,6 +396,25 @@ export function createApp(panel: Panel, webRoot: string) {
     return passOn(await asGuest('POST', `servers/${server.id}/public/requests`, wish), 0)
   })
 
+  const misses = new Map<string, number[]>()
+  const missesOf = (ip: string) => (misses.get(ip) ?? []).filter((at) => at > Date.now() - HOUR)
+  const guessing = async <T>(ip: string, work: () => Promise<T>): Promise<T> => {
+    if (missesOf(ip).length >= MOST_MISSES || missesOf(EVERYONE).length >= MOST_MISSES * 50)
+      throw new Refusal(429, m`Das waren viele falsche Schlüssel. Versuch es in einer Stunde noch einmal.`)
+    return work().catch((error: unknown) => {
+      if (error instanceof Refusal && error.status === 404 && error.fields?.code)
+        for (const key of [ip, EVERYONE]) misses.set(key, [...missesOf(key), Date.now()])
+      if (misses.size > 5000) for (const key of misses.keys()) if (missesOf(key).length === 0) misses.delete(key)
+      throw error
+    })
+  }
+  api.get('/doors/:code', async (c) => c.json(await guessing(ipOf(c), () => panel.gateKeys.view(c.req.param('code')))))
+  api.post('/doors/:code', async (c) => {
+    const { name, agreed } = await body(c, input.keyUseInput)
+    inTurn(ipOf(c))
+    return c.json(await guessing(ipOf(c), () => panel.gateKeys.use(c.req.param('code'), name, agreed, 'web')))
+  })
+
   api.use('*', needUser)
   api.get('/account/push', needPerson, (c) => c.json({ key: panel.pushes.key(), devices: panel.pushes.list(c.get('who').id) }))
   api.post('/account/push', needPerson, async (c) => {
@@ -402,6 +431,15 @@ export function createApp(panel: Panel, webRoot: string) {
   })
   api.delete('/account/push/:device', needPerson, (c) => {
     panel.pushes.remove(c.get('who').id, c.req.param('device'))
+    return c.json({ ok: true })
+  })
+  api.get('/account/bell', needPerson, (c) => c.json(panel.news.bell(c.get('who'), beforeOf(c))))
+  api.put('/account/bell', needPerson, async (c) => {
+    panel.news.choose(c.get('who'), await body(c, input.bellInput))
+    return c.json({ ok: true })
+  })
+  api.post('/account/bell/seen', needPerson, (c) => {
+    panel.news.seen(c.get('who'))
     return c.json({ ok: true })
   })
   api.get('/metrics', needAdmin, async (c) =>
@@ -450,6 +488,7 @@ export function createApp(panel: Panel, webRoot: string) {
   })
   panel.onClose(talks.close)
   panel.discord?.serve(reach)
+  panel.gateKeys.serve(reach)
 
   api.get(
     '/live',
@@ -458,6 +497,7 @@ export function createApp(panel: Panel, webRoot: string) {
       const mayHear = (channel: string) => {
         const [kind, rest] = channel.split(':')
         if (kind === 'jobs' || kind === 'changed') return true
+        if (kind === 'news' || kind === 'bell') return !who.key
         if (kind === 'ai') return talks.owns(who, rest ?? '')
         const access = rest ? auth.accessOf(who, rest) : null
         return (
@@ -468,6 +508,8 @@ export function createApp(panel: Panel, webRoot: string) {
         )
       }
       const sees = (channel: string, item: unknown) => {
+        if (channel === 'bell') return item === who.id
+        if (channel === 'news') return panel.news.shows(who, item as Fresh)
         const server = channel === 'jobs' ? (item as Job).server : /^servers\/([a-z0-9]{8})/.exec(item as string)?.[1]
         if (!server) return channel !== 'jobs' || who.admin
         const access = auth.accessOf(who, server)
@@ -686,6 +728,15 @@ export function createApp(panel: Panel, webRoot: string) {
     picture(c, await market.icon(c.req.param('source') === 'curseforge' ? 'curseforge' : 'modrinth', c.req.param('project')), 86400),
   )
   api.get('/skins/:uuid', async (c) => picture(c, await panel.players.skin(c.req.param('uuid')), 3600))
+  api.get('/pictures', async (c) => c.json(await panel.pictures.state()))
+  api.put('/pictures', needRight('settings'), async (c) => {
+    const { on } = await body(c, input.switchInput)
+    await panel.pictures.turn(on)
+    nodes.pushAll()
+    note(c, on ? m`Bilder aus Minecraft eingeschaltet` : m`Bilder aus Minecraft ausgeschaltet`)
+    return c.json({ ok: true })
+  })
+  api.get('/pictures/:stamp/:name{.+\\.png}', (c) => drawing(c, null, 'minecraft'))
 
   api.use('/account/*', needPerson)
   api.put('/account/password', async (c) => {
@@ -852,7 +903,9 @@ export function createApp(panel: Panel, webRoot: string) {
   api.delete('/users/:user', (c) => {
     const name = calledBy(c)
     if (personOf(c) === c.get('who').id) throw new Refusal(409, m`Dein eigenes Konto kannst du nicht löschen`)
-    auth.remove(personOf(c), c.get('who'))
+    const gone = personOf(c)
+    auth.remove(gone, c.get('who'))
+    panel.news.forget(gone)
     panel.dismiss(personOf(c))
     note(c, m`Person gelöscht`, name)
     return c.json({ ok: true })
@@ -1277,6 +1330,51 @@ export function createApp(panel: Panel, webRoot: string) {
     talks.drop(c.get('who'), c.req.param('talk')!)
     return c.json({ ok: true })
   })
+  const mayKeys = (who: Who, wish: { servers: string[]; commands: string }) => {
+    for (const server of wish.servers) {
+      const access = auth.accessOf(who, server)
+      if (!access || nameOf(server) === null) throw missing(m`Den Server`)
+      if (!may(access, 'players') || (wish.commands && !may(access, 'console'))) throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    }
+  }
+  const keyOf = (c: Ctx) => {
+    const key = panel.gateKeys.find(c.req.param('key')!)
+    if (!key.servers.includes(idOf(c))) throw missing(m`Diesen Schlüssel`)
+    mayKeys(c.get('who'), { servers: key.servers.filter((server) => nameOf(server) !== null), commands: '' })
+    return key
+  }
+  api.get('/servers/:id/keys', need('players'), (c) => {
+    const console = may(auth.accessOf(c.get('who'), idOf(c))!, 'console')
+    return c.json(panel.gateKeys.list(idOf(c)).map((key) => (console ? key : { ...key, commands: '' })))
+  })
+  api.post('/servers/:id/keys', need('players'), async (c) => {
+    const { count, ...wish } = await body(c, input.newKeyInput)
+    mayKeys(c.get('who'), wish)
+    const keys = panel.gateKeys.add(wish, count, c.get('who').name)
+    note(c, m`Schlüssel angelegt`, m`${wish.title}`, idOf(c))
+    return c.json(keys, 201)
+  })
+  api.put('/servers/:id/keys/:key', need('players'), async (c) => {
+    const { id } = keyOf(c)
+    const wish = await body(c, input.gateKeyInput)
+    mayKeys(c.get('who'), wish)
+    panel.gateKeys.change(id, wish)
+    note(c, m`Schlüssel geändert`, m`${wish.title}`, idOf(c))
+    return c.json({ ok: true })
+  })
+  api.put('/servers/:id/keys/:key/on', need('players'), async (c) => {
+    const { id, title } = keyOf(c)
+    const { on } = await body(c, input.switchInput)
+    panel.gateKeys.turn(id, !on)
+    note(c, on ? m`Schlüssel eingeschaltet` : m`Schlüssel ausgeschaltet`, m`${title}`, idOf(c))
+    return c.json({ ok: true })
+  })
+  api.delete('/servers/:id/keys/:key', need('players'), (c) => {
+    const { id, title } = keyOf(c)
+    panel.gateKeys.remove(id)
+    note(c, m`Schlüssel gelöscht`, m`${title}`, idOf(c))
+    return c.json({ ok: true })
+  })
   api.post('/servers/:id/move', need(), needRight('nodes'), async (c) => {
     const { node } = await body(c, input.moveServerInput)
     const from = nodes.holder(idOf(c))
@@ -1337,6 +1435,31 @@ export function createApp(panel: Panel, webRoot: string) {
     note(c, m`Netzwerk geändert`, '', id)
     return c.json({ ok: true })
   })
+  const settles = (
+    event: 'request' | 'knock',
+    refsOf: (c: Ctx, sent: { yes?: unknown; names?: unknown }) => [ref: string, yes: boolean][],
+  ) => {
+    const watch: MiddlewareHandler<Env> = async (c, next) => {
+      const sent =
+        c.req.method === 'POST'
+          ? ((await c.req.raw
+              .clone()
+              .json()
+              .catch(() => null)) as { yes?: unknown; names?: unknown } | null)
+          : null
+      await next()
+      if (sent && c.res.ok) for (const [ref, yes] of refsOf(c, sent)) panel.news.settle(event, idOf(c), ref, yes ? 'yes' : 'no')
+    }
+    return watch
+  }
+  api.use(
+    '/servers/:id/meeting/requests/:request',
+    settles('request', (c, { yes }) => [[c.req.param('request')!, yes === true]]),
+  )
+  api.use(
+    '/servers/:id/gate/guests',
+    settles('knock', (_c, { names }) => (Array.isArray(names) ? names.map((name) => [String(name), true]) : [])),
+  )
   api.use('/servers/:id/*', async (c, next) => {
     const id = c.req.param('id')
     const link = nodes.holder(id)
@@ -1390,6 +1513,44 @@ export function createApp(panel: Panel, webRoot: string) {
     return app
   }
 
+  const signFor = async (c: Context): Promise<Sign | null> => {
+    const [, kind, rest = ''] = /^\/([sk])\/([^/]+)$/.exec(c.req.path) ?? []
+    if (!kind || !LOOKERS.test(c.req.header('user-agent') ?? '')) return null
+    const ask = async (path: string) => api.request(path, { headers: { 'x-forwarded-for': c.req.header('x-forwarded-for') ?? '' } }, c.env)
+    const read = async <T>(path: string) => {
+      const answer = await ask(path)
+      return answer.ok ? ((await answer.json()) as T) : null
+    }
+    const origin = originOf(c)
+    const url = `${origin}${c.req.path}`
+    if (kind === 'k') {
+      const view = await read<KeyView>(`/doors/${rest}`)
+      const names = view?.doors.map(({ name }) => name).join(', ')
+      return (
+        view && {
+          title: inOwn(m`Einladung auf ${names ?? ''}`),
+          text: inOwn(m`${view.by} lädt dich ein. Öffne den Link, tipp deinen Namen aus Minecraft ein und spiel mit.`),
+          image: `${origin}/icon-180.png`,
+          url,
+        }
+      )
+    }
+    const view = await read<PublicView>(`/public/${rest}`)
+    if (!view) return null
+    const icon = await ask(`/public/${rest}/icon`)
+    const { address, name, online, slots, software, state } = view
+    return {
+      title: name,
+      text: inOwn(
+        state === 'running'
+          ? m`${software}, gerade ${online} von ${slots} online. Adresse: ${address}`
+          : m`${software}. Adresse: ${address}`,
+      ),
+      image: icon.status === 200 ? `${origin}/api/public/${rest}/icon` : `${origin}/icon-180.png`,
+      url,
+    }
+  }
+
   let shell: ReturnType<typeof createShell> | null = null
   const page = async (c: Context) => {
     shell ??= createShell(webRoot)
@@ -1403,7 +1564,7 @@ export function createApp(panel: Panel, webRoot: string) {
     }
     const language = me?.language ?? spokenIn(c.req.header('accept-language') ?? '') ?? session.language
     const html = await shell(c.req.path, language, session, me && !me.owes ? ask : null)
-    return c.html(panel.brand.dress(html, c.req.query('schlicht') !== undefined), 200, { 'cache-control': 'no-store' })
+    return c.html(panel.brand.dress(html, c.req.query('schlicht') !== undefined, await signFor(c)), 200, { 'cache-control': 'no-store' })
   }
   app.use('/assets/*', async (c, next) => {
     await next()

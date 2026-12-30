@@ -3,7 +3,6 @@ import type { Database } from './db.ts'
 import type { Web } from './web.ts'
 
 const LATEST = 'https://api.github.com/repos/MaximilianGT500/headland/releases/latest'
-const HALF_DAY = 12 * 60 * 60 * 1000
 
 interface Known {
   version: string
@@ -19,6 +18,8 @@ export function isNewer(version: string, than: string): boolean {
   return at >= 0 && one[at]! > other[at]!
 }
 
+export type Releases = ReturnType<typeof createReleases>
+
 export function createReleases({ config, db, web }: { config: Config; db: Database; web: Web }) {
   const wanted = () => (db.readSetting<boolean>('news') ?? true) && !config.demo && !config.nodeKey
   const look = async () => {
@@ -28,8 +29,6 @@ export function createReleases({ config, db, web }: { config: Config; db: Databa
     })
     if (partsOf(tag) && page.startsWith('https://github.com/')) db.writeSetting('latest', { version: tag.replace(/^v/, ''), page })
   }
-  const timer = setInterval(() => void look().catch(() => undefined), HALF_DAY)
-  timer.unref()
   return {
     wanted,
     look,
@@ -37,6 +36,5 @@ export function createReleases({ config, db, web }: { config: Config; db: Databa
       const known = wanted() ? db.readSetting<Known>('latest') : null
       return known && isNewer(known.version, config.version) ? known : null
     },
-    close: () => clearInterval(timer),
   }
 }

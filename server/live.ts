@@ -2,7 +2,7 @@ import type { WebSocketLike } from '@hono/node-server'
 
 const FLUSH = 40
 const FULL = 4 * 1024 * 1024
-const PERSONAL = new Set(['jobs', 'changed'])
+const PERSONAL = new Set(['jobs', 'changed', 'news', 'bell'])
 
 export interface Guest {
   user: string

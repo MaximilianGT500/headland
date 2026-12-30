@@ -382,6 +382,13 @@ export function createFakeDiscord() {
         orders.set(three, body as Json[])
         return json(body)
       }
+      if (area === 'guilds' && two === 'members' && three) {
+        const guild = guilds.find(({ id }) => id === one)
+        if (!guild) return refuse(404, 10004, 'Unknown Guild')
+        if (method !== 'GET') return refuse(405, 0, '405: Method Not Allowed')
+        const member = guild.members.find(({ user }) => user.id === three)
+        return member ? json(member) : refuse(404, 10007, 'Unknown Member')
+      }
       if (area === 'channels') {
         const guild = guilds.find(({ channels }) => channels.some(({ id }) => id === one))
         const channel = guild?.channels.find(({ id }) => id === one)

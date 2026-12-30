@@ -1,6 +1,6 @@
 import { MoreHorizontal, Plus } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Template } from '@shared/types.ts'
 import { Only } from '../app/session.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
@@ -25,7 +25,7 @@ function TemplateForm({ template, onDone }: { template: Template; onDone: () => 
   const [newest, setNewest] = useState(template.version === null)
   const save = useSend(() => send('PUT', `templates/${template.id}`, { name, text, newest }), ['templates'])
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

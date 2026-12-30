@@ -347,11 +347,11 @@ test('Discord erreicht auch Server auf einem Node', async () => {
       ),
     'die Zeile im Spiel',
   )
-  await main.visitor().post('public/fern/requests', { name: 'Lotte', text: '' })
-  const card = await until(() => discord.in(channel).find(({ body }) => JSON.stringify(body).includes('Lotte')), 'die Anfrage')
+  await main.visitor().post('public/fern/requests', { name: 'Lea', text: '' })
+  const card = await until(() => discord.in(channel).find(({ body }) => JSON.stringify(body).includes('Lea')), 'die Anfrage')
   await discord.click(guild, emily, card, 'Annehmen')
   const { requests } = await main.emi.get<Meeting>(`servers/${far}/meeting`)
-  assert.deepEqual([requests[0]!.name, requests[0]!.state, requests[0]!.by], ['Lotte', 'yes', 'Emily (Discord)'])
+  assert.deepEqual([requests[0]!.name, requests[0]!.state, requests[0]!.by], ['Lea', 'yes', 'Emily (Discord)'])
   await main.emi.call('DELETE', `servers/${far}/meeting/requests/${requests[0]!.id}`)
   await main.emi.call('DELETE', 'discord')
 })

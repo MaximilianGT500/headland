@@ -41,6 +41,7 @@ import { detailOf, keyOf, recording, replyOf, serverOf } from './data.ts'
 import { CONTESTS } from './contests.ts'
 import { DISCORD } from './discord.ts'
 import { FILES } from './files.ts'
+import { admit, expel, GATE, keysOf, showBell, showGate, showKey } from './gate.ts'
 import { MASTER, note, showMap, showPage, words } from './master.ts'
 import { VOICE } from './voice.ts'
 import { changed, echo, generate, happen, isUp, letBack, patch, print, sendAway, start, steer, stop, work } from './wire.ts'
@@ -85,6 +86,10 @@ function read(path: string, query: URLSearchParams): unknown {
   if (table) return table.map(([at, cpu, used, tick, players]) => ({ at, cpu, used: used! * MB, tick, players }))
   const [area, id, part] = path.split('/')
   if (path === 'market') return market(query)
+  if (path === 'account/bell') return showBell(Number(query.get('before') ?? 0) > 0)
+  if (area === 'doors') return showKey(id!)
+  if (area === 'servers' && part === 'keys') return keysOf(id!)
+  if (area === 'servers' && path.endsWith('/gate')) return showGate(id!)
   if (area === 'servers' && part === 'logs') return searchLogs(id!, query)
   if (query.has('before')) return []
   if (area === 'public') return part === 'map' ? showMap(id!) : showPage(id!)
@@ -122,11 +127,12 @@ function power(id: string, { action }: { action: PowerAction }) {
 }
 
 function act(id: string, { action, name, reason, until }: { action: PlayerAction; name: string; reason: string; until?: number | null }) {
+  if (action === 'allow') return void admit(id, name, { how: 'panel', by: me() })
+  if (action === 'disallow') return void expel(id, (guest) => guest.name === name)
   const { players } = replyOf<PlayersState>(`servers/${id}/players`)
   const player = players.find((entry) => entry.name === name)
   if (!player) throw new Refused(400, NOTE)
   if (action === 'op' || action === 'deop') player.op = action === 'op'
-  else if (action === 'allow' || action === 'disallow') player.whitelisted = action === 'allow'
   else if (action === 'unban') {
     player.banned = null
     letBack(id, name)
@@ -300,14 +306,12 @@ const WRITES: Record<string, Work> = {
   ...CONTESTS,
   ...DISCORD,
   ...FILES,
+  ...GATE,
   ...VOICE,
   'PUT account/language': ({ language }: { language: Language }) => remember(language),
   'POST servers/*/power': (input: { action: PowerAction }, id) => power(id!, input),
   'POST servers/*/command': (input: { text: string }, id) => command(id!, input),
   'POST servers/*/players': (input: { action: PlayerAction; name: string; reason: string; until?: number | null }, id) => act(id!, input),
-  'PUT servers/*/whitelist': ({ on }: { on: boolean }, id) => {
-    replyOf<PlayersState>(`servers/${id}/players`).whitelist = on
-  },
   'PUT servers/*': (input: ServerSettings, id) => saveSettings(id!, input),
   'POST servers/*/backups': (input: { note: string }, id) => makeBackup(id!, input),
   'POST servers/*/backups/*/check': (_: unknown, id, backup) => checkBackup(id!, backup!),

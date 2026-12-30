@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { PanelSettings, SecondRule, Sftp } from '@shared/types.ts'
 import { LANGUAGE_OPTIONS } from '../app/language.tsx'
 import { Only, useMe } from '../app/session.tsx'
 import { useSftpSwitch } from '../app/sftp.tsx'
+import { usePictures } from '../app/things.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { say, t } from '../lib/i18n.ts'
 import { Button, CopyButton, Input, SecretInput, Select, Switch } from '../ui/controls.tsx'
@@ -46,6 +47,36 @@ function Address({ path, open = false }: { path: string; open?: boolean }) {
   )
 }
 
+function Pictures() {
+  const pictures = usePictures()
+  const turn = useSend((on: boolean) => send('PUT', 'pictures', { on }), ['pictures'])
+  if (!pictures) return null
+  const { busy, on, problem, version } = pictures
+  return (
+    <Section title={t`Bilder aus Minecraft`}>
+      <Setting
+        title={t`Echte Bilder der Gegenstände`}
+        hint={
+          <>
+            {t`Headland lädt dafür einmal das Spiel von Mojang und zeichnet die Bilder daraus auf diesem Rechner, zum Beispiel für Inventare und Kits.`}{' '}
+            {on && (busy ? t`Wird gerade geholt.` : version ? t`Zurzeit aus Version ${version}.` : t`Bis dahin stehen dort nur die Namen.`)}
+          </>
+        }
+        error={(on && !busy && say(problem)) || undefined}
+      >
+        {(id) => (
+          <Switch
+            id={id}
+            label={t`Echte Bilder der Gegenstände`}
+            checked={on}
+            onChange={(next) => turn.mutate(next, { onError: complain })}
+          />
+        )}
+      </Setting>
+    </Section>
+  )
+}
+
 const SECOND: { value: SecondRule; label: string }[] = [
   { value: 'none', label: t`Freiwillig` },
   { value: 'staff', label: t`Pflicht in der Verwaltung` },
@@ -64,7 +95,7 @@ function GeneralForm({ settings }: { settings: PanelSettings }) {
     ['settings', 'host', 'market', 'admin'],
   )
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {
@@ -133,7 +164,7 @@ function GeneralForm({ settings }: { settings: PanelSettings }) {
         </Setting>
         <Setting
           title={t`Nach neuen Versionen sehen`}
-          hint={t`Fragt zweimal am Tag bei GitHub nach und sagt es dir in der Verwaltung. Installiert wird nichts von selbst.`}
+          hint={t`Fragt zweimal am Tag bei GitHub, Modrinth und CurseForge nach und meldet sich in der Glocke, wenn es Neues von Headland, deinen Mods oder Plugins gibt. Installiert wird nichts von selbst.`}
         >
           {(id) => <Switch id={id} label={t`Nach neuen Versionen sehen`} checked={news} onChange={setNews} />}
         </Setting>
@@ -155,6 +186,7 @@ function Settings() {
         {(data) => (
           <>
             <GeneralForm settings={data} />
+            <Pictures />
             <Outside sftp={data.sftp} />
           </>
         )}

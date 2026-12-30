@@ -135,13 +135,15 @@ Ein eigener Bot verbindet deine Server mit eurem Discord. Der Chat läuft in bei
 Für jeden verbundenen Server bestimmst du:
 
 - **Chat in beide Richtungen.** Im Kanal schreibt der Bot mit Namen und Kopf des Spielers, im Spiel stehen `[Discord]` und der Name von dort davor.
-- **Meldungen**, zum Beispiel Beitritte, Tode, Fortschritte, Abstürze, Termine und Anfragen zum Mitspielen.
+- **Meldungen**, zum Beispiel Beitritte, Tode, Fortschritte, Abstürze, Termine und Anfragen zum Mitspielen. Unter Anfragen und bei Leuten, die [vor der Tür](server.md#whitelist) stehen, sind Knöpfe zum Annehmen.
 - **Statusnachricht:** Eine Nachricht, die Headland immer aktuell hält: ob der Server läuft, wer spielt, die Adresse und der nächste Termin.
 - **Rollen**, die starten, stoppen und Anfragen annehmen dürfen, und Rollen für die Konsole. Ohne Auswahl darf es niemand.
+- **Rollen, die sich selbst auf die Whitelist setzen.** Wer eine davon hat, tippt `/mitspielen` und den Namen aus Minecraft. Verliert jemand die Rolle oder verlässt den Discord-Server, nimmt Headland den Eintrag nach spätestens einer Stunde zurück. Jede Person hat so einen Platz. Trägt sie später einen anderen Namen ein, fällt der alte weg.
 
 | Befehl                                        | Für wen                            |
 | --------------------------------------------- | ---------------------------------- |
-| `/status`, `/termine`                         | Alle im Kanal                      |
+| `/status`, `/termine`, `/schlüssel`           | Alle im Kanal                      |
+| `/mitspielen`                                 | Rollen, die sich eintragen dürfen  |
 | `/start`, `/stopp`, `/neustart`, `/whitelist` | Rollen, die steuern dürfen         |
 | `/befehl`                                     | Rollen mit Zugriff auf die Konsole |
 

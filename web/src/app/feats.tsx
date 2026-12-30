@@ -10,6 +10,7 @@ import { Select, Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Empty, Loaded, Section } from '../ui/layout.tsx'
 import { Face, Meter } from '../ui/marks.tsx'
+import { Thing } from './things.tsx'
 
 const TABS: Record<string, string> = {
   story: t`Geschichte`,
@@ -25,7 +26,7 @@ const plain = (id: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function List({ feats, words }: { feats: Feats; words: Words | null }) {
+function List({ server, feats, words }: { server: string; feats: Feats; words: Words | null }) {
   const [search, setFilters] = useFilters()
   const player = feats.people.find(({ uuid }) => uuid === search.player)
   const names = useMemo(() => new Map(feats.people.map(({ uuid, name }) => [uuid, name])), [feats.people])
@@ -69,6 +70,7 @@ function List({ feats, words }: { feats: Feats; words: Words | null }) {
             id,
             name: words?.advancement[id]?.[0] ?? plain(id),
             text: words?.advancement[id]?.[1] ?? '',
+            picture: words?.advancement[id]?.[2] ?? '',
             found: feats.reached[id],
           }))
           .sort((a, b) => (b.found?.count ?? 0) - (a.found?.count ?? 0) || a.name.localeCompare(b.name))
@@ -76,9 +78,12 @@ function List({ feats, words }: { feats: Feats; words: Words | null }) {
         return (
           <Section key={tab} title={title} note={player ? t`${rows.length} offen` : undefined}>
             <ul className="grid gap-x-12 border-t border-line lg:grid-cols-2">
-              {rows.map(({ id, name, text, found }) => (
+              {rows.map(({ id, name, text, picture, found }) => (
                 <li key={id} className="flex items-center gap-4 border-b border-line py-2.5 text-sm">
                   <Check size={14} aria-hidden="true" className={cx('shrink-0', found ? 'text-good' : 'text-edge')} />
+                  {picture && (
+                    <Thing server={server} item={{ id: picture }} size={28} className={found ? undefined : 'opacity-40 grayscale'} />
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className={cx('block truncate font-medium', !found && 'text-soft')}>{name}</span>
                     {text && <span className="block text-xs text-faint">{text}</span>}
@@ -121,7 +126,7 @@ export function FeatsList({ server }: { server: ServerDetail }) {
             {t`Minecraft schreibt sie beim Speichern der Welt auf. Nach der ersten Runde steht hier etwas.`}
           </Empty>
         ) : (
-          <List feats={data} words={words} />
+          <List server={server.id} feats={data} words={words} />
         )
       }
     </Loaded>

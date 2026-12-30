@@ -36,6 +36,7 @@
   --color-good: #12a37f;
   --color-wait: #f5a524;
   --color-fail: #ff5147;
+  --color-glint: #9a5cff;
 
   --color-mc-0: #000000;
   --color-mc-1: #0000aa;
@@ -478,6 +479,34 @@
 @utility game {
   font-family: 'Pixelify Sans Variable', var(--font-mono);
   text-shadow: 1px 1px 0 var(--color-black);
+}
+
+@utility stacked {
+  color: var(--color-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px var(--color-sheet);
+}
+
+@utility glint {
+  position: absolute;
+  inset: 0;
+  mask-size: 100% 100%;
+  background: linear-gradient(115deg, transparent 30%, var(--color-glint) 45%, transparent 58%) 0 0 / 300% 300%;
+  mix-blend-mode: screen;
+  animation: glint 5s linear infinite;
+}
+
+@keyframes glint {
+  from {
+    background-position: 100% 100%;
+  }
+
+  to {
+    background-position: 0 0;
+  }
 }
 
 @utility num {

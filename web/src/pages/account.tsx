@@ -1,5 +1,5 @@
 import { LogOut, Plus } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type SubmitEvent } from 'react'
 import type { Quota } from '@shared/rights.ts'
 import type { DoorKey, Key, Level, Login, Server, Session } from '@shared/types.ts'
 import { LanguageSelect } from '../app/language.tsx'
@@ -25,7 +25,7 @@ function PasswordForm({ name, fresh }: { name: string; fresh: boolean }) {
   const [next, setNext] = useState('')
   const change = useSend(() => send('PUT', 'account/password', { before, next }), ['session'])
   const problems = fieldsOf(change.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     change.mutate(undefined, {
       onSuccess: () => {

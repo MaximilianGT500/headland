@@ -1,16 +1,22 @@
-import { MoreHorizontal, UserPlus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Link } from '@tanstack/react-router'
+import { MoreHorizontal, RefreshCw } from 'lucide-react'
+import { useState, type SubmitEvent } from 'react'
+import type { Item } from '@shared/items.ts'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
-import type { Item, Player, PlayerAction, PlayerProfile, PlayersState, Ranking, Server, ServerDetail, Version } from '@shared/types.ts'
+import type { Player, PlayerAction, PlayerProfile, PlayersState, Ranking, Server, ServerDetail, Version } from '@shared/types.ts'
+import { useWatched } from '../app/bell.tsx'
+import { dimensionOf } from '../app/dimensions.ts'
 import { FeatsList } from '../app/feats.tsx'
 import { Remarks } from '../app/remarks.tsx'
 import { ServerPage } from '../app/server.tsx'
+import { StockList } from '../app/stock.tsx'
+import { CHEST, ItemCard, Pack, Slots, Thing, titleOf } from '../app/things.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { ago, count, date, dateTime, decimal, duration, few, plural } from '../lib/format.ts'
-import { useFilters } from '../lib/search.ts'
+import { useFilters, useGo } from '../lib/search.ts'
 import { say, t } from '../lib/i18n.ts'
-import { useNames, type Names } from '../lib/names.ts'
+import { type Names, useNames } from '../lib/names.ts'
 import { Button, Choice, Field, Input, SearchField, Segments, Select, Switch } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Empty, Facts, Loaded, Section, Setting, Tabs } from '../ui/layout.tsx'
@@ -115,7 +121,7 @@ function ReasonDialog({
   const [everywhere, setEverywhere] = useState(false)
   const several = useSeveral()
   const kick = wish?.action === 'kick'
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     onDone(reason, everywhere && !kick, span && !kick ? Date.now() + Number(span) * HOURS : null)
     setReason('')
@@ -152,90 +158,84 @@ function ReasonDialog({
   )
 }
 
-function AddDialog({ server, open, onClose }: { server: string; open: boolean; onClose: () => void }) {
-  const [name, setName] = useState('')
-  const [problem, setProblem] = useState<string | null>(null)
-  const [everywhere, setEverywhere] = useState(false)
-  const several = useSeveral()
-  const act = useAct(server)
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    act('allow', name.trim(), '', everywhere).then(
-      () => {
-        setName('')
-        setProblem(null)
-        onClose()
-      },
-      (error: Error) => setProblem(error.message),
-    )
-  }
+function ItemDialog({
+  server,
+  profile,
+  item,
+  chest,
+  names,
+  online,
+  onClose,
+}: {
+  server: string
+  profile: PlayerProfile
+  item: Item
+  chest: boolean
+  names: Names
+  online: boolean
+  onClose: () => void
+}) {
+  const go = useGo()
+  const area = `servers/${server}/players/${profile.uuid}`
+  const title = item.count > 1 ? `${item.count} × ${titleOf(names, item)}` : titleOf(names, item)
+  const take = useSend(() => send('POST', `${area}/take`, { slot: item.slot, chest, id: item.id, count: item.count }), [area])
   return (
-    <Dialog open={open} onClose={onClose} title={t`Auf die Whitelist setzen`}>
-      <form onSubmit={submit} noValidate className="grid grid-cols-1 gap-5">
-        <Field label={t`Spielername`} error={problem}>
-          {(id) => <Input id={id} value={name} aria-invalid={Boolean(problem)} onChange={(event) => setName(event.target.value)} />}
-        </Field>
-        {several && <Everywhere on={everywhere} onChange={setEverywhere} hint={t`Sie steht dann bei jedem Server auf der Whitelist.`} />}
-        <div className="flex justify-end">
-          <Button type="submit" look="solid">
-            {t`Eintragen`}
+    <Dialog open onClose={onClose} title={title}>
+      <div className="grid grid-cols-1 gap-5 text-sm">
+        <ItemCard server={server} item={item} names={names} />
+        <p className="text-soft">
+          {online
+            ? t`Wegnehmen leert dieses Fach. Zurück bekommt ${profile.name} den Gegenstand nur aus einem Backup.`
+            : t`Wegnehmen geht nur, solange ${profile.name} spielt.`}
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button onClick={() => go(`/server/${server}/spieler`, { view: 'gegenstaende', item: item.id })}>{t`Wo liegt noch mehr?`}</Button>
+          <Button
+            look="danger"
+            disabled={!online}
+            busy={take.isPending}
+            onClick={() =>
+              take.mutate(undefined, {
+                onSuccess: () => {
+                  notify(t`Weggenommen`, title)
+                  onClose()
+                },
+                onError: complain,
+              })
+            }
+          >
+            {t`Wegnehmen`}
           </Button>
         </div>
-      </form>
+      </div>
     </Dialog>
   )
 }
 
-function Slots({ items, from, size, nameOf }: { items: Item[]; from: number; size: number; nameOf: Names['nameOf'] }) {
-  const slotName = (id: string) => nameOf('item', id)
-  return (
-    <ul className="grid grid-cols-9 border-t border-l border-line text-xs">
-      {Array.from({ length: size }, (_, index) => {
-        const item = items.find(({ slot }) => slot === from + index)
-        return (
-          <li
-            key={index}
-            title={item ? (item.damage ? t`${slotName(item.id)}, ${item.damage} Schaden` : slotName(item.id)) : undefined}
-            className={cx('relative aspect-square overflow-hidden border-r border-b border-line p-1', item && 'bg-sheet')}
-          >
-            {item && (
-              <>
-                <span className={cx('line-clamp-3 leading-3 break-words hyphens-auto', item.enchanted ? 'text-ink' : 'text-soft')}>
-                  {slotName(item.id)}
-                </span>
-                {item.count > 1 && <span className="num absolute right-1 bottom-0.5 bg-sheet pl-1 font-medium text-ink">{item.count}</span>}
-              </>
-            )}
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
-const DIMENSION: Record<string, string> = {
-  'minecraft:overworld': t`Oberwelt`,
-  'minecraft:the_nether': t`Nether`,
-  'minecraft:the_end': t`Ende`,
-}
-const WORN: [slot: number, title: string][] = [
-  [103, t`Kopf`],
-  [102, t`Brust`],
-  [101, t`Beine`],
-  [100, t`Füße`],
-  [-106, t`Zweite Hand`],
-]
-
-function Profile({ server, profile }: { server: string; profile: PlayerProfile }) {
-  const { nameOf } = useNames(server)
+function Profile({ server, profile, online }: { server: string; profile: PlayerProfile; online: boolean }) {
+  const names = useNames(server)
   const [view, setView] = useState('inventory')
-  const worn = WORN.flatMap(([slot, title]) => {
-    const item = profile.inventory.find((entry) => entry.slot === slot)
-    return item ? [[title, nameOf('item', item.id)] as [string, string]] : []
-  })
+  const [picked, setPicked] = useState<Item | null>(null)
+  const area = `servers/${server}/players/${profile.uuid}`
+  const refresh = useSend(() => send('POST', `${area}/refresh`), [area])
   return (
     <>
-      <Section title={t`Angaben`} note={profile.savedAt ? t`Stand ${ago(profile.savedAt)}` : undefined}>
+      <Section
+        title={t`Angaben`}
+        note={profile.savedAt ? t`Stand ${ago(profile.savedAt)}` : undefined}
+        actions={
+          online && (
+            <Button
+              look="quiet"
+              icon={<RefreshCw size={14} />}
+              busy={refresh.isPending}
+              onClick={() => refresh.mutate(undefined, { onError: complain })}
+            >
+              {t`Neu lesen`}
+            </Button>
+          )
+        }
+      >
         <Facts
           items={[
             ...(profile.mode ? [[t`Spielmodus`, say(profile.mode)] as [string, string]] : []),
@@ -246,7 +246,7 @@ function Profile({ server, profile }: { server: string; profile: PlayerProfile }
               ? [
                   [
                     t`Ort`,
-                    `${Math.round(profile.place.x)} / ${Math.round(profile.place.y)} / ${Math.round(profile.place.z)}, ${DIMENSION[profile.place.dimension] ?? profile.place.dimension}`,
+                    `${Math.round(profile.place.x)} / ${Math.round(profile.place.y)} / ${Math.round(profile.place.z)}, ${dimensionOf(profile.place.dimension)}`,
                   ] as [string, string],
                 ]
               : []),
@@ -280,7 +280,8 @@ function Profile({ server, profile }: { server: string; profile: PlayerProfile }
             {profile.mined.map((entry) => (
               <li key={say(entry.ore)}>
                 <div className="flex justify-between gap-4">
-                  <span>
+                  <span className="flex items-center gap-2">
+                    <Thing server={server} item={{ id: entry.id }} size={20} />
                     {say(entry.ore)} <span className="text-faint">{plural(entry.count, t`Stück`, t`Stück¦mehrere`)}</span>
                   </span>
                   <span className={cx('num font-medium', entry.odd && 'text-wait')}>{decimal(entry.per)}</span>
@@ -307,15 +308,22 @@ function Profile({ server, profile }: { server: string; profile: PlayerProfile }
           />
           <div className="mt-4 grid max-w-md gap-3">
             {view === 'inventory' ? (
-              <>
-                <Slots items={profile.inventory} from={9} size={27} nameOf={nameOf} />
-                <Slots items={profile.inventory} from={0} size={9} nameOf={nameOf} />
-                {worn.length > 0 && <Facts items={worn} className="mt-2" />}
-              </>
+              <Pack server={server} items={profile.inventory} names={names} onPick={setPicked} />
             ) : (
-              <Slots items={profile.chest} from={0} size={27} nameOf={nameOf} />
+              <Slots server={server} items={profile.chest} slots={CHEST} names={names} label={t`Endertruhe`} onPick={setPicked} />
             )}
           </div>
+          {picked && (
+            <ItemDialog
+              server={server}
+              profile={profile}
+              item={picked}
+              chest={view === 'chest'}
+              names={names}
+              online={online}
+              onClose={() => setPicked(null)}
+            />
+          )}
         </Section>
       )}
       <Section title={t`Besuche`}>
@@ -344,7 +352,7 @@ function Profile({ server, profile }: { server: string; profile: PlayerProfile }
 }
 
 function PastState({ server, player }: { server: ServerDetail; player: Player }) {
-  const { nameOf } = useNames(server.id)
+  const names = useNames(server.id)
   const versions = useApi<Version[]>(`servers/${server.id}/players/${player.uuid}/versions`)
   const [picked, setPicked] = useState('')
   const [asked, setAsked] = useState(false)
@@ -382,8 +390,7 @@ function PastState({ server, player }: { server: ServerDetail; player: Player })
         )}
         {picked && past.data && (
           <div className="mt-5 grid max-w-md gap-3">
-            <Slots items={past.data.inventory} from={9} size={27} nameOf={nameOf} />
-            <Slots items={past.data.inventory} from={0} size={9} nameOf={nameOf} />
+            <Pack server={server.id} items={past.data.inventory} names={names} />
             <p className="text-xs text-faint">{t`Stufe ${past.data.xp ?? 0}, ${past.data.chest.length} Stapel in der Endertruhe`}</p>
           </div>
         )}
@@ -409,7 +416,12 @@ function useMenu(server: ServerDetail, ask: (wish: { action: 'kick' | 'ban'; nam
   const act = useAct(server.id)
   const press = useSend((input: { label: string; player: string }) => send('POST', `servers/${server.id}/players/button`, input), [])
   const run = (action: PlayerAction, name: string) => () => void act(action, name).catch(() => undefined)
+  const { watches, turn } = useWatched()
   return (player: Player): (MenuItem | null)[] => [
+    {
+      label: watches(player.uuid) ? t`Nicht mehr melden, wenn ${player.name} kommt` : t`Bescheid geben, wenn ${player.name} kommt`,
+      onPick: () => turn(player.uuid, player.name),
+    },
     ...(player.online ? [{ label: t`Rauswerfen`, onPick: () => ask({ action: 'kick', name: player.name }) }] : []),
     player.whitelisted
       ? { label: t`Von der Whitelist nehmen`, onPick: run('disallow', player.name) }
@@ -438,11 +450,9 @@ function PlayerList({ server }: { server: ServerDetail }) {
   const [search, setFilters] = useFilters()
   const players = useApi<PlayersState>(`servers/${server.id}/players`)
   const profile = useApi<PlayerProfile>(`servers/${server.id}/players/${search.open}`, {}, Boolean(search.open) && may(server, 'players'))
-  const [adding, setAdding] = useState(false)
   const [asked, setAsked] = useState<{ action: 'kick' | 'ban'; name: string } | null>(null)
   const act = useAct(server.id)
   const menu = useMenu(server, setAsked)
-  const whitelist = useSend((on: boolean) => send('PUT', `servers/${server.id}/whitelist`, { on }), [`servers/${server.id}/players`])
   const filter = (search.status ?? '') as Filter
   const wanted = (search.q ?? '').toLowerCase()
   const moderate = may(server, 'players')
@@ -517,24 +527,13 @@ function PlayerList({ server }: { server: ServerDetail }) {
               <SearchField value={search.q ?? ''} onChange={(q) => setFilters({ q })} placeholder={t`Name`} className="w-full sm:w-60" />
               <Choice label={t`Auswahl`} value={filter} options={FILTERS} onChange={(status) => setFilters({ status })} />
               {moderate && !proxy && (
-                <div className="ml-auto flex items-center gap-4">
-                  <span className="flex items-center gap-2.5 text-sm text-soft">
-                    <Switch
-                      label={t`Whitelist`}
-                      checked={data.whitelist}
-                      onChange={(on) =>
-                        whitelist.mutate(on, {
-                          onSuccess: () => notify(on ? t`Whitelist eingeschaltet` : t`Whitelist ausgeschaltet`),
-                          onError: complain,
-                        })
-                      }
-                    />
-                    {t`Whitelist`}
-                  </span>
-                  <Button icon={<UserPlus size={14} />} onClick={() => setAdding(true)}>
-                    {t`Eintragen`}
-                  </Button>
-                </div>
+                <Link
+                  to="/server/$id/whitelist"
+                  params={{ id: server.id }}
+                  className="ml-auto text-sm text-soft underline-offset-4 hover:text-ink hover:underline"
+                >
+                  {data.whitelist ? t`Whitelist ist an` : t`Whitelist ist aus`}
+                </Link>
               )}
             </div>
             {rows.length > 0 ? (
@@ -588,14 +587,13 @@ function PlayerList({ server }: { server: ServerDetail }) {
                         {player && <Menu label={t`Aktionen`} trigger={<Button>{t`Aktionen`}</Button>} items={menu(player)} />}
                       </div>
                       <Remarks server={server} uuid={person.uuid} name={person.name} />
-                      <Profile server={server.id} profile={person} />
+                      <Profile server={server.id} profile={person} online={player?.online ?? false} />
                       {may(server, 'backups') && player && <PastState key={player.uuid} server={server} player={player} />}
                     </>
                   )
                 }}
               </Loaded>
             </Drawer>
-            <AddDialog server={server.id} open={adding} onClose={() => setAdding(false)} />
             <ReasonDialog
               wish={asked}
               onClose={() => setAsked(null)}
@@ -652,7 +650,7 @@ export function PlayersPage() {
         <>
           <Tabs
             value={view}
-            onChange={(next) => setFilters({ view: next === 'liste' ? '' : next, open: '', kind: '', player: '' })}
+            onChange={(next) => setFilters({ view: next === 'liste' ? '' : next, open: '', kind: '', player: '', item: '', q: '' })}
             tabs={[
               { value: 'liste', label: t`Alle Spieler` },
               { value: 'verlauf', label: t`Verlauf` },
@@ -662,6 +660,7 @@ export function PlayersPage() {
                     { value: 'besten', label: t`Bestenlisten` },
                     { value: 'fortschritte', label: t`Fortschritte` },
                     { value: 'zeiten', label: t`Zeiten` },
+                    ...(may(server, 'players') ? [{ value: 'gegenstaende', label: t`Gegenstände` }] : []),
                     ...(may(server, 'settings') ? [{ value: 'belohnungen', label: t`Belohnungen` }] : []),
                   ]),
             ]}
@@ -675,6 +674,8 @@ export function PlayersPage() {
               <FeatsList server={server} />
             ) : view === 'zeiten' ? (
               <Times server={server.id} />
+            ) : view === 'gegenstaende' ? (
+              <StockList server={server} />
             ) : view === 'belohnungen' ? (
               <Rewards server={server} />
             ) : (

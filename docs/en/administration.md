@@ -135,13 +135,15 @@ A bot of your own connects your servers with your Discord. The chat runs in both
 For each connected server you decide on:
 
 - **Chat in both directions.** In the channel the bot writes with the name and head of the player, in the game `[Discord]` and the name from there come first.
-- **Messages**, for example joins, deaths, advancements, crashes, events and requests to join.
+- **Messages**, for example joins, deaths, advancements, crashes, events and requests to join. Requests and people [at the door](servers.md#whitelist) come with buttons to accept them.
 - **Status message:** A message that Headland always keeps up to date: whether the server is running, who is playing, the address and the next event.
 - **Roles** that may start, stop and accept requests, and roles for the console. Without a selection nobody may.
+- **Roles that put themselves on the whitelist.** Whoever has one types `/join` and their name from Minecraft. If somebody loses the role or leaves the Discord server, Headland takes the entry back within an hour. Each person has one place this way. If they enter another name later, the old one is dropped.
 
 | Command                                     | For whom                         |
 | ------------------------------------------- | -------------------------------- |
-| `/status`, `/dates`                         | Everyone in the channel          |
+| `/status`, `/dates`, `/key`                 | Everyone in the channel          |
+| `/join`                                     | Roles that may add themselves    |
 | `/start`, `/stop`, `/restart`, `/whitelist` | Roles that may control it        |
 | `/command`                                  | Roles with access to the console |
 

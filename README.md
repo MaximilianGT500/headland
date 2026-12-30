@@ -32,6 +32,22 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
     <td>Die Welt in 3D, bei Tag und bei Nacht</td>
   </tr>
   <tr>
+    <td><img src="docs/bilder/whitelist.webp" alt="Whitelist: oben Leute vor der Tür mit Knöpfen zum Zulassen, darunter die Liste mit dem Tag, an dem jemand von selbst rausfliegt"></td>
+    <td><img src="docs/bilder/schluessel.webp" alt="Ein Schlüssel für die Whitelist als QR-Code und Link, dahinter die Liste aller Schlüssel"></td>
+  </tr>
+  <tr>
+    <td>Wer mitspielt, wer vor der Tür steht und wer zu lange nicht da war</td>
+    <td>Ein Link genügt, und deine Freunde stehen auf der Whitelist</td>
+  </tr>
+  <tr>
+    <td><img src="docs/bilder/inventar.webp" alt="Inventar einer Spielerin mit Bildern, Mengen und Haltbarkeit, daneben die Verzauberungen eines Schwerts"></td>
+    <td><img src="docs/bilder/glocke.webp" alt="Neuigkeiten: jemand möchte mitspielen, jemand steht vor der Tür, darunter Updates und ein Absturz"></td>
+  </tr>
+  <tr>
+    <td>Inventare mit Bildern, hier eigene Zeichnungen, bei dir die echten aus Minecraft</td>
+    <td>Erfahren, was passiert, und gleich darauf antworten</td>
+  </tr>
+  <tr>
     <td><img src="docs/bilder/zeitreise.webp" alt="Karte von oben, links die Welt vom 19. Dezember, rechts heute mit den neuen Häusern, darunter ein Schieber mit allen Backups"></td>
     <td><img src="docs/bilder/spielleitung.webp" alt="Ein Kit mit Steinschwert, Spitzhacke, Brot und Fackeln, das sich Spieler im Chat abholen"></td>
   </tr>
@@ -40,7 +56,7 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
     <td>Kits, Effekte und Bestenlisten ohne einen einzigen Befehl</td>
   </tr>
   <tr>
-    <td><img src="docs/bilder/treffpunkt.webp" alt="Öffentliche Seite eines Servers mit Adresse, drei Spielern und dem Stand im Wettfischen"></td>
+    <td><img src="docs/bilder/treffpunkt.webp" alt="Öffentliche Seite eines Servers mit Adresse, wer gerade spielt und dem Stand im Wettfischen"></td>
     <td><img src="docs/bilder/mods.webp" alt="Liste der Mods, darüber der Hinweis, dass ein Update ausgelassen wurde, weil der Server damit nicht startet"></td>
   </tr>
   <tr>
@@ -102,10 +118,11 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 - **Mods und Plugins:** Suchen, mit Abhängigkeiten installieren, aktualisieren und ausschalten. Updates laufen auf Wunsch zuerst in einer Kopie des Servers. Startet er nicht, sucht Headland den Mod, der schuld ist. Ihre Einstellungen änderst du in einem Formular, und der Sprachchat ist mit einem Klick eingerichtet. Dazu Datenpakete, Ressourcenpakete und Bedrock-Spieler über Geyser.
 - **Karte:** In 3D und von oben, bei Tag und Nacht, mit Orten, Biomen und Weltgrenze. Du reist durch die Backups, vergleichst damals mit heute, machst ein Video daraus und findest das nächste Dorf.
 - **Welten:** Neue Welten, Import und Export, Spielregeln, Nether und Ende zurücksetzen. Unbenutzte Chunks löschen oder einen Ausschnitt aus einem Backup zurückholen.
-- **Spieler:** Whitelist, Operatoren und Sperren, auch auf allen Servern zugleich. Inventar, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup, Belohnungen für Spielzeit, Fortschritte, Sperren auf Zeit, eine Akte je Person und wann am meisten los ist.
+- **Whitelist:** Ein Link oder QR-Code bringt Freunde direkt drauf, für immer oder für ein Wochenende. Wer zu lange nicht da war, fliegt von selbst raus und kommt ohne Nachfragen zurück. Dazu Plätze mit Warteliste, eine Spielzeit am Tag, Einladungen unter Spielern und die Leute, die gerade vor der Tür stehen.
+- **Spieler:** Operatoren und Sperren, auch auf allen Servern zugleich. Inventar mit Bildern, wo auf dem Server welcher Gegenstand liegt, Statistik, Besuche und Bestenlisten, dazu ein früherer Stand aus dem Backup, Belohnungen für Spielzeit, Fortschritte, Sperren auf Zeit, eine Akte je Person und wann am meisten los ist.
 - **Spielleitung:** Gegenstände, Effekte, Wetter und Tageszeit ohne Befehle, Kits zum Abholen im Chat und Bestenlisten auf der Anzeigetafel. Wettbewerbe in 14 Disziplinen, mit dem Stand im Spiel und Preisen.
 - **Treffpunkt:** Termine mit Erinnerung im Spiel, eine öffentliche Seite je Server mit Karte, Kalender und dem passenden Modpack und Anfragen für die Whitelist.
-- **Discord:** Ein eigener Bot, der den Chat in beide Richtungen bringt, immer zeigt, wer spielt, und den Server auf Befehl startet oder stoppt. Wer das darf, bestimmen eure Rollen.
+- **Discord:** Ein eigener Bot, der den Chat in beide Richtungen bringt, immer zeigt, wer spielt, und den Server auf Befehl startet oder stoppt. Wer das darf, bestimmen eure Rollen, und auf Wunsch setzt sich jede Rolle selbst auf die Whitelist.
 - **Chat:** Mitlesen und antworten, Ansagen mit Farbverlauf, Umfragen, eigene Chatbefehle und Nachrichten für alle, die gerade nicht da sind.
 - **Rückblick:** Was in einem Jahr auf dem Server los war, mit einem Bild zum Teilen.
 - **Konsole:** In Echtzeit, mit Vervollständigung der Befehle, Schnellbefehlen und Suche in alten Protokollen. Nach einem Absturz steht dort in klaren Worten, woran es lag, oft mit einem Knopf zum Beheben.
@@ -121,7 +138,7 @@ Headland verwaltet Minecraft-Server im Browser. Du suchst ein Modpack oder eine 
 - **Anmeldung:** Mit Passwort und zweitem Faktor, mit Passkey oder über Discord, GitHub, Google und jeden Dienst mit OpenID Connect.
 - **Vorlagen:** Ein bewährter Server als Muster für weitere, mit Einstellungen, Mods oder Plugins und Aufgaben.
 - **Aussehen:** Dein Name, dein Logo und deine Farbe, 26 Themes und eigene, fünf Designs für die Anmeldung und eigenes CSS.
-- **Meldungen:** Direkt auf dein Handy, über Discord, Telegram, Slack, ntfy oder an deine eigene Adresse, mit einem Wochenbericht am Montag. Dazu eine öffentliche Statusseite und Messwerte für Prometheus.
+- **Meldungen:** In der Glocke, wo du gleich darauf antwortest, direkt auf dein Handy, über Discord, Telegram, Slack, ntfy oder an deine eigene Adresse, mit einem Wochenbericht am Montag. Dazu eine öffentliche Statusseite und Messwerte für Prometheus.
 
 Kommst du von Pterodactyl, nimmst du [deine Server mit](docs/server.md#umziehen-von-pterodactyl-und-anderen). Die Oberfläche spricht Deutsch, Englisch, Französisch, Spanisch, Italienisch, Niederländisch, Polnisch und Portugiesisch.
 

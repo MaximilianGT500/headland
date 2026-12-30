@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { APP, BOT_TOKEN, flake, type FakeUser } from '../server/demo/discord.ts'
 import { forDiscord, forGame, nameForDiscord, type DiscordInfo, type DiscordWish } from '../shared/discord.ts'
+import type { GateState } from '../shared/gate.ts'
 import { type Meeting, NO_PAGE } from '../shared/meeting.ts'
 import type { AuditEntry, ServerDetail, ServerSettings } from '../shared/types.ts'
 import { german, openBench, sleep, until, type Bench } from './werkzeug.ts'
@@ -26,7 +27,7 @@ before(async () => {
   }
   Object.assign(bench.panel.discord!.pace, { haste: 40, first: 60 })
   const { discord } = bench.services
-  guild = discord.guild('Freunde', { roles: ['Helfer', 'Chef'], channels: ['minecraft', 'status', 'geheim'] })
+  guild = discord.guild('Freunde', { roles: ['Helfer', 'Chef', 'Spieler'], channels: ['minecraft', 'status', 'geheim'] })
   channel = discord.channel(guild, 'minecraft')
   emily = discord.person(guild, 'Emily', ['Helfer'], 'Emily die Baumeisterin')
   mia = discord.person(guild, 'Mia')
@@ -48,6 +49,7 @@ const link = async (patch: Partial<DiscordWish> = {}) => {
     board: '',
     crew: [discord.role(guild, 'Helfer')],
     chiefs: [discord.role(guild, 'Chef')],
+    players: [],
     ...patch,
   } satisfies DiscordWish)
 }
@@ -116,6 +118,7 @@ test('ein falscher Token fällt sofort auf, ein richtiger verbindet', async () =
   assert.deepEqual(
     state.guilds[0]!.roles.map(({ name, color }) => [name, color]),
     [
+      ['Spieler', null],
       ['Chef', null],
       ['Helfer', '#f5a524'],
       ['@everyone', null],
@@ -146,14 +149,14 @@ test('Befehle gibt es nur dort, wo ein Server verbunden ist', async () => {
   await assert.rejects(link({ channel: flake() }), /sieht der Bot nicht/)
   await assert.rejects(link({ guild: flake() }), /ist der Bot nicht/)
   await link({ crew: [], chiefs: [] })
-  await until(() => discord.orders.get(guild.id)?.length === 2, 'zwei Befehle')
+  await until(() => discord.orders.get(guild.id)?.length === 3, 'drei Befehle')
   await link()
-  const orders = await until(() => discord.orders.get(guild.id)?.length === 7 && discord.orders.get(guild.id), 'alle Befehle')
+  const orders = await until(() => discord.orders.get(guild.id)?.length === 8 && discord.orders.get(guild.id), 'alle Befehle')
   assert.deepEqual(
     orders!.map(({ name }) => name),
-    ['status', 'dates', 'start', 'stop', 'restart', 'whitelist', 'command'],
+    ['status', 'dates', 'key', 'start', 'stop', 'restart', 'whitelist', 'command'],
   )
-  assert.equal((orders![4]!.name_localizations as Record<string, string>).de, 'neustart')
+  assert.equal((orders![5]!.name_localizations as Record<string, string>).de, 'neustart')
   const before = discord.calls.length
   await bench.panel.discord!.tick()
   assert.ok(!discord.calls.slice(before).some(({ path }) => path.endsWith('/commands')))
@@ -273,8 +276,8 @@ test('steuern darf nur, wer die Rolle hat', async () => {
 test('eine Anfrage nimmst du mit einem Knopf an', async () => {
   const { discord } = bench.services
   await change({ page: { ...NO_PAGE, on: true, slug: 'survival', requests: true } })
-  await bench.visitor().post('public/survival/requests', { name: 'Neuling', text: 'Ich baue *gern*' })
-  const card = await cardIn(channel, 'Neuling möchte mitspielen')
+  await bench.visitor().post('public/survival/requests', { name: 'Mia', text: 'Ich baue *gern*' })
+  const card = await cardIn(channel, 'Mia möchte mitspielen')
   assert.equal((card.body.embeds as { description: string }[])[0]!.description, 'Ich baue \\*gern\\*')
   assert.equal((await discord.click(guild, mia, card, 'Annehmen')).data.content, 'Dafür fehlt dir auf Discord die Rolle.')
   const { type, data } = await discord.click(guild, emily, card, 'Annehmen')
@@ -282,9 +285,53 @@ test('eine Anfrage nimmst du mit einem Knopf an', async () => {
   assert.deepEqual(data.components, [])
   assert.equal((data.embeds as { footer: { text: string } }[])[0]!.footer.text, 'Angenommen von Emily die Baumeisterin')
   const [request] = (await bench.emi.get<Meeting>(`servers/${id}/meeting`)).requests
-  assert.deepEqual([request!.name, request!.state, request!.by], ['Neuling', 'yes', 'Emily die Baumeisterin (Discord)'])
+  assert.deepEqual([request!.name, request!.state, request!.by], ['Mia', 'yes', 'Emily die Baumeisterin (Discord)'])
   const again = await discord.click(guild, emily, card, 'Ablehnen')
   assert.equal((again.data.embeds as { footer: { text: string } }[])[0]!.footer.text, 'Darüber ist schon entschieden')
+})
+
+test('wer vor der Tür steht, kommt mit einem Knopf rein', async () => {
+  const { discord } = bench.services
+  await link({ events: ['knock'] })
+  await bench.emi.call('PUT', `servers/${id}/whitelist`, { on: true })
+  bench.panel.servers.send(id, 'testrefuse Emily')
+  const card = await cardIn(channel, 'Emily wollte auf Survival')
+  assert.equal((await discord.click(guild, mia, card, 'Zulassen')).data.content, 'Dafür fehlt dir auf Discord die Rolle.')
+  const { data } = await discord.click(guild, emily, card, 'Zulassen')
+  assert.equal((data.embeds as { footer: { text: string } }[])[0]!.footer.text, 'Zugelassen von Emily die Baumeisterin')
+  const { guests } = await bench.emi.get<GateState>(`servers/${id}/gate`)
+  assert.deepEqual(
+    guests.filter(({ name }) => name === 'Emily').map(({ how, by }) => [how, by]),
+    [['knock', 'Emily die Baumeisterin (Discord)']],
+  )
+  await bench.emi.post(`servers/${id}/gate/expel`, { uuids: guests.map(({ uuid }) => uuid) })
+})
+
+test('mit der Rolle trägt man sich selbst ein, und ohne sie steht man nicht mehr drauf', async () => {
+  const { discord } = bench.services
+  const names = async () => (await bench.emi.get<GateState>(`servers/${id}/gate`)).guests.map(({ name }) => name).sort()
+  const role = discord.role(guild, 'Spieler')
+  await link({ players: [role] })
+  await until(() => discord.orders.get(guild.id)?.some(({ name }) => name === 'join'), 'den Befehl')
+  const lea = discord.person(guild, 'Lea', ['Spieler'])
+  const emi = discord.person(guild, 'Emi', ['Spieler'])
+  const join = async (person: FakeUser, name: string) =>
+    String((await discord.order(guild, channel, person, 'join', { name })).data.content)
+  assert.equal(await join(mia, 'Mia'), 'Dafür fehlt dir auf Discord die Rolle.')
+  assert.equal(await join(lea, 'Lea'), '**Lea** steht jetzt auf der Whitelist von **Survival**.')
+  assert.equal(await join(emi, 'lea'), '**lea** hat sich hier schon jemand anderes eingetragen.')
+  assert.match(await join(emi, 'Gibtsnicht'), /gibt es nicht/)
+  assert.deepEqual(await names(), ['Lea'])
+  assert.equal(await join(lea, 'Emily'), '**Emily** steht jetzt auf der Whitelist von **Survival**.')
+  assert.deepEqual(await names(), ['Emily'], 'ein Name je Person')
+  await join(emi, 'Mia')
+  await bench.panel.discord!.sweep()
+  assert.deepEqual(await names(), ['Emily', 'Mia'])
+  guild.members.find(({ user }) => user.id === lea.id)!.roles = []
+  guild.members = guild.members.filter(({ user }) => user.id !== emi.id)
+  await bench.panel.discord!.sweep()
+  assert.deepEqual(await names(), [])
+  await link()
 })
 
 test('die Statusnachricht bleibt eine und zeigt den Knopf, der gerade passt', async () => {

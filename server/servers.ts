@@ -5,6 +5,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { NO_SCORES } from '../shared/gifts.ts'
+import { NO_GATE } from '../shared/gate.ts'
 import { NO_PAGE } from '../shared/meeting.ts'
 import { atLeast, SOFTWARE_INFO, type Software } from '../shared/software.ts'
 import { WHOLE, type Access } from '../shared/rights.ts'
@@ -27,7 +28,7 @@ import { createConsole, readLine, readRoll, readSignal, ROLL, type Console, type
 import type { Database } from './db.ts'
 import { diagnose } from './diagnose.ts'
 import { demux, DockerError, type Docker } from './docker.ts'
-import { openDoor, type DoorPlan } from './door.ts'
+import { KNOCK, openDoor, type DoorPlan } from './door.ts'
 import { missing, reasonOf, Refusal, textOf } from './errors.ts'
 import { emptyUuid, type History } from './history.ts'
 import type { Jobs } from './jobs.ts'
@@ -108,6 +109,7 @@ export interface ServerEvents {
   died: [Unit, string, string]
   achieved: [Unit, string, string]
   behind: [Unit, number]
+  refused: [Unit, string, string | null]
   generating: [Unit, GenerateSignal]
 }
 
@@ -145,9 +147,11 @@ export const defaults = (name: string, port: number, memory: number): ServerSett
   scores: NO_SCORES,
   post: false,
   page: NO_PAGE,
+  gate: NO_GATE,
 })
 
 const NO_DOOR = { close: () => Promise.resolve() }
+const GUEST_NAME = /^\w{1,16}$/
 
 export const isUp = (state: ServerState) => state === 'running' || state === 'starting' || state === 'stopping'
 
@@ -359,6 +363,9 @@ export function createServers(tools: {
         return
       case 'behind':
         bus.emit('behind', unit, signal.ms)
+        return
+      case 'refused':
+        bus.emit('refused', unit, signal.player, signal.uuid ?? unit.uuids.get(signal.player) ?? null)
         return
       case 'chat':
         history.write(id, 'chat', signal.player, signal.text)
@@ -671,11 +678,14 @@ export function createServers(tools: {
       unit.console.note(name ? m`${name} hat den Server geweckt.` : m`Jemand hat den Server geweckt.`)
       start(stored.id).catch((error: unknown) => refuse(unit, error))
     }
+    const turnedAway = (name: string) => {
+      if (unit.state === 'sleeping' && GUEST_NAME.test(name)) bus.emit('refused', unit, name, null)
+    }
     const opening = config.demo
       ? Promise.resolve(NO_DOOR)
       : runtime.canListen()
-        ? openDoor(whole, wake)
-        : doorContainer(stored.id, whole, wake)
+        ? openDoor(whole, wake, turnedAway)
+        : doorContainer(stored.id, whole, wake, turnedAway)
     unit.door = await opening.catch((error: unknown) => {
       throw new Refusal(409, m`Auf Port ${String(whole.port)} kann Headland gerade nicht antworten: ${inner(textOf(error))}`)
     })
@@ -720,7 +730,7 @@ export function createServers(tools: {
     await shutFor(unit)
   }
 
-  const doorContainer = async (id: string, plan: DoorPlan, wake: (name: string) => void) => {
+  const doorContainer = async (id: string, plan: DoorPlan, wake: (name: string) => void, turnedAway: (name: string) => void) => {
     const name = `${containerOf(id)}-schlaf`
     await docker.remove(name)
     const { Id } = await docker.create(name, {
@@ -741,6 +751,14 @@ export function createServers(tools: {
       },
     })
     let open = true
+    const output = await docker.attach(Id).catch(() => null)
+    output?.on('error', () => undefined)
+    output?.on(
+      'data',
+      demux((chunk) => {
+        for (const line of chunk.toString('utf8').split('\n')) if (line.startsWith(KNOCK)) turnedAway(line.slice(KNOCK.length).trim())
+      }),
+    )
     await docker.start(Id)
     void docker.wait(Id).then(
       ({ StatusCode }) => {
@@ -751,6 +769,7 @@ export function createServers(tools: {
     return {
       close: async () => {
         open = false
+        output?.destroy()
         await docker.remove(Id)
       },
     }
@@ -892,6 +911,15 @@ export function createServers(tools: {
         wanted: 'down',
       }
       return adopt(stored)
+    },
+
+    async reseat(id: string) {
+      const unit = need(id)
+      const { door } = unit
+      if (unit.state !== 'sleeping' || !door) return
+      unit.door = null
+      await door.close()
+      if (unit.state === 'sleeping') await sleep(unit)
     },
 
     adopt,

@@ -1,5 +1,5 @@
 import { CalendarPlus, Pencil, Trash2 } from 'lucide-react'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type SubmitEvent, type ReactNode } from 'react'
 import { type Contest, type Contests, type Game, GAME_IDS, type GameKind, GAMES, type Needs, placeOf, PLACES } from '@shared/contests.ts'
 import { type Meeting, type MeetingDate, nextOf } from '@shared/meeting.ts'
 import { may } from '@shared/rights.ts'
@@ -16,6 +16,7 @@ import { Progress } from '../ui/marks.tsx'
 import { complain, complainOutsideFields, Confirm, Dialog, notify } from '../ui/overlay.tsx'
 import { sortedNames, withOwn } from './gifts.tsx'
 import { goalOf, Ranks, scoreFor } from './ranks.tsx'
+import { Thing } from './things.tsx'
 import { HabitSettings, Left, Moment, nextEvening, useNow } from './when.tsx'
 
 const MINUTE = 60_000
@@ -149,7 +150,7 @@ function ContestDialog({ server, date, onClose }: { server: ServerDetail; date: 
     const { needs: next } = GAMES[kind]
     change({ kind, what: !next ? '' : next === needs ? game.what : FIRST[next] })
   }
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {
@@ -173,6 +174,7 @@ function ContestDialog({ server, date, onClose }: { server: ServerDetail; date: 
                 value={game.what}
                 options={withOwn(things, game.what, (entry) => nameOf(needs, entry))}
                 onChange={(what) => change({ what })}
+                picture={needs === 'entity' ? undefined : (id) => <Thing server={server.id} item={{ id }} size={20} />}
                 invalid={Boolean(problems['game.what'])}
               />
             )}

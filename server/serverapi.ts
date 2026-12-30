@@ -5,7 +5,7 @@ import { MANAGED } from '../shared/properties.ts'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { may } from '../shared/rights.ts'
 import { inner, isLanguage, m } from '../shared/speech.ts'
-import type { BackupsState, Report } from '../shared/types.ts'
+import { bedrockPortOf, type BackupsState, type Report } from '../shared/types.ts'
 import { missing, Refusal } from './errors.ts'
 import * as input from './input.ts'
 import type { Env, Kit } from './kit.ts'
@@ -27,7 +27,7 @@ export const ACTS = {
 
 export function serverRoutes(panel: Panel, kit: Kit) {
   const { auth, servers, jobs, live } = panel
-  const { beforeOf, body, download, idOf, need, needAdmin, needPerson, needRight, note, noted, picture, started, titleOf } = kit
+  const { beforeOf, body, download, drawing, idOf, need, needAdmin, needPerson, needRight, note, noted, picture, started, titleOf } = kit
   const one = new Hono<Env>()
   const needDrop: MiddlewareHandler<Env> = async (c, next) => {
     const access = auth.accessOf(c.get('who'), idOf(c))!
@@ -61,7 +61,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     if (stored.open && wish.port !== stored.settings.port)
       throw new Refusal(409, m`Der Proxy kennt diesen Port`, { port: m`Nimm den Server erst aus dem Netzwerk` })
     const before = stored.settings
-    stored.settings = wish
+    stored.settings = { ...wish, gate: before.gate }
     stored.name = wish.name
     servers.save(unit)
     servers.tell(unit)
@@ -172,6 +172,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     noted(c, m`Spieleinstellungen geändert`, m`${Object.keys(wish).join(', ')}`)
     return c.json({ restart: isUp(servers.need(idOf(c)).state) })
   })
+  one.get('/pictures/:stamp/:space/:name{.+\\.png}', need(), (c) => drawing(c, idOf(c), c.req.param('space')))
   one.get('/words', need(), async (c) => {
     const language = c.req.query('language') ?? ''
     const words = await panel.dictionary.words(idOf(c), isLanguage(language) ? language : 'en')
@@ -226,12 +227,82 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     noted(c, m`Spielerstand zurückgeholt`, m`${c.req.param('uuid')}`)
     return c.json({ ok: true })
   })
+  one.post('/players/:uuid/refresh', need('players'), async (c) => {
+    await panel.players.refresh(idOf(c))
+    return c.json({ ok: true })
+  })
+  one.post('/players/:uuid/take', need('players'), async (c) => {
+    const { name, item } = await panel.players.take(idOf(c), c.req.param('uuid'), await body(c, input.takeInput))
+    noted(c, m`Gegenstand weggenommen`, m`${name}: ${item.count}-mal ${item.id}`)
+    return c.json({ ok: true })
+  })
   one.post('/players', need('players'), async (c) => {
     const { action, name, reason, until } = await body(c, input.playerInput)
     if ((action === 'op' || action === 'deop') && !may(auth.accessOf(c.get('who'), idOf(c))!, 'console'))
       throw new Refusal(403, m`Operatorrechte vergibt nur, wer den Server verwaltet`)
-    await panel.records.act(idOf(c), action, name, reason, c.get('who').name, until)
+    const who = c.get('who')
+    if (action === 'allow')
+      await panel.gate.admit(idOf(c), name, { how: who.id === 'discord' ? 'discord' : 'panel', by: who.name, free: true })
+    else if (action === 'disallow') await panel.gate.dismiss(idOf(c), name, who.name)
+    else await panel.records.act(idOf(c), action, name, reason, who.name, until)
     noted(c, ACTS[action], reason ? m`${name}: ${reason}` : m`${name}`)
+    return c.json({ ok: true })
+  })
+  one.get('/stock', need('players'), async (c) => c.json(await panel.stock.state(idOf(c))))
+  one.post('/stock', need('players'), (c) => started(c, panel.stock.count(idOf(c))))
+  one.get('/stock/places', need('players'), async (c) => c.json(await panel.stock.find(idOf(c), c.req.query('item') ?? '')))
+  one.get('/gate', need('players'), async (c) => c.json(await panel.gate.state(idOf(c))))
+  one.get('/gate/door', need(), (c) =>
+    c.json({ text: panel.gate.rules(idOf(c)).text, bedrock: bedrockPortOf(servers.need(idOf(c)).stored.settings) }),
+  )
+  one.put('/gate/rules', need('players'), async (c) => {
+    await panel.gate.setRules(idOf(c), await body(c, input.gateInput))
+    noted(c, m`Regeln der Whitelist geändert`)
+    return c.json({ ok: true })
+  })
+  one.post('/gate/admit', need('players'), async (c) => {
+    const { name, by, how, until, again, gift } = await body(c, input.admitInput)
+    if (gift?.commands && !may(auth.accessOf(c.get('who'), idOf(c))!, 'console')) throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    const answer = await panel.gate.admit(idOf(c), name, { how, by, until, again, gift })
+    if (answer.entrance !== 'known')
+      noted(c, how === 'key' ? m`Schlüssel eingelöst` : ACTS.allow, how === 'key' ? m`${answer.name}: ${by}` : m`${answer.name}`)
+    return c.json(answer)
+  })
+  one.post('/gate/guests', need('players'), async (c) => {
+    const { names, ...wish } = await body(c, input.guestsInput)
+    const { name: by } = c.get('who')
+    const result = await panel.gate.admitAll(idOf(c), [...new Set(names)], { ...wish, by, free: true })
+    if (result.done.length > 0) noted(c, ACTS.allow, m`${result.done.join(', ').slice(0, 400)}`)
+    if (result.done.length === 0 && result.failed[0]) throw new Refusal(409, result.failed[0].why, { names: result.failed[0].why })
+    return c.json(result)
+  })
+  one.put('/gate/guests/:uuid', need('players'), async (c) => {
+    const patch = await body(c, input.guestChange)
+    const name = panel.gate.change(idOf(c), c.req.param('uuid'), patch)
+    noted(c, m`Eintrag der Whitelist geändert`, m`${name}`)
+    return c.json({ ok: true })
+  })
+  one.post('/gate/expel', need('players'), async (c) => {
+    const { uuids } = await body(c, input.uuidsInput)
+    const gone = await panel.gate.expel(idOf(c), uuids, c.get('who').name)
+    if (gone.length > 0) noted(c, ACTS.disallow, m`${gone.join(', ').slice(0, 400)}`)
+    return c.json({ gone })
+  })
+  one.put('/gate/knocks', need('players'), async (c) => {
+    const { name, quiet } = await body(c, input.knockInput)
+    panel.gate.hush(idOf(c), name, quiet)
+    return c.json({ ok: true })
+  })
+  one.post('/gate/queue/:entry', need('players'), async (c) => {
+    const { yes } = await body(c, input.decideInput)
+    const name = await panel.gate.seat(idOf(c), c.req.param('entry'), yes, c.get('who').name)
+    if (yes) noted(c, ACTS.allow, m`${name}`)
+    return c.json({ ok: true })
+  })
+  one.post('/gate/open', need('players'), async (c) => {
+    const { hours, stay } = await body(c, input.openInput)
+    await panel.gate.open(idOf(c), hours, stay, c.get('who').name)
+    noted(c, m`Offene Tür`, m`${{ n: hours, one: m`Stunde`, many: m`Stunden` }}`)
     return c.json({ ok: true })
   })
   one.get('/players/:uuid/remarks', need('players'), (c) => c.json(panel.records.list(idOf(c), c.req.param('uuid'))))
@@ -305,7 +376,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   })
   one.put('/whitelist', need('players'), async (c) => {
     const { on } = await body(c, input.switchInput)
-    await panel.players.setWhitelist(idOf(c), on)
+    await panel.gate.turn(idOf(c), on, c.get('who').name)
     noted(c, on ? m`Whitelist eingeschaltet` : m`Whitelist ausgeschaltet`)
     return c.json({ ok: true })
   })

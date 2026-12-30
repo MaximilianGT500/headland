@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Download, MoreHorizontal, Plus, Save } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Backup, BackupsState, Job, ServerDetail } from '@shared/types.ts'
 import { isUp } from '../app/power.tsx'
 import { ServerPage, useServerJob } from '../app/server.tsx'
@@ -143,7 +143,7 @@ function BackupList({ server }: { server: ServerDetail }) {
   const again = useSend(() => send('POST', `${area}/away`), [area])
   const me = useMe()
   const { keepLast, keepDaily, keepWeekly } = server.settings
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     make.mutate(undefined, {
       onSuccess: () => {

@@ -133,14 +133,28 @@ docker compose exec headland headland password emi
 
 ## Benachrichtigungen
 
-Unter **Verwaltung › Benachrichtigungen** meldet Headland an Discord, Telegram, Slack, ntfy oder eine eigene Adresse, wenn
+Headland meldet sich auf drei Wegen: in der [Glocke](#die-glocke) in der Oberfläche, [auf deinen Geräten](#auf-dem-handy-und-am-rechner) und [in euren Kanälen](#in-euren-kanälen). Für jeden Weg wählst du aus, was dich interessiert:
 
-- ein Server startet, stoppt oder abstürzt,
-- jemand kommt, geht, stirbt, einen Fortschritt schafft oder etwas im Chat schreibt,
-- ein Backup fertig oder gescheitert ist,
-- CPU, Arbeitsspeicher oder Speicherplatz knapp werden,
-- ein [Termin](server.md#treffpunkt-und-öffentliche-seite) ansteht oder jemand mitspielen möchte,
-- eine Woche vorbei ist: montags um neun, wer wie lange gespielt hat und ob der Server abgestürzt ist.
+| Thema     | Ereignisse                                                                                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Whitelist | Jemand möchte mitspielen, steht vor der Tür, wurde eingeladen, rückt nach, sein Zugang ist abgelaufen, oder jemand war zu lange nicht da                      |
+| Server    | Abgestürzt, ruckelt, gestartet, gestoppt, CPU, Arbeitsspeicher oder Speicherplatz knapp, Rechner nicht erreichbar                                             |
+| Spieler   | Zum ersten Mal da, gekommen, gegangen, gestorben, einen Fortschritt geschafft                                                                                 |
+| Betrieb   | Backup fertig oder gescheitert, [Aufgabe](server.md#aufgaben) gescheitert, Updates verfügbar, Anmeldung von einem neuen Gerät, Termin steht an, Wochenbericht |
+
+Den Wochenbericht gibt es montags um neun: wer wie lange gespielt hat und ob der Server abgestürzt ist.
+
+### Die Glocke
+
+Sie steht oben neben dem Namen und zeigt, wie viel neu ist. Jede Person hat ihre eigene Auswahl und sieht nur, was sie sehen darf. Was die Whitelist betrifft, bekommt nur, wer bei dem Server das Recht **Spieler** hat.
+
+- **Wartet auf dich** steht ganz oben: Anfragen nimmst du dort gleich an, und wer vor der Tür steht, kommt mit einem Klick rein. Einen abgestürzten Server startest du dort wieder.
+- **Benachrichtigungen einstellen** öffnet die Auswahl nach Ereignis und nach Server. Mit **Gleich zeigen** erscheint jede Neuigkeit auch sofort am Rand.
+- **Auch wenn diese Leute kommen:** Such dir einzelne Spieler aus. Du findest das unter **Spieler** bei jeder Person.
+
+### In euren Kanälen
+
+Unter **Verwaltung › Benachrichtigungen** verbindest du Discord, Telegram, Slack, ntfy oder eine eigene Adresse, auf Wunsch für jeden Server einen anderen Kanal. Dorthin geht auf Wunsch auch der Chat aus dem Spiel.
 
 Bei Discord hält eine Statusnachricht außerdem laufend fest, welche Server an sind und wer spielt. Soll der Chat auch in die andere Richtung gehen, verbinde einen [eigenen Bot](verwaltung.md#discord). Eine eigene Adresse bekommt jedes Ereignis als JSON per `POST`. Der Kopf `x-headland-signature` enthält die Unterschrift mit HMAC-SHA256, damit dein Programm prüfen kann, ob die Nachricht echt ist.
 
@@ -150,6 +164,7 @@ Unter **Konto › Benachrichtigungen auf deinen Geräten** meldet sich Headland 
 
 - Headland braucht dafür eine Domain mit [HTTPS](https.md).
 - Auf iPhone und iPad geht es ab iOS 16.4. Leg Headland dort zuerst über **Teilen** auf den Home-Bildschirm und öffne es von dort.
+- **Nachts Ruhe:** Du bestimmst, von wann bis wann. Abstürze, knapper Speicher und ausgefallene Rechner kommen trotzdem.
 - Zugestellt wird über den Dienst des Browsers, also Google, Mozilla, Apple oder Microsoft. Den Inhalt verschlüsselt Headland vorher, lesen kann ihn nur dein Gerät.
 
 ## Statusseite und Abzeichen
@@ -224,6 +239,11 @@ Alles liegt im Ordner `data` neben der `compose.yaml`:
 | Passkeys und verbundene Konten              | bis du sie löschst                      |
 | Orte auf der Karte                          | bis du sie löschst                      |
 | Notizen, Verwarnungen und Sperren           | bis du sie löschst                      |
+| Einträge der Whitelist und wer kam wie      | bis die Person nicht mehr drauf steht   |
+| Verlauf der Whitelist                       | 180 Tage                                |
+| Wer vergeblich beitreten wollte             | 14 Tage danach, ausgeblendet 180 Tage   |
+| Schlüssel und wer sie eingelöst hat         | bis du sie löschst                      |
+| Neuigkeiten in der Glocke                   | 30 Tage                                 |
 | Nachrichten für später                      | bis sie gelesen sind, höchstens 90 Tage |
 | Termine und entschiedene Anfragen           | 60 Tage danach                          |
 | Geräte für Benachrichtigungen               | bis du sie ausschaltest                 |
@@ -243,9 +263,10 @@ Headland schickt keine Nutzungsdaten an uns oder andere. Verbindungen nach drau�
 | Docker Hub                                                    | Java und MariaDB                                                            |
 | Mojang, Paper, Purpur, Fabric, Quilt, Forge, NeoForge         | Versionen und Downloads der Software                                        |
 | Mojang                                                        | Namen und Köpfe der Spieler                                                 |
+| Mojang                                                        | Das Spiel selbst, für die Bilder der Gegenstände, abschaltbar               |
 | Modrinth, CurseForge                                          | Mods, Plugins, Modpacks und Datenpakete                                     |
-| GeyserMC                                                      | Geyser und Floodgate, wenn du Bedrock einrichtest                           |
-| GitHub                                                        | Ob es eine neue Version gibt, abschaltbar                                   |
+| GeyserMC                                                      | Geyser und Floodgate, wenn du Bedrock einrichtest, und Namen von dort       |
+| GitHub, Modrinth, CurseForge                                  | Zweimal am Tag, ob es neue Versionen gibt, abschaltbar                      |
 | GitHub, Projekt `misode/mcmeta`                               | Namen von Gegenständen, Biomen und Fortschritten, Befehle zum Ergänzen      |
 | Discord, GitHub, Google oder dein Anmeldedienst               | Nur, wenn du ihn unter **Verwaltung › Anmeldung** einrichtest               |
 | mclo.gs                                                       | Nur, wenn du ein Protokoll teilst                                           |

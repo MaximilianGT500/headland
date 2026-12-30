@@ -1,40 +1,80 @@
 import { BellRing, MoreHorizontal } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type SubmitEvent } from 'react'
 import type { NotifyEvent, PushDevice } from '@shared/types.ts'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { plural } from '../lib/format.ts'
-import { t } from '../lib/i18n.ts'
-import { ownDevice, reachOf, turnOff, turnOn } from '../lib/push.ts'
+import { rich, t } from '../lib/i18n.ts'
+import { changeDevice, ownDevice, type PushWish, reachOf, turnOff, turnOn } from '../lib/push.ts'
 import { NOTICE } from '../lib/words.ts'
-import { Button } from '../ui/controls.tsx'
+import { Button, Select, Switch } from '../ui/controls.tsx'
 import { Empty, Loaded, Section, Setting } from '../ui/layout.tsx'
 import { complain, Dialog, Menu, notify } from '../ui/overlay.tsx'
 import { deviceOf } from './logins.tsx'
 import { EventPicks, ServerPicks } from './picks.tsx'
 
-const USUAL: NotifyEvent[] = ['crash', 'resources', 'date', 'request']
+const USUAL: NotifyEvent[] = ['crash', 'resources', 'node', 'request', 'knock', 'date']
+const NIGHT = { from: 22, to: 7 }
+const HOURS = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: t`${hour} Uhr` }))
 const HINT = {
-  ready: t`Dann meldet sich Headland auch, wenn der Browser zu ist: bei Abstürzen, Terminen und Anfragen.`,
+  ready: t`Dann meldet sich Headland auch, wenn der Browser zu ist: bei Abstürzen, Anfragen und Terminen.`,
   insecure: t`Das braucht eine Domain mit HTTPS. Über eine IP-Adresse gehen Benachrichtigungen im Browser nicht.`,
   phone: t`Leg Headland zuerst über „Teilen“ auf den Home-Bildschirm und öffne es von dort. Dann kannst du es hier einschalten.`,
   missing: t`Dieser Browser kann keine Benachrichtigungen empfangen, wenn er zu ist.`,
 }
 
 function PushForm({ device, publicKey, onDone }: { device: PushDevice | null; publicKey: string; onDone: (own: string | null) => void }) {
-  const [events, setEvents] = useState(device?.events ?? USUAL)
-  const [servers, setServers] = useState(device?.servers ?? [])
+  const [wish, setWish] = useState<PushWish>({
+    events: device?.events ?? USUAL,
+    servers: device?.servers ?? [],
+    quiet: device?.quiet ?? null,
+  })
+  const { events, quiet, servers } = wish
   const save = useSend(async () => {
-    if (device) await send('PUT', `account/push/${encodeURIComponent(device.id)}`, { events, servers })
-    return device ? null : (await turnOn(publicKey, events, servers)).id
+    if (device) await changeDevice(device.id, wish)
+    return device ? null : (await turnOn(publicKey, wish)).id
   }, ['account/push'])
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, { onSuccess: onDone, onError: complain })
   }
   return (
     <form noValidate onSubmit={submit} className="grid grid-cols-1 gap-5">
-      <EventPicks chosen={events} onChange={setEvents} />
-      <ServerPicks chosen={servers} onChange={setServers} all={t`Ohne Auswahl gilt es für alle, die du siehst.`} />
+      <EventPicks chosen={events} onChange={(next) => setWish({ ...wish, events: next })} />
+      <ServerPicks
+        chosen={servers}
+        onChange={(next) => setWish({ ...wish, servers: next })}
+        all={t`Ohne Auswahl gilt es für alle, die du siehst.`}
+      />
+      <div className="border-t border-line">
+        <Setting title={t`Nachts Ruhe`} hint={t`Abstürze und Ausfälle kommen trotzdem.`}>
+          {(id) => (
+            <Switch
+              id={id}
+              label={t`Nachts Ruhe`}
+              checked={quiet !== null}
+              onChange={(on) => setWish({ ...wish, quiet: on ? NIGHT : null })}
+            />
+          )}
+        </Setting>
+        {quiet && (
+          <div className="flex flex-wrap items-center gap-2.5 pt-3 text-sm text-soft">
+            {rich(t`Von <0/> bis <1/>`, [
+              <Select
+                label={t`Ruhe ab`}
+                value={String(quiet.from)}
+                options={HOURS}
+                onChange={(from) => setWish({ ...wish, quiet: { ...quiet, from: Number(from) } })}
+              />,
+              <Select
+                label={t`Ruhe bis`}
+                value={String(quiet.to)}
+                options={HOURS}
+                onChange={(to) => setWish({ ...wish, quiet: { ...quiet, to: Number(to) } })}
+              />,
+            ])}
+          </div>
+        )}
+      </div>
       <div className="flex justify-end">
         <Button type="submit" look="solid" busy={save.isPending} disabled={events.length === 0}>
           {device ? t`Speichern` : t`Einschalten`}
@@ -86,6 +126,7 @@ export function PushPart() {
                       <>
                         {device.events.map((event) => NOTICE[event]).join(', ')}
                         {device.servers.length > 0 && ` (${plural(device.servers.length, t`Server`, t`Server¦mehrere`)})`}
+                        {device.quiet && `. ${t`Ruhe von ${device.quiet.from} bis ${device.quiet.to} Uhr`}`}
                       </>
                     }
                   >

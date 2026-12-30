@@ -1,5 +1,7 @@
 import type { ContentKind, JvmProfile, Software } from './software.ts'
+import type { GateRules } from './gate.ts'
 import type { Kit, Scores } from './gifts.ts'
+import type { Item } from './items.ts'
 import type { Brand, Look } from './look.ts'
 import type { PublicPage } from './meeting.ts'
 import type { Announcement, ChatReply, Macro, Poll, Reward } from './stage.ts'
@@ -179,6 +181,8 @@ export interface ExtraPort {
   protocol: 'tcp' | 'udp'
   note: string
 }
+export const bedrockPortOf = ({ extraPorts }: { extraPorts: ExtraPort[] }): number | null =>
+  extraPorts.find(({ protocol, note }) => protocol === 'udp' && /bedrock/i.test(note))?.port ?? null
 
 export interface PlayerButton {
   label: string
@@ -215,6 +219,7 @@ export interface ServerSettings {
   scores: Scores
   post: boolean
   page: PublicPage
+  gate: GateRules
 }
 
 export interface Installed {
@@ -489,7 +494,9 @@ export interface Words {
   biome: Record<string, string>
   effect: Record<string, string>
   enchantment: Record<string, string>
-  advancement: Record<string, [title: string, text: string]>
+  brew: Record<string, string>
+  wear: Record<string, number>
+  advancement: Record<string, [title: string, text: string, picture: string]>
 }
 
 export interface Border {
@@ -607,12 +614,12 @@ export interface PlayersState {
   bannedIps: { ip: string; reason: Text }[]
 }
 
-export interface Item {
-  slot: number
-  id: string
-  count: number
-  damage: number | null
-  enchanted: boolean
+export interface PicturesState {
+  on: boolean
+  stamp: string | null
+  version: string | null
+  busy: boolean
+  problem: Text | null
 }
 
 export interface PlayerProfile {
@@ -628,7 +635,7 @@ export interface PlayerProfile {
   inventory: Item[]
   chest: Item[]
   stats: { label: Text; value: Text }[]
-  mined: { ore: Text; count: number; per: number; limit: number; odd: boolean }[]
+  mined: { id: string; ore: Text; count: number; per: number; limit: number; odd: boolean }[]
   visits: { joinedAt: number; leftAt: number | null }[]
 }
 
@@ -982,6 +989,8 @@ export interface NodeHello {
 }
 
 export interface NodeOrders {
+  pictures: boolean
+  news: boolean
   name: string
   address: string
   language: Language
@@ -1114,29 +1123,65 @@ export interface AuditEntry {
 }
 
 export type NotifyEvent =
-  'start' | 'stop' | 'crash' | 'join' | 'leave' | 'chat' | 'death' | 'feat' | 'backup' | 'resources' | 'date' | 'request' | 'weekly'
+  | 'start'
+  | 'stop'
+  | 'crash'
+  | 'lag'
+  | 'join'
+  | 'leave'
+  | 'newcomer'
+  | 'chat'
+  | 'death'
+  | 'feat'
+  | 'request'
+  | 'knock'
+  | 'gate'
+  | 'date'
+  | 'backup'
+  | 'task'
+  | 'update'
+  | 'resources'
+  | 'node'
+  | 'login'
+  | 'weekly'
 
 export const NOTIFY_EVENT: Record<NotifyEvent, Text> = {
   start: m`Server gestartet`,
   stop: m`Server gestoppt`,
   crash: m`Server abgestürzt`,
+  lag: m`Server ruckelt`,
   join: m`Jemand kommt`,
   leave: m`Jemand geht`,
+  newcomer: m`Jemand ist zum ersten Mal da`,
   chat: m`Chat im Spiel`,
   death: m`Jemand stirbt`,
   feat: m`Jemand schafft einen Fortschritt`,
-  backup: m`Backup fertig oder gescheitert`,
-  resources: m`CPU, RAM oder Speicherplatz knapp`,
-  date: m`Termin steht an`,
   request: m`Jemand möchte mitspielen`,
+  knock: m`Jemand steht vor der Tür, aber nicht auf der Whitelist`,
+  gate: m`Whitelist ändert sich von selbst`,
+  date: m`Termin steht an`,
+  backup: m`Backup fertig oder gescheitert`,
+  task: m`Aufgabe gescheitert`,
+  update: m`Updates verfügbar`,
+  resources: m`CPU, RAM oder Speicherplatz knapp`,
+  node: m`Rechner nicht erreichbar`,
+  login: m`Anmeldung von einem neuen Gerät`,
   weekly: m`Wochenbericht am Montag`,
 }
+
+export const NOTIFY_GROUPS: { title: Text; events: NotifyEvent[] }[] = [
+  { title: m`Whitelist`, events: ['request', 'knock', 'gate'] },
+  { title: m`Server¦mehrere`, events: ['crash', 'lag', 'start', 'stop', 'resources', 'node'] },
+  { title: m`Spieler¦mehrere`, events: ['newcomer', 'join', 'leave', 'chat', 'death', 'feat'] },
+  { title: m`Betrieb`, events: ['backup', 'task', 'update', 'login', 'date', 'weekly'] },
+]
 
 export interface PushDevice {
   id: string
   agent: string
   events: NotifyEvent[]
   servers: string[]
+  quiet: { from: number; to: number } | null
 }
 
 export type HookKind = 'discord' | 'telegram' | 'slack' | 'ntfy' | 'json'

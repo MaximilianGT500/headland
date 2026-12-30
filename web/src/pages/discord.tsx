@@ -1,5 +1,5 @@
 import { ExternalLink, Plus } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import {
   DISCORD_EVENTS,
   DISCORD_USUAL,
@@ -44,7 +44,7 @@ function TokenForm({ onDone }: { onDone?: () => void }) {
   const [token, setToken] = useState('')
   const save = useSend(() => send('PUT', 'discord', { token }), ['discord'])
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {
@@ -151,14 +151,23 @@ function LinkForm({ info, link, servers, onDone }: { info: DiscordInfo; link: Di
     }
     const [guild] = info.guilds
     const usual = guild?.channels.find(({ name, lacks }) => /minecraft|mc|server/i.test(name) && lacks.length === 0) ?? guild?.channels[0]
-    return { guild: guild?.id ?? '', channel: usual?.id ?? '', chat: true, events: DISCORD_USUAL, board: '', crew: [], chiefs: [] }
+    return {
+      guild: guild?.id ?? '',
+      channel: usual?.id ?? '',
+      chat: true,
+      events: DISCORD_USUAL,
+      board: '',
+      crew: [],
+      chiefs: [],
+      players: [],
+    }
   })
   const change = (patch: Partial<DiscordWish>) => setDraft((before) => ({ ...before, ...patch }))
   const save = useSend(() => send('PUT', `discord/links/${server}`, draft), ['discord'])
   const problems = fieldsOf(save.error)
   const guild = info.guilds.find(({ id }) => id === draft.guild)
   const channels = channelOptions(guild?.channels ?? [])
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, { onSuccess: onDone, onError: complainOutsideFields })
   }
@@ -186,7 +195,7 @@ function LinkForm({ info, link, servers, onDone }: { info: DiscordInfo; link: Di
               label={t`Discord-Server`}
               value={draft.guild}
               options={info.guilds.map(({ id: value, name }) => ({ value, label: name }))}
-              onChange={(next) => change({ guild: next, channel: '', board: '', crew: [], chiefs: [] })}
+              onChange={(next) => change({ guild: next, channel: '', board: '', crew: [], chiefs: [], players: [] })}
               className="h-9 w-full"
             />
           )}
@@ -225,6 +234,13 @@ function LinkForm({ info, link, servers, onDone }: { info: DiscordInfo; link: Di
           />
         )}
       </Field>
+      <RolePicks
+        title={t`Sich selbst auf die Whitelist setzen`}
+        hint={t`Mit /${ORDERS.join.names[wanted] ?? 'join'} und dem Namen aus Minecraft. Wer die Rolle verliert oder geht, steht nach spätestens einer Stunde nicht mehr drauf.`}
+        roles={guild?.roles ?? []}
+        chosen={draft.players}
+        onChange={(players) => change({ players })}
+      />
       <RolePicks
         title={t`Starten, stoppen und Anfragen annehmen`}
         hint={t`Wer eine dieser Rollen hat, sieht auch die Knöpfe dafür.`}
@@ -282,6 +298,7 @@ function Links({ info, servers, onEdit }: { info: DiscordInfo; servers: Server[]
                   link.chat && t`Chat`,
                   link.events.length > 0 && t`Meldungen`,
                   link.board !== '' && t`Status in ${nameOf(link.board)}`,
+                  link.players.length > 0 && t`Whitelist`,
                   link.crew.length > 0 && t`Steuern`,
                 ].filter((entry) => typeof entry === 'string'),
               )}
@@ -303,7 +320,11 @@ function Links({ info, servers, onEdit }: { info: DiscordInfo; servers: Server[]
   )
 }
 
-const WHO = { crew: t`Rollen, die steuern dürfen`, chiefs: t`Rollen mit Zugriff auf die Konsole` }
+const WHO = {
+  players: t`Rollen, die sich selbst eintragen dürfen`,
+  crew: t`Rollen, die steuern dürfen`,
+  chiefs: t`Rollen mit Zugriff auf die Konsole`,
+}
 
 const Orders = () => (
   <Section title={t`Befehle auf Discord`}>

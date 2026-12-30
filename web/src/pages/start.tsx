@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Check, ChevronRight, Plus } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import type { Host, MainState, NodeInfo, PanelSettings } from '@shared/types.ts'
 import { Contact, NodeForm, SetUpSteps, type SetUp } from '../app/machines.tsx'
 import { useMain, useNodes } from '../app/nodes.ts'
@@ -132,7 +132,7 @@ function AddressStep({ settings, onDone }: { settings: PanelSettings; onDone: (a
   const [address, setAddress] = useState(settings.address || (NEARBY.test(location.hostname) ? '' : location.hostname))
   const save = useSend(() => send('PUT', 'settings', { address }), ['settings', 'host', 'servers'])
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, { onSuccess: () => onDone(address), onError: complainOutsideFields })
   }

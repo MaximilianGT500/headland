@@ -28,6 +28,8 @@ import { createDrives } from './drive.ts'
 import { reasonOf, Refusal } from './errors.ts'
 import { createFeats } from './feats.ts'
 import { createFiles } from './files.ts'
+import { createGate } from './gate.ts'
+import { createGateKeys } from './gatekeys.ts'
 import { createGenerator } from './generate.ts'
 import { createGreeter } from './greeter.ts'
 import { createHistory } from './history.ts'
@@ -39,6 +41,7 @@ import { createMarket } from './market.ts'
 import { createMaster } from './master.ts'
 import { createMover } from './mover.ts'
 import { createNetworks } from './network.ts'
+import { createNews } from './news.ts'
 import { createNodes } from './nodes.ts'
 import { createNotices } from './notices.ts'
 import { createNotify } from './notify.ts'
@@ -50,6 +53,7 @@ import { createPasskeys } from './passkeys.ts'
 import { createProbes } from './probe.ts'
 import { createProviders } from './providers.ts'
 import { createPacks } from './packs.ts'
+import { createPictures } from './pictures.ts'
 import { createPlaces } from './places.ts'
 import { createPlayers } from './players.ts'
 import { createPool } from './pool.ts'
@@ -65,9 +69,11 @@ import { createSoftware } from './software.ts'
 import { inOwn, ownLanguage, setOwnLanguage } from './speech.ts'
 import { createStage } from './stage.ts'
 import { createStats } from './stats.ts'
+import { createStock } from './stock.ts'
 import { createStorages } from './storage.ts'
 import { createTasks } from './tasks.ts'
 import { createTemplates } from './templates.ts'
+import { createUpdates } from './updates.ts'
 import { createVoice } from './voice.ts'
 import { createWeb } from './web.ts'
 import { createWorlds } from './worlds.ts'
@@ -115,18 +121,20 @@ export function createPanel(config: Config) {
   const detective = createDetective({ config, content, jobs, live, probes, servers, web })
   const packs = createPacks({ config, servers, market, web, jobs, runtime, software, backups, content })
   const networks = createNetworks({ servers, live })
-  const notify = createNotify({ db, live, web, servers, backups, stats })
+  const notify = createNotify({ db, live, servers, backups, stats })
   const stage = createStage({ servers, history })
   const greeter = createGreeter({ db, live, servers, stage })
   const places = createPlaces({ db, live, servers, worlds, stage })
   const master = createMaster({ db, players, servers, stage })
   const dictionary = createDictionary({ config, servers, web })
+  const pictures = createPictures({ config, db, jobs, live, pool, servers, web })
   const feats = createFeats({ db, worlds })
   const records = createRecords({ db, live, players, servers, stage })
   const contests = createContests({ db, dictionary, live, master, notify, servers, stage })
   const offers = createOffers({ config, content, market, packs, servers })
   const voice = createVoice({ content, jobs, live, servers })
-  const meetings = createMeetings({ contests, db, live, notify, offers, places, records, servers, stage, voice, worlds })
+  const gate = createGate({ db, live, master, notify, players, servers, stage })
+  const meetings = createMeetings({ contests, db, gate, live, notify, offers, places, servers, stage, voice, worlds })
   const reviews = createReviews({ db, servers, worlds })
   const reports = createReports({ db, notify, servers })
   const tasks = createTasks({ db, servers, backups, notify, live, content, stage })
@@ -135,11 +143,14 @@ export function createPanel(config: Config) {
   const logs = createLogs({ servers })
   const resources = createResources({ servers, files, pool })
   const storages = createStorages({ config, db, live, pool, servers })
+  const stock = createStock({ config, jobs, live, players, pool, servers, worlds })
   const commands = createCommands({ config, servers, web })
   const nodes = createNodes({
     db,
     live,
     orders: () => ({
+      pictures: db.readSetting<boolean>('pictures') ?? true,
+      news: db.readSetting<boolean>('news') ?? true,
       language: ownLanguage(),
       curseforge: db.readSetting<string>('curseforge') ?? '',
       hooks: notify.all(),
@@ -147,7 +158,15 @@ export function createPanel(config: Config) {
     }),
   })
   const brand = createBrand({ db, config })
-  const pushes = createPushes({ auth, contact: config.home, db, icon: () => brand.manifest().icons[0]!.src })
+  const news = createNews({ auth, db, live })
+  const pushes = createPushes({
+    allows: news.allows,
+    watches: news.watches,
+    auth,
+    contact: config.home,
+    db,
+    icon: () => brand.manifest().icons[0]!.src,
+  })
   const main = (): MainNode => ({
     name: '',
     place: '',
@@ -167,6 +186,7 @@ export function createPanel(config: Config) {
   })
   const notices = createNotices(db)
   const releases = createReleases({ config, db, web })
+  const updates = createUpdates({ config, content, db, jobs, notify, releases, servers })
   const hosts = createHosts({
     db,
     look: async () => [
@@ -191,14 +211,30 @@ export function createPanel(config: Config) {
   const drives = createDrives(files)
   const sftp = createSftp({ config, db, auth, audit, drives, nodes, fleet })
   const board = config.nodeKey ? null : createBoard({ db, notify, fleet })
-  const discord = config.nodeKey ? null : createDiscord({ config, db, fleet, live })
+  const gateKeys = createGateKeys({ db, fleet, live })
+  const discord = config.nodeKey ? null : createDiscord({ config, db, fleet, keys: gateKeys, live })
   if (discord) {
     const pass = (told: Told) => {
+      news.keep(told)
       void pushes.tell(told).catch(() => undefined)
       discord.told(told)
     }
     notify.listen(pass)
     nodes.onTold(pass)
+    nodes.onTurn((name, up, problem) =>
+      up
+        ? notify.node(m`${name} ist wieder da`, '')
+        : notify.node(m`${name} ist nicht erreichbar`, problem ?? m`Seit einer Minute keine Antwort.`),
+    )
+    auth.watch(
+      ({ user, name, ip, browser, system }) =>
+        notify.login(
+          m`${name} hat sich von einem neuen Gerät angemeldet`,
+          m`${[browser, system].filter(Boolean).join(', ') || '?'}, ${ip || '?'}`,
+          user,
+        ),
+      (name, ip) => notify.login(m`Viele falsche Passwörter für ${name}`, m`Von ${ip || '?'}. Headland bremst diese Adresse jetzt.`, null),
+    )
   }
   const bundles = createBundles({ config, databases, db, live, servers, tasks })
   const courier = createCourier({ backups, bundles, config, db, jobs, live, pool, servers, tasks })
@@ -223,6 +259,8 @@ export function createPanel(config: Config) {
     hosts.tidy()
     ai.tidy()
     records.tidy()
+    gate.tidy()
+    news.tidy()
     meetings.tidy()
     const sweep = async (folder: string, after: number): Promise<void> => {
       for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
@@ -261,6 +299,7 @@ export function createPanel(config: Config) {
     servers,
     stats,
     storages,
+    stock,
     backups,
     files,
     worlds,
@@ -286,6 +325,8 @@ export function createPanel(config: Config) {
     master,
     feats,
     records,
+    gate,
+    gateKeys,
     contests,
     meetings,
     offers,
@@ -295,6 +336,7 @@ export function createPanel(config: Config) {
     commands,
     detective,
     dictionary,
+    pictures,
     logs,
     resources,
     advisor,
@@ -309,7 +351,9 @@ export function createPanel(config: Config) {
       await useDocker()
     },
     notices,
+    news,
     releases,
+    updates,
     audit,
     brakes,
     drives,
@@ -347,7 +391,7 @@ export function createPanel(config: Config) {
       for (const work of ends) work()
       clearInterval(timer)
       clearInterval(pulse)
-      releases.close()
+      updates.close()
       await sftp.close()
       await drives.close()
       nodes.close()
@@ -358,6 +402,7 @@ export function createPanel(config: Config) {
       greeter.close()
       master.close()
       records.close()
+      gate.close()
       meetings.close()
       contests.close()
       reports.close()

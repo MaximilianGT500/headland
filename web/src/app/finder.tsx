@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type SubmitEvent } from 'react'
 import { homeOf, STRUCTURES } from '@shared/finds.ts'
 import { atLeast } from '@shared/software.ts'
 import type { Found, MapInfo, ServerDetail } from '@shared/types.ts'
@@ -61,7 +61,7 @@ export function Finder({
     { value: 'spawn', label: t`Spawn` },
     ...info.players.filter((player) => player.dimension === dimension).map(({ uuid, name }) => ({ value: uuid, label: name })),
   ]
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     if (way === 'spot') {
       if (numbers.length < 2) return

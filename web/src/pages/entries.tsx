@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Role } from '@shared/rights.ts'
 import { ENTRY_KINDS, type EntryKind, type EntrySettings } from '@shared/types.ts'
 import { ENTRY_TITLE } from '../app/entries.tsx'
@@ -49,7 +49,7 @@ function EntryForm({ entry, kinds, back, onDone }: { entry: EntrySettings | null
   const problems = fieldsOf(save.error)
   const { text, url } = WHERE[draft.kind]
   const address = `${back}${draft.kind}`
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

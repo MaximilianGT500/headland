@@ -26,6 +26,11 @@ const TABLES = {
   contests: ['id', 'server_id', 'date_id', 'date_at', 'at', 'record', 'state'],
   dates: ['id', 'server_id', 'record', 'told'],
   requests: ['id', 'server_id', 'name', 'text', 'at', 'state', 'by_name'],
+  gates: ['server_id', 'lost', 'ticked', 'door'],
+  guests: ['server_id', 'uuid', 'name', 'how', 'by_name', 'at', 'until', 'kept', 'away', 'note', 'seen', 'lost', 'warned', 'gift', 'daily'],
+  knocks: ['server_id', 'name', 'uuid', 'count', 'first_at', 'last_at', 'quiet'],
+  queue: ['id', 'server_id', 'name', 'how', 'by_name', 'at', 'wish'],
+  gatelog: ['server_id', 'at', 'what', 'name', 'how', 'by_name'],
   backups: ['id', 'server_id', 'at', 'note', 'reason', 'size', 'added', 'files', 'kept', 'checked_at', 'damaged', 'away_at'],
 } as const
 type Table = keyof typeof TABLES

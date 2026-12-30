@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type SubmitEvent } from 'react'
 import { readForm } from '@shared/forms/index.ts'
 import type { FileContent, FileEntry, Job, ServerDetail, Version } from '@shared/types.ts'
 import { ConfigForm } from '../app/form.tsx'
@@ -95,7 +95,7 @@ function NameForm({
   const [name, setName] = useState(start)
   const [problem, setProblem] = useState<string | null>(null)
   const { action, label, hint } = WISHES[wish]
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     if (!name.trim() && wish !== 'move') return setProblem(t`Trag einen Namen ein`)
     onDone(name.trim()).then(onClose, (error: Error) => setProblem(fieldsOf(error).name ?? error.message))

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { crc32, deflateSync, gunzipSync, gzipSync, inflateSync } from 'node:zlib'
+import { gunzipSync, gzipSync, inflateSync } from 'node:zlib'
 import { CELLS, LOWEST, NOTHING } from '../shared/tiles.ts'
 import { blend, colorOf, shineOf } from './colors.ts'
 import { unpackLz4 } from './lz4.ts'
@@ -409,34 +409,6 @@ export function shrink(pixels: Buffer, side: number, by: number): Buffer {
       result[at + 3] = count * 2 >= by * by ? 255 : 128
     }
   return result
-}
-
-export function encodePng(pixels: Buffer, side: number): Buffer {
-  const rows = Buffer.alloc((side * 4 + 1) * side)
-  for (let row = 0; row < side; row++) {
-    const target = row * (side * 4 + 1)
-    rows[target] = 1
-    const source = row * side * 4
-    for (let at = 0; at < side * 4; at++) rows[target + 1 + at] = (pixels[source + at]! - (at >= 4 ? pixels[source + at - 4]! : 0)) & 255
-  }
-  const part = (type: string, body: Buffer) => {
-    const chunk = Buffer.alloc(12 + body.length)
-    chunk.writeUInt32BE(body.length, 0)
-    chunk.write(type, 4, 'latin1')
-    body.copy(chunk, 8)
-    chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + body.length)), 8 + body.length)
-    return chunk
-  }
-  const head = Buffer.alloc(13)
-  head.writeUInt32BE(side, 0)
-  head.writeUInt32BE(side, 4)
-  head.set([8, 6, 0, 0, 0], 8)
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    part('IHDR', head),
-    part('IDAT', deflateSync(rows, { level: 4 })),
-    part('IEND', Buffer.alloc(0)),
-  ])
 }
 
 const rebuild = (file: Buffer, keep: Slot[]) => compose(keep.map((slot) => ({ file, slot })))

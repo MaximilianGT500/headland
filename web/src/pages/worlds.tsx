@@ -1,5 +1,5 @@
 import { Download, MoreHorizontal, Plus, Upload } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { GameRule, GameRules, Hit, Job, NewWorld, ResourcePack, ServerDetail, TrimResult, World } from '@shared/types.ts'
 import { has } from '../app/nav.ts'
 import { useMe } from '../app/session.tsx'
@@ -30,7 +30,7 @@ function NewWorldDialog({ server, open, onClose }: { server: ServerDetail; open:
   const create = useSend(() => send('POST', `servers/${server.id}/worlds`, draft), [`servers/${server.id}/worlds`])
   const problems = fieldsOf(create.error)
   const change = (patch: Partial<NewWorld>) => setDraft((before) => ({ ...before, ...patch }))
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     create.mutate(undefined, {
       onSuccess: () => {
@@ -97,7 +97,7 @@ function ImportDialog({ server, open, onClose }: { server: ServerDetail; open: b
     return send<{ job: Job }>('POST', `servers/${server.id}/worlds/import`, { name, upload })
   }, [])
   const problems = fieldsOf(start.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     start.mutate(undefined, {
       onSuccess: () => {

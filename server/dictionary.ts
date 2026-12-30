@@ -17,15 +17,18 @@ const CODES: Record<Language, string> = {
   pl: 'pl_pl',
   pt: 'pt_br',
 }
-const SHAPE = 2
+const SHAPE = 3
+const BREWED = /^item\.minecraft\.(potion|splash_potion|lingering_potion|tipped_arrow)\.effect\.(\w+)$/
 const TABS = ['story', 'nether', 'end', 'adventure', 'husbandry']
 
 type Registries = Record<string, string[] | undefined>
 type Lines = Record<string, string | undefined>
+type Traits = Record<string, Record<string, unknown> | undefined>
+type Goals = Record<string, { display?: { icon?: { id?: string; item?: string } } } | undefined>
 
 export type Dictionary = ReturnType<typeof createDictionary>
 
-export function buildWords(version: string, registries: Registries, lines: Lines): Words {
+export function buildWords(version: string, registries: Registries, lines: Lines, traits: Traits = {}, goals: Goals = {}): Words {
   const named = (ids: string[] | undefined, ...groups: string[]) =>
     Object.fromEntries(
       (ids ?? []).flatMap((id) => {
@@ -44,12 +47,26 @@ export function buildWords(version: string, registries: Registries, lines: Lines
     biome: named(registries['worldgen/biome'] ?? registries.biome, 'biome'),
     effect: named(registries.mob_effect, 'effect'),
     enchantment: named(registries.enchantment, 'enchantment'),
+    brew: Object.fromEntries(
+      Object.entries(lines).flatMap(([key, line]) => {
+        const [, kind, potion] = BREWED.exec(key) ?? []
+        return kind && potion && line ? [[`${kind}.${potion}`, line]] : []
+      }),
+    ),
+    wear: Object.fromEntries(
+      Object.entries(traits).flatMap(([id, parts]) => {
+        const most = parts?.['minecraft:max_damage']
+        return typeof most === 'number' ? [[id, most]] : []
+      }),
+    ),
     advancement: Object.fromEntries(
-      (registries.advancement ?? []).flatMap((id): [string, [string, string]][] => {
+      (registries.advancement ?? []).flatMap((id): [string, [string, string, string]][] => {
         const [tab = '', ...rest] = id.split('/')
         const key = `advancements.${tab}.${rest.join('.')}`
         const title = TABS.includes(tab) && lines[`${key}.title`]
-        return title ? [[id, [title, lines[`${key}.description`] ?? '']]] : []
+        const icon = goals[id]?.display?.icon
+        const picture = (icon?.id ?? icon?.item ?? '').replace(/^minecraft:/, '')
+        return title ? [[id, [title, lines[`${key}.description`] ?? '', picture]]] : []
       }),
     ),
   }
@@ -64,12 +81,21 @@ export function createDictionary({ config, servers, web }: { config: Config; ser
       .catch(() => [] as { id: string; stable: boolean }[])
     return list.find(({ stable }) => stable)?.id ?? null
   }
+  const traitsOf = (version: string) => web.cached<Traits>(`${SOURCE}/${version}-summary/item_components/data.min.json`, 10)
   const build = async (version: string, language: Language): Promise<Words | null> => {
     const [registries, lines] = await Promise.all([
       web.cached<Registries>(`${SOURCE}/${version}-summary/registries/data.min.json`, 10),
       web.cached<Lines>(`${SOURCE}/${version}-assets-json/assets/minecraft/lang/${CODES[language]}.json`, 10),
     ]).catch(() => [null, null] as const)
-    return registries && lines ? buildWords(version, registries, lines) : null
+    if (!registries || !lines) return null
+    const traits = await traitsOf(version)
+      .catch(async () => {
+        const other = await newest()
+        return other ? traitsOf(other) : {}
+      })
+      .catch(() => ({}))
+    const goals = await web.cached<Goals>(`${SOURCE}/${version}-summary/data/advancement/data.min.json`, 10).catch(() => ({}))
+    return buildWords(version, registries, lines, traits, goals)
   }
   const load = (version: string, language: Language): Promise<Words | null> => {
     const key = `${version}-${language}`

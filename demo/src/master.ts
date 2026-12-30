@@ -20,6 +20,7 @@ import { say } from '../../web/src/lib/i18n.ts'
 import { me, needRunning, newId, NOTE, Refused, type Work } from './base.ts'
 import { detailOf, recording, replyOf, serverOf, servers } from './data.ts'
 import { contestFor } from './contests.ts'
+import { admit, hear, settle } from './gate.ts'
 import { changed, happen, print, work } from './wire.ts'
 
 const MINUTE = 60_000
@@ -65,7 +66,8 @@ function answer(id: string, request: string, yes: boolean) {
   const found = meetingOf(id).requests.find((entry) => entry.id === request)
   if (!found) return
   Object.assign(found, { state: yes ? 'yes' : 'no', by: me() } satisfies Partial<JoinRequest>)
-  if (yes) print(id, `Added ${found.name} to the whitelist`)
+  if (yes) admit(id, found.name, { how: 'request', by: me() })
+  settle('request', id, request, yes)
 }
 
 const hostOf = (slug: string) => {
@@ -207,8 +209,10 @@ export const MASTER: Record<string, Work> = {
     const { id } = hostOf(slug!)
     if (meetingOf(id).requests.some((entry) => entry.name === name && entry.state === 'open'))
       throw new Refused(409, m`Für ${name} gibt es schon eine Anfrage`)
-    meetingOf(id).requests.unshift({ id: newId(), name, text, at: Date.now(), state: 'open', by: '' })
+    const request = newId()
+    meetingOf(id).requests.unshift({ id: request, name, text, at: Date.now(), state: 'open', by: '' })
     changed(`servers/${id}/meeting`)
+    hear('request', id, m`${name} möchte mitspielen`, m`${text}`, null, request)
   },
   'POST account/push/*/test': () => {
     throw new Refused(400, NOTE)

@@ -10,6 +10,7 @@ import type { Env } from '../kit.ts'
 import type { Panel } from '../panel.ts'
 import { age, coresOf, createLot, DAY, HOUR, lastRestart, loadOf, memoryShareOf, MINUTE, NAP, ONLINE } from './past.ts'
 import { BOT_TOKEN, type FakeDiscord } from './discord.ts'
+import { acquaint, seedGate, seedNews } from './gate.ts'
 import { idOf, PEOPLE, savePerson, type Person } from './people.ts'
 import { either } from './words.ts'
 import { createWorld } from './world.ts'
@@ -289,6 +290,7 @@ export async function seedDemo(
   await adjust(survival, {
     group: either('Freunde', 'Friends'),
     listed: 'names',
+    extraPorts: [{ port: 19132, protocol: 'udp', note: 'Bedrock' }],
     buttons: [{ label: either('Heilen', 'Heal'), command: 'effect give {player} minecraft:instant_health' }],
     macros: [
       { label: either('Tag und Sonne', 'Day and sun'), commands: 'time set day\nweather clear' },
@@ -685,6 +687,10 @@ export async function seedDemo(
   panel.tasks.load(survival)
   await api('POST', `servers/${survival}/content/check`, {})
   await compete(panel, survival, now)
+  acquaint(panel, [creative, town, network], now)
+  acquaint(cellarPanel, [far], now)
+  await seedGate(panel, api, survival, creative, now)
+  seedNews(panel, survival, creative, now)
 }
 
 async function compete({ db, contests, servers }: Panel, survival: string, now: number) {
@@ -774,11 +780,12 @@ async function befriend(
     events: DISCORD_USUAL,
     board: discord.channel(guild, 'status'),
     crew: [discord.role(guild, 'Moderation')],
+    players: [discord.role(guild, either('Spieler', 'Players'))],
     chiefs: [],
   })
 }
 
-function rememberQuestions({ db, ai }: Panel, user: string, now: number) {
+function rememberQuestions({ ai }: Panel, user: string, now: number) {
   const lot = createLot(2612)
   for (let day = 24; day > 0; day--) {
     const asks = Math.floor(lot() * 6)

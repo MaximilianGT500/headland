@@ -5,19 +5,24 @@ import { createServer, type AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { WebSocket } from 'ws'
 import type { AiPart, AiTalk } from '../shared/ai.ts'
+import type { GateKey, GateState } from '../shared/gate.ts'
+import type { StockState } from '../shared/stock.ts'
 import type {
   BackupsState,
   ContentState,
   FileEntry,
   Hits,
+  Job,
   MapInfo,
   MarketKind,
   PastMoment,
+  PicturesState,
   PlayersState,
   Release,
   Review,
   Sample,
   Server,
+  Words,
   World,
 } from '../shared/types.ts'
 import { pictureKey } from './src/names.ts'
@@ -129,6 +134,48 @@ async function recordFiles(id: string, path = '', depth = 0): Promise<void> {
   }
 }
 
+async function recordStock(area: string) {
+  const { job } = await post<{ job: Job }>(`${area}/stock`, {})
+  for (;;) {
+    await pause(300)
+    const found = await get<StockState>(`${area}/stock`)
+    if (found.at !== null) {
+      for (const { id } of found.lines) await get(`${area}/stock/places`, { item: id })
+      return
+    }
+    if (Date.now() - job.startedAt > 60_000) throw new Error(`${area}: Das Zählen wird nicht fertig`)
+  }
+}
+
+const itemsIn = (value: unknown, found = new Map<string, string>()): Map<string, string> => {
+  if (Array.isArray(value)) for (const entry of value) itemsIn(entry, found)
+  else if (value && typeof value === 'object') {
+    const { id, item, tint } = value as { id?: unknown; item?: unknown; tint?: unknown }
+    for (const name of [id, item])
+      if (typeof name === 'string' && /^[a-z][a-z0-9_]{1,60}$/.test(name)) {
+        const end = typeof tint === 'number' ? `?tint=${tint.toString(16).padStart(6, '0')}` : ''
+        found.set(`${name}${end}`, `${name}.png${end}`)
+      }
+    for (const entry of Object.values(value)) itemsIn(entry, found)
+  }
+  return found
+}
+const shownIn = ({ advancement, block, item }: Words) => [
+  ...Object.keys({ ...item, ...block }),
+  ...Object.values(advancement).map(([, , picture]) => picture),
+]
+async function recordItems() {
+  let { busy, stamp } = await get<PicturesState>('pictures')
+  for (; busy || !stamp; { busy, stamp } = await get<PicturesState>('pictures')) {
+    if (!busy) throw new Error('Die Bilder der Gegenstände fehlen')
+    await pause(300)
+  }
+  const names = itemsIn(replies)
+  for (const [key, reply] of Object.entries(replies))
+    if (key.includes('/words?') && reply) for (const name of shownIn(reply as Words)) names.set(name, `${name}.png`)
+  for (const name of names.values()) await picture(`pictures/${stamp}/${name}`)
+}
+
 async function recordServer({ id, page, software }: Server) {
   const area = `servers/${id}`
   if (page) await get(`public/${page}`)
@@ -177,6 +224,10 @@ async function recordServer({ id, page, software }: Server) {
   for (const kind of ['join', 'leave', 'chat', 'death', 'advancement', 'command', 'start', 'stop', 'crash'])
     await get(`${area}/events`, { kind })
   await get(`${area}/ranks`).catch(() => undefined)
+  const used = (await get<GateKey[]>(`${area}/keys`)).flatMap((key) => key.used)
+  const { guests, knocks } = await get<GateState>(`${area}/gate`)
+  for (const { uuid } of [...guests, ...knocks, ...used]) if (uuid) await picture(`skins/${uuid}`)
+  await recordStock(area)
   for (const part of ['polls', 'rhythm', 'places', 'contests']) await get(`${area}/${part}`)
   for (const year of (await get<Review>(`${area}/review`)).years) await get(`${area}/review`, { year })
   for (const { id: version } of (await get<{ id: string }[]>(`catalog/${software}/versions`)).slice(0, 10))
@@ -359,6 +410,7 @@ try {
     'account/passkeys',
     'account/bonds',
     'account/push',
+    'account/bell',
     'settings/entries',
     'settings/ai',
     'templates',
@@ -370,6 +422,7 @@ try {
     for (const hours of [1, 24, 168, 720]) await get(`nodes/${id}/past`, { hours })
   for (const server of list) await recordServer(server)
   await recordMarket(list)
+  await recordItems()
   await pause(Math.max(0, SETTLED - (Date.now() - begun)))
   for (const { id } of await get<{ id: string }[]>('nodes')) await get('host', { node: id }).catch(() => undefined)
   for (const path of ['host', 'overview', 'servers', ...list.map(({ id }) => `servers/${id}`)]) await get(path)

@@ -1,28 +1,10 @@
-import { useMemo, useState } from 'react'
-import { encode } from 'uqr'
+import { useState } from 'react'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { t } from '../lib/i18n.ts'
 import { Button, CopyButton, Field, Input } from '../ui/controls.tsx'
 import { Loaded } from '../ui/layout.tsx'
 import { complainOutsideFields } from '../ui/overlay.tsx'
-
-function QrCode({ text }: { text: string }) {
-  const { size, path } = useMemo(() => {
-    const code = encode(text, { border: 2 })
-    return { size: code.size, path: code.data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join('') }
-  }, [text])
-  return (
-    <svg
-      viewBox={`0 0 ${size} ${size}`}
-      role="img"
-      aria-label={t`QR-Code für deine App`}
-      shapeRendering="crispEdges"
-      className="size-44 rounded-md bg-white text-black"
-    >
-      <path d={path} fill="currentColor" />
-    </svg>
-  )
-}
+import { QrCode } from './qr.tsx'
 
 function SecondForm({ onCodes }: { onCodes: (codes: string[]) => void }) {
   const second = useApi<{ secret: string; address: string }>('account/second')
@@ -43,7 +25,7 @@ function SecondForm({ onCodes }: { onCodes: (codes: string[]) => void }) {
           <p className="text-sm text-soft">
             {t`Scann den Code mit einer Authenticator-App. Danach zeigt sie dir alle 30 Sekunden eine neue Zahl.`}
           </p>
-          <QrCode text={address} />
+          <QrCode text={address} label={t`QR-Code für deine App`} />
           <div className="text-sm">
             <span className="text-faint">{t`Oder tipp den Schlüssel ab`}</span>
             <div className="flex items-center gap-1">

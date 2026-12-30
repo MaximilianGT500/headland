@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib'
 
-type Value = { type: number; body: Buffer }
+export type Value = { type: number; body: Buffer }
 const int = (value: number) => {
   const body = Buffer.alloc(4)
   body.writeInt32BE(value)
@@ -54,6 +54,24 @@ export const tag = {
 
 export const nbtOf = (values: Record<string, Value>) => Buffer.concat([Buffer.from([10, 0, 0]), tag.map(values).body])
 
+export function packRegion(chunks: { x: number; z: number; data: Buffer; at?: number }[], kind = 2): Buffer {
+  const head = Buffer.alloc(8192)
+  const bodies: Buffer[] = []
+  let sector = 2
+  for (const { x, z, data, at = 0 } of chunks) {
+    const body = Buffer.alloc(Math.ceil((data.length + 5) / 4096) * 4096)
+    body.writeUInt32BE(data.length + 1)
+    body[4] = kind
+    data.copy(body, 5)
+    const index = (x & 31) + (z & 31) * 32
+    head.writeUInt32BE((sector << 8) | (body.length / 4096), index * 4)
+    head.writeUInt32BE(Math.floor(at / 1000), 4096 + index * 4)
+    sector += body.length / 4096
+    bodies.push(body)
+  }
+  return Buffer.concat([head, ...bodies])
+}
+
 export interface FakeChunk {
   x: number
   z: number
@@ -81,29 +99,23 @@ export function regionOf(
   form: Form = 'ids',
   more: Record<string, Value> = {},
 ): Buffer {
-  const head = Buffer.alloc(8192)
-  const bodies: Buffer[] = []
-  let sector = 2
-  for (const { x, z, block, minutes } of chunks) {
-    const data = pack.work(
-      nbtOf({
-        DataVersion: tag.int(form === 'names' ? 4671 : 5141),
-        xPos: tag.int(x),
-        yPos: tag.int(-4),
-        zPos: tag.int(z),
-        [form === 'names' ? 'Status' : 'status']: tag.text('minecraft:full'),
-        InhabitedTime: tag.long(minutes * 1200),
-        sections: tag.list([tag.map({ Y: tag.byte(4), block_states: tag.map(palettes[form](block)) })]),
-        ...more,
-      }),
-    )
-    const body = Buffer.alloc(Math.ceil((data.length + 5) / 4096) * 4096)
-    body.writeUInt32BE(data.length + 1)
-    body[4] = pack.kind
-    data.copy(body, 5)
-    head.writeUInt32BE((sector << 8) | (body.length / 4096), ((x & 31) + (z & 31) * 32) * 4)
-    sector += body.length / 4096
-    bodies.push(body)
-  }
-  return Buffer.concat([head, ...bodies])
+  return packRegion(
+    chunks.map(({ x, z, block, minutes }) => ({
+      x,
+      z,
+      data: pack.work(
+        nbtOf({
+          DataVersion: tag.int(form === 'names' ? 4671 : 5141),
+          xPos: tag.int(x),
+          yPos: tag.int(-4),
+          zPos: tag.int(z),
+          [form === 'names' ? 'Status' : 'status']: tag.text('minecraft:full'),
+          InhabitedTime: tag.long(minutes * 1200),
+          sections: tag.list([tag.map({ Y: tag.byte(4), block_states: tag.map(palettes[form](block)) })]),
+          ...more,
+        }),
+      ),
+    })),
+    pack.kind,
+  )
 }

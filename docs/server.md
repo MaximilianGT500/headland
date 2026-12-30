@@ -9,6 +9,7 @@ Hier steht, wie du einen Minecraft-Server anlegst und was du danach mit ihm mach
 - [Mods und Plugins](#mods-und-plugins)
 - [Welten und Karte](#welten-und-karte)
 - [Spieler](#spieler)
+- [Whitelist](#whitelist)
 - [Spielleitung](#spielleitung)
 - [Treffpunkt und öffentliche Seite](#treffpunkt-und-öffentliche-seite)
 - [Chat, Ansagen und Umfragen](#chat-ansagen-und-umfragen)
@@ -158,8 +159,9 @@ Unter **Welten** kannst du
 
 ## Spieler
 
-Hier stehen alle, die je da waren. Ein Klick zeigt Inventar, Endertruhe, Statistik und Besuche. Du kannst rauswerfen, sperren, auf die Whitelist setzen und Operatoren ernennen, auf Wunsch auf allen Servern zugleich.
+Hier stehen alle, die je da waren. Ein Klick zeigt Inventar und Endertruhe [mit den Bildern aus dem Spiel](#bilder-aus-minecraft), dazu Statistik und Besuche. Du kannst rauswerfen, sperren und Operatoren ernennen, auf Wunsch auf allen Servern zugleich. Wer überhaupt mitspielen darf, bestimmst du unter [Whitelist](#whitelist).
 
+- **Gegenstände ansehen und wegnehmen:** Fahr über ein Fach, und du siehst Verzauberungen, Haltbarkeit und bei Shulkerkisten, was darin liegt. Ein Klick darauf bietet **Wegnehmen** an, solange die Person spielt. Das geht ab Minecraft 1.17.
 - **Früherer Stand** holt Inventar, Erfahrung und Ort aus einem Backup zurück, wenn jemand alles verloren hat.
 - **Abbau** zeigt, wie viel Erz jemand je 1.000 Blöcke findet. Hohe Werte sind ein Hinweis auf Röntgenblick, kein Beweis.
 - **Eigene Knöpfe** legst du unter **Einstellungen › Server** an. Sie führen einen Befehl für den Spieler aus.
@@ -169,6 +171,69 @@ Hier stehen alle, die je da waren. Ein Klick zeigt Inventar, Endertruhe, Statist
 - **Sperren auf Zeit:** Eine Stunde, eine Woche oder für immer. Danach entsperrt Headland die Person von selbst.
 - **Akte:** Notizen und Verwarnungen zu einer Person. Rauswürfe und Sperren aus dem Panel stehen dort von allein.
 - **Nachrichten für später** liest jemand beim nächsten Besuch im Chat. Unter **Chat** erlaubst du, dass sich auch die Spieler welche hinterlassen, mit `!post Emi Bis morgen`.
+- **Bescheid geben, wenn jemand kommt:** Das steht unter **Aktionen** bei jedem Spieler. Dann meldet sich die [Glocke](betrieb.md#die-glocke), sobald die Person beitritt.
+
+### Wo liegt was?
+
+Unter **Spieler › Gegenstände** zählt Headland, was in Kisten, Fässern, Loren, Shulkerkisten, Inventaren und Endertruhen liegt, auch in Behältern aus Mods. Such zum Beispiel nach Diamanten, und du siehst jede Stelle mit Koordinaten und Inhalt. Von dort springst du auf die Karte.
+
+Beim ersten Mal dauert das in großen Welten ein paar Minuten. Danach liest Headland nur noch, was sich seitdem geändert hat.
+
+### Bilder aus Minecraft
+
+Die Bilder der Gegenstände gehören Mojang, deshalb liefert Headland sie nicht mit. Es lädt einmal die neueste Version des Spiels von Mojang und zeichnet die Bilder daraus auf deinem Rechner. Das passiert von selbst, auch wenn eine neue Version erscheint. Für Gegenstände aus Mods nimmt Headland die Dateien der Mods auf deinem Server.
+
+- Wo ein Bild fehlt, steht der Name.
+- Ohne Anmeldung zeigt Headland keine dieser Bilder. Auf der öffentlichen Seite stehen nur Namen.
+- Unter **Verwaltung › Einstellungen** schaltest du die Bilder ab. Dann löscht Headland auch das geladene Spiel.
+- Hat dein Rechner kein Internet, kopiere aus dem Ordner deines Minecraft-Launchers die Datei `versions/26.4.1/26.4.1.jar` nach `data/cache/bilder/` und starte Headland neu. Nimm dort die neueste Version, die du hast.
+
+## Whitelist
+
+Wer darf mitspielen? Unter **Whitelist** steht jede Person mit dem, was du wissen willst: wie sie auf die Liste kam, wann sie zuletzt da war und wann sie von selbst wieder runterfällt. Der Schalter oben macht die Whitelist an und aus. Was jemand im Spiel oder in der Konsole einträgt, übernimmt Headland von allein.
+
+- **Vor der Tür** warten alle, die rein möchten: Anfragen von der [öffentlichen Seite](#treffpunkt-und-öffentliche-seite), Leute, die beitreten wollten und nicht auf der Liste stehen, und die Warteliste. Ein Klick lässt sie rein.
+- **Eintragen** nimmt einen Namen oder viele auf einmal, für immer oder bis zu einem Tag. Du kannst auch alle von einem anderen Server übernehmen.
+- **Offene Tür** lässt für ein paar Stunden jeden rein. Danach gilt die Liste von selbst wieder, und auf Wunsch bleibt drauf, wer in der Zeit da war.
+- **Verlauf** zeigt, wer wann und wie dazukam oder rausflog.
+
+Dafür brauchst du bei dem Server das Recht **Spieler**. Hinter einem Proxy hat jeder Server seine eigene Whitelist.
+
+### Schlüssel
+
+Ein Schlüssel ist ein Link wie `panel.example.com/k/SOMMER-2026`. Wer ihn öffnet und seinen Namen aus Minecraft eintippt, steht sofort auf der Whitelist, ohne Konto und ohne dass du etwas tun musst. Du verschickst ihn, zeigst den QR-Code oder nennst nur den Code. Den lösen Leute auch auf der öffentlichen Seite ein oder auf Discord mit `/schlüssel`.
+
+Für jeden Schlüssel bestimmst du:
+
+- wie oft und bis wann man ihn einlösen kann,
+- für welche deiner Server er gilt,
+- wie lange der Zugang danach dauert, zum Beispiel ein Wochenende,
+- ob er nur für einen bestimmten Namen ist,
+- welches [Kit](#spielleitung) und welche Befehle es beim ersten Besuch gibt, zum Beispiel für einen Rang. Befehle darf nur hinterlegen, wer auch die Konsole darf.
+
+Steht unter **Regeln** ein Text, stimmt jede Person beim Einlösen zu, auf Discord steht er in der Antwort. Wer es zehnmal mit falschen Codes versucht, muss eine Stunde warten. Löschst du einen Schlüssel, bleibt drauf, wer ihn schon eingelöst hat.
+
+### Wer zu lange nicht da ist
+
+Unter **Whitelist › Regeln** legst du fest, nach wie vielen Stunden, Tagen oder Wochen ohne Besuch jemand von der Liste fliegt. Für Leute, die noch nie da waren, gilt auf Wunsch eine kürzere Frist. Bevor du speicherst, siehst du, wen es gleich treffen würde.
+
+- **Zeiten, in denen der Server aus war, zählen nicht mit.**
+- **Ausgenommen** sind Operatoren, alle mit **Immer behalten** und auf Wunsch Stammspieler ab einer bestimmten Spielzeit.
+- **Urlaub:** Mit `!weg 14` im Chat hält sich jemand den Platz 14 Tage frei, höchstens 90. Auch `!away 14` geht.
+- **Rückkehr ohne Fragen:** Wer deshalb rausflog, tritt einfach wieder bei. Beim ersten Versuch setzt Headland die Person zurück auf die Liste, beim zweiten ist sie drin.
+- **Vorher Bescheid geben** meldet dir ein paar Stunden oder Tage früher, wer bald rausfliegt.
+
+### Plätze, Spielzeit und Einladungen
+
+Auch das steht unter **Whitelist › Regeln**:
+
+- **Plätze:** So viele Leute passen auf die Liste. Ist sie voll, kommt auf die **Warteliste**, wer einen Schlüssel einlöst, und rückt nach, sobald ein Platz frei wird. Von Hand trägst du auch darüber hinaus jemanden ein.
+- **Spielzeit am Tag:** Ist sie um, fliegt die Person bis Mitternacht raus. Zehn Minuten und eine Minute vorher steht es im Chat. In der Liste stellst du für einzelne Leute etwas anderes ein, Operatoren sind ausgenommen.
+- **Freunde einladen:** Spieler holen mit `!einladen Emi` oder `!invite Emi` selbst jemanden dazu. Du bestimmst, wie viele und ab welcher Spielzeit, und siehst in der Liste, wer wen eingeladen hat.
+
+### Mit Handy, Tablet oder Konsole
+
+Wer über [Geyser](#mods-und-plugins) mit Bedrock spielt, steht mit einem Punkt vor dem Namen auf der Liste, zum Beispiel `.Emi`. Die Kennung dazu holt Headland bei GeyserMC. Kennt GeyserMC den Namen noch nicht, genügt es, einmal auf irgendeinem Server mit Geyser beizutreten.
 
 ## Spielleitung
 
@@ -196,7 +261,8 @@ Es zählt, was ab dem Anfang passiert. Wettbewerbe brauchen Minecraft ab 1.13.
 
 - **Termine:** Bauabend, Drachenkampf oder Umzug, einmal oder jede Woche. Headland erinnert eine Stunde und 15 Minuten vorher im Chat, zeigt den Beginn groß im Bild und startet den Server auf Wunsch zehn Minuten vorher.
 - **Öffentliche Seite:** Eine Seite für deine Spieler unter einer Adresse wie `panel.example.com/s/survival`, ohne Anmeldung. Darauf stehen die Adresse zum Beitreten, wer online ist, die nächsten Termine mit Link für den Kalender und dein eigener Text. Die Karte kommt dazu, wenn du es willst, flach und in 3D. Spieler, Seed und Betten zeigt sie dort nicht.
-- **Anfragen:** Wer mitspielen möchte, trägt auf der Seite den Spielernamen ein und beantwortet deine Frage. Nimmst du an, steht die Person sofort auf der Whitelist.
+- **Anfragen:** Wer mitspielen möchte, trägt auf der Seite den Spielernamen ein und beantwortet deine Frage. Nimmst du an, steht die Person sofort auf der [Whitelist](#whitelist). Wer schon einen [Schlüssel](#schlüssel) hat, löst ihn auch dort ein.
+- **Vorschau:** Schickst du den Link in Discord oder WhatsApp, steht darunter, wie viele gerade spielen, und die Adresse zum Beitreten.
 - **Modpack für Mitspieler:** Bei einem Server mit Mods bietet die Seite an, was deine Mitspieler brauchen. Läuft dort ein Modpack aus dem Katalog, führt sie genau zu dieser Version. Sonst packt Headland die Mods zusammen, die auf den Client gehören, für den Modrinth-Launcher, Prism und ATLauncher. Ändert sich etwas, steht unter demselben Link die neue Fassung.
 
 Ob dort Namen, nur eine Zahl oder nichts zu den Spielern steht, richtet sich nach **Einstellungen › Server**, wie bei der [Statusseite](betrieb.md#statusseite-und-abzeichen).

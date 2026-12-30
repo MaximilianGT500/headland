@@ -1,5 +1,5 @@
 import { Link2, MoreHorizontal, UserPlus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Role } from '@shared/rights.ts'
 import type { Invite, Login, User } from '@shared/types.ts'
 import { LoginTable } from '../app/logins.tsx'
@@ -153,7 +153,7 @@ function PersonForm({ user }: { user: User }) {
   })
   const save = useSend(() => send('PUT', `users/${user.id}`, { ...rights, name, note: remark }), ['users', 'admin', 'session'])
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, { onSuccess: () => notify(t`Gespeichert`, name), onError: complainOutsideFields })
   }

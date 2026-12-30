@@ -1,10 +1,10 @@
 import { CloudLightning, CloudRain, Moon, MoonStar, Plus, Sun, SunDim, Sunrise, Sunset, Trash2 } from 'lucide-react'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type SubmitEvent, type ReactNode } from 'react'
 import { type Gift, type Kit, SCORE_IDS, SCORES, type ScoreKind, type Scores } from '@shared/gifts.ts'
 import { may } from '@shared/rights.ts'
 import type { ServerDetail } from '@shared/types.ts'
 import { ContestView } from '../app/contests.tsx'
-import { FRESH_GIFT, GiftList, sortedNames, summaryOf } from '../app/gifts.tsx'
+import { FRESH_GIFT, GiftList, GiftRow, sortedNames, summaryOf } from '../app/gifts.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { count } from '../lib/format.ts'
@@ -92,7 +92,7 @@ function Give({ server }: { server: ServerDetail }) {
   const whom = present(server, to)
   const give = useSend(() => send('POST', `servers/${server.id}/master/give`, { to: whom, gifts }), [])
   const problems = fieldsOf(give.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     give.mutate(undefined, { onSuccess: () => notify(t`Gegeben`, summaryOf(gifts, nameOf)), onError: complainOutsideFields })
   }
@@ -237,9 +237,9 @@ function Kits({ server }: { server: ServerDetail }) {
       <ul className="border-t border-line">
         {stored.map((kit) => (
           <li key={kit.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-line py-4 text-sm">
-            <span className="min-w-0">
-              <span className="block font-medium">{kit.name}</span>
-              <span className="text-faint">{summaryOf(kit.items, nameOf)}</span>
+            <span className="grid min-w-0 gap-1.5">
+              <span className="font-medium">{kit.name}</span>
+              <GiftRow server={server.id} gifts={kit.items} nameOf={nameOf} />
             </span>
             <HandOut server={server} kit={kit} />
           </li>

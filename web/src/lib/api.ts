@@ -5,6 +5,7 @@ import { say, t } from './i18n.ts'
 const outside = {
   picture: (path: string) => `/api/${path}`,
   save: (path: string) => location.assign(`/api/${path}`),
+  link: (path: string) => `${location.origin}${path}`,
   bytes: async (path: string): Promise<Uint8Array> => {
     const response = await fetch(`/api/${path}`)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -14,6 +15,7 @@ const outside = {
 export const replaceOutside = (next: Partial<typeof outside>) => Object.assign(outside, next)
 export const pictureOf = (path: string) => outside.picture(path)
 export const saveFile = (path: string) => outside.save(path)
+export const linkTo = (path: string) => outside.link(path)
 export const bytesOf = (path: string) => outside.bytes(path)
 
 export type QueryParams = Record<string, string | number | undefined>

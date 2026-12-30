@@ -1,28 +1,12 @@
+import { agentOf } from '@shared/agent.ts'
 import type { Login } from '@shared/types.ts'
 import { ago, dateTime } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { Button } from '../ui/controls.tsx'
 import { Table } from '../ui/table.tsx'
 
-const BROWSERS: [RegExp, string][] = [
-  [/Edg\//, 'Edge'],
-  [/OPR\//, 'Opera'],
-  [/Firefox\//, 'Firefox'],
-  [/Chrome\//, 'Chrome'],
-  [/Safari\//, 'Safari'],
-]
-const SYSTEMS: [RegExp, string][] = [
-  [/iPhone/, 'iPhone'],
-  [/iPad/, 'iPad'],
-  [/Android/, 'Android'],
-  [/Windows/, 'Windows'],
-  [/Mac OS X/, 'macOS'],
-  [/Linux/, 'Linux'],
-]
-const match = (list: [RegExp, string][], text: string) => list.find(([pattern]) => pattern.test(text))?.[1]
-
 export function deviceOf(agent: string): string {
-  const [browser, system] = [match(BROWSERS, agent), match(SYSTEMS, agent)]
+  const { browser, system } = agentOf(agent)
   return browser && system ? t`${browser} auf ${system}` : (browser ?? system ?? t`Unbekanntes Gerät`)
 }
 

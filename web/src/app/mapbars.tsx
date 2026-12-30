@@ -1,5 +1,5 @@
 import { Clapperboard, Diff, Layers, Moon, Pause, Play, SquareSplitHorizontal, Sun } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent, type ReactNode, type RefObject } from 'react'
 import { may } from '@shared/rights.ts'
 import type { Border, MapInfo, PastMoment, ServerDetail } from '@shared/types.ts'
 import { BORDER, HEAT, SLIME } from '../charts/tones.ts'
@@ -44,7 +44,7 @@ function BorderDialog({
   )
   const problems = fieldsOf(save.error)
   const running = server.state === 'running'
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

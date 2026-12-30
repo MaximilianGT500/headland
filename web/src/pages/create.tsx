@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type SubmitEvent, type ReactNode } from 'react'
 import { SOFTWARE, SOFTWARE_INFO, type Software } from '@shared/software.ts'
 import type { Quota } from '@shared/rights.ts'
 import type { GameVersion, Host, LoaderVersion, NewServer, PackPreview, Source, Template } from '@shared/types.ts'
@@ -338,7 +338,7 @@ function Create() {
     (way === 'pack' && !chosen && !file) ||
     (isNew && software === 'custom' && !file)
 
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     create.mutate(undefined, {
       onSuccess: ({ id }) => void navigate({ to: `/server/${id}` }),

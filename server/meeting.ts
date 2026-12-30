@@ -1,16 +1,16 @@
 import { calendarOf, type DateWish, type JoinRequest, type Meeting, type MeetingDate, nextOf, type PublicView } from '../shared/meeting.ts'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m, packText } from '../shared/speech.ts'
-import type { MapInfo } from '../shared/types.ts'
+import { bedrockPortOf, type MapInfo } from '../shared/types.ts'
 import type { ContestDesk } from './contests.ts'
 import type { Database } from './db.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
+import type { Gate } from './gate.ts'
 import type { Live } from './live.ts'
 import type { Notify } from './notify.ts'
 import type { Offers } from './offers.ts'
 import type { Places } from './places.ts'
 import { readProperties } from './properties.ts'
-import type { Records } from './records.ts'
 import { isUp, newId, type Servers, type Unit } from './servers.ts'
 import { inOwn } from './speech.ts'
 import type { Stage } from './stage.ts'
@@ -42,16 +42,16 @@ export function createMeetings(tools: {
   contests: ContestDesk
   offers: Offers
   db: Database
+  gate: Gate
   live: Live
   notify: Notify
   places: Places
-  records: Records
   servers: Servers
   stage: Stage
   voice: Voice
   worlds: Worlds
 }) {
-  const { contests, db, live, notify, offers, places, records, servers, stage, voice, worlds } = tools
+  const { contests, db, gate, live, notify, offers, places, servers, stage, voice, worlds } = tools
   const changed = (server: string) => live.changed(`servers/${server}/meeting`)
   const read = ({ id, record }: Pick<DateRow, 'id' | 'record'>, now = Date.now()): MeetingDate => {
     const wish = { game: null, ...(JSON.parse(record) as Omit<DateWish, 'game'>) } as DateWish
@@ -176,7 +176,7 @@ export function createMeetings(tools: {
         slug: page.slug,
         motd: properties.motd ?? '',
         software: `${inOwn(SOFTWARE_INFO[software].title)} ${version}`.trim(),
-        bedrock: settings.extraPorts.find(({ protocol, note }) => protocol === 'udp' && /bedrock/i.test(note))?.port ?? null,
+        bedrock: bedrockPortOf(settings),
         voice: await voice.show(server).then(
           ({ version, open }) => version !== null && open,
           () => false,
@@ -242,7 +242,7 @@ export function createMeetings(tools: {
     async answer(server: string, id: string, yes: boolean, by: string): Promise<string> {
       const { name, state } = requestOf(server, id)
       if (state !== 'open') throw new Refusal(409, m`Darüber ist schon entschieden`)
-      if (yes) await records.act(server, 'allow', name, '', by)
+      if (yes) await gate.admit(server, name, { how: 'request', by })
       db.run('UPDATE requests SET state = ?, by_name = ? WHERE id = ?', yes ? 'yes' : 'no', by, id)
       changed(server)
       return name

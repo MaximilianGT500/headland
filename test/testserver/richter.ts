@@ -22,6 +22,8 @@ const STATS: Record<string, string> = {
   custom: 'custom_stat',
 }
 const COORDINATE = String.raw`(?:[~^](?:-?\d+(?:\.\d+)?)?|-?\d+(?:\.\d+)?)`
+const SLOT =
+  /^(?:hotbar\.[0-8]|(?:inventory|enderchest)\.(?:1?\d|2[0-6])|container\.[1-5]?\d|armor\.(?:head|chest|legs|feet|body)|weapon(?:\.(?:main|off)hand)?)(?= |$)/
 const NUMBER = /^-?\d+(?:\.\d+)?/
 const spots = (count: number) => new RegExp(`^${Array.from({ length: count }, () => COORDINATE).join(' ')}(?= |$)`)
 const lengthOf = (pattern: RegExp, text: string) => pattern.exec(text)?.[0].length ?? -1
@@ -111,6 +113,9 @@ function read(node: Node, text: string): number {
           : lengthOf(/^"(?:[^"\\]|\\.)*"(?= |$)/, text)
     case 'nbt_compound_tag':
       return text.startsWith('{') ? closing(text, 0) : -1
+    case 'slot_source':
+    case 'item_slot':
+      return lengthOf(SLOT, text)
     case 'gamemode':
       return lengthOf(/^(?:survival|creative|adventure|spectator)(?= |$)/, text)
     case 'scoreboard_slot':

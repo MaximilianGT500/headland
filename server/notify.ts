@@ -10,11 +10,12 @@ import type { Told } from './push.ts'
 import type { Servers, Unit } from './servers.ts'
 import { inOwn } from './speech.ts'
 import type { Stats } from './stats.ts'
-import type { Web } from './web.ts'
 
 const HIGH = 0.95
 const LONG = 5 * 60 * 1000
 const TIGHT = 5 * 1024 ** 3
+const SLOW = 55
+const NEW = 5000
 
 export interface StoredHook extends Omit<Hook, 'signed' | 'keyed'> {
   token: string | null
@@ -35,7 +36,6 @@ export type Notify = ReturnType<typeof createNotify>
 
 export function createNotify({
   db,
-  web,
   servers,
   backups,
   stats,
@@ -43,7 +43,6 @@ export function createNotify({
 }: {
   db: Database
   live: Live
-  web: Web
   servers: Servers
   backups: Backups
   stats: Stats
@@ -99,6 +98,7 @@ export function createNotify({
     text: Text = '',
     player: string | null = null,
     ref: string | null = null,
+    user: string | null = null,
   ) => {
     const message = { event, title: inOwn(title), text: inOwn(text), player }
     const server = unit ? { id: unit.stored.id, name: unit.stored.name } : null
@@ -106,7 +106,7 @@ export function createNotify({
       if (hook.events.includes(event) && (hook.servers.length === 0 || !server || hook.servers.includes(server.id)))
         enqueue(hook, { ...message, server })
     const face = (player && unit?.online.get(player)?.uuid) || null
-    const told: Told = { event, server, title: message.title, text: message.text, player, face, ref }
+    const told: Told = { event, server, title: message.title, text: message.text, player, face, ref, user }
     listener(told)
     live.publish('told', told)
   }
@@ -121,9 +121,18 @@ export function createNotify({
       unit.problem ? m`${inner(unit.problem.title)}. ${inner(unit.problem.text)}` : '',
     ),
   )
-  servers.bus.on('joined', (unit, player) =>
-    tell('join', unit, m`${player} ist da`, m`${unit.online.size} von ${unit.slots} online`, player),
-  )
+  servers.bus.on('joined', (unit, player) => {
+    tell('join', unit, m`${player} ist da`, m`${unit.online.size} von ${unit.slots} online`, player)
+    const uuid = unit.online.get(player)?.uuid ?? ''
+    const known = db.get<{ first_at: number; visits: number }>(
+      `SELECT first_at, (SELECT count(*) FROM visits WHERE server_id = players.server_id AND uuid = players.uuid) AS visits
+       FROM players WHERE server_id = ? AND uuid = ?`,
+      unit.stored.id,
+      uuid,
+    )
+    if (known && known.visits === 1 && known.first_at > Date.now() - NEW)
+      tell('newcomer', unit, m`${player} ist zum ersten Mal da`, '', player)
+  })
   servers.bus.on('left', (unit, player) =>
     tell('leave', unit, m`${player} ist weg`, m`${unit.online.size} von ${unit.slots} online`, player),
   )
@@ -153,9 +162,16 @@ export function createNotify({
   }
 
   const timer = setInterval(() => {
-    if (!hooks.some(({ events }) => events.includes('resources'))) return
     for (const unit of servers.units.values()) {
       const { id, name, settings } = unit.stored
+      const tick = unit.state === 'running' && unit.online.size > 0 ? (unit.stats?.tick ?? 0) : 0
+      watch(
+        `${id}:tick`,
+        tick > SLOW,
+        LONG / 2,
+        () => tell('lag', unit, m`${name} ruckelt`, m`Ein Tick dauert gerade ${Math.round(tick)} ms, ab 50 ms merken es die Spieler.`),
+        () => tell('lag', unit, m`${name} läuft wieder rund`),
+      )
       const full = unit.stats ? unit.stats.used / unit.stats.limit > HIGH : false
       const busy = unit.stats && settings.cpus > 0 ? unit.stats.cpu / 100 / settings.cpus > HIGH : false
       watch(
@@ -200,6 +216,12 @@ export function createNotify({
     meet: (unit: Unit, title: Text, text: Text) => tell('date', unit, title, text),
     wish: (unit: Unit, title: Text, text: Text, ref: string) => tell('request', unit, title, text, null, ref),
     weekly: (unit: Unit, title: Text, text: Text) => tell('weekly', unit, title, text),
+    task: (unit: Unit, title: Text, text: Text) => tell('task', unit, title, text),
+    update: (unit: Unit | null, title: Text, text: Text) => tell('update', unit, title, text),
+    node: (title: Text, text: Text) => tell('node', null, title, text),
+    login: (title: Text, text: Text, user: string | null) => tell('login', null, title, text, null, null, user),
+    knock: (unit: Unit, title: Text, text: Text, player: string) => tell('knock', unit, title, text, player, player),
+    gate: (unit: Unit, title: Text, text: Text, player: string | null = null) => tell('gate', unit, title, text, player),
     list: () => hooks.map(show),
     all: () => hooks,
     problems: () => Object.fromEntries(hooks.map(({ id, lastError }) => [id, lastError])),

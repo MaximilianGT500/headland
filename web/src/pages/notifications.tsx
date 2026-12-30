@@ -1,5 +1,5 @@
 import { MoreHorizontal, Plus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Hook, NotifyEvent, PanelSettings } from '@shared/types.ts'
 import { EventPicks, ServerPicks } from '../app/picks.tsx'
 import { SecretDialog } from '../app/secret.tsx'
@@ -80,7 +80,7 @@ function HookForm({ hook, onDone, onSecret }: { hook: Hook | null; onDone: () =>
   )
   const problems = fieldsOf(save.error)
   const kind = KIND[draft.kind]
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: ({ secret }) => {

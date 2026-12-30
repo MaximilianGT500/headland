@@ -92,6 +92,7 @@ blue_wool|Blaue Wolle|Blue Wool
 `
 const ITEMS = `
 minecart|Lore|Minecart
+chest_minecart|Güterlore|Minecart with Chest
 coal|Kohle|Coal
 charcoal|Holzkohle|Charcoal
 raw_iron|Roheisen|Raw Iron
@@ -462,8 +463,89 @@ export const REGISTRIES = {
   advancement: rowsOf(ADVANCEMENTS).map(([id]) => id),
 }
 
+const WEAR: Record<string, number> = { wooden: 59, stone: 131, iron: 250, golden: 32, diamond: 1561, netherite: 2031 }
+const SOLE: Record<string, number> = {
+  bow: 384,
+  crossbow: 465,
+  elytra: 432,
+  fishing_rod: 64,
+  flint_and_steel: 64,
+  shears: 238,
+  shield: 336,
+  trident: 250,
+  diamond_helmet: 363,
+  diamond_chestplate: 528,
+  diamond_leggings: 495,
+  diamond_boots: 429,
+  iron_helmet: 165,
+  iron_chestplate: 240,
+  iron_leggings: 225,
+  iron_boots: 195,
+}
+export const TRAITS = Object.fromEntries(
+  REGISTRIES.item.map((id) => {
+    const tool = /^([a-z]+)_(?:sword|pickaxe|axe|shovel|hoe)$/.exec(id!)?.[1]
+    const most = SOLE[id!] ?? (tool ? WEAR[tool] : undefined)
+    return [id, { 'minecraft:max_stack_size': most ? 1 : 64, ...(most ? { 'minecraft:max_damage': most, 'minecraft:damage': 0 } : {}) }]
+  }),
+)
+
+const ICONS: Record<string, string> = {
+  'story/root': 'grass_block',
+  'story/mine_stone': 'wooden_pickaxe',
+  'story/upgrade_tools': 'stone_pickaxe',
+  'story/smelt_iron': 'iron_ingot',
+  'story/obtain_armor': 'iron_chestplate',
+  'story/lava_bucket': 'lava_bucket',
+  'story/iron_tools': 'iron_pickaxe',
+  'story/form_obsidian': 'obsidian',
+  'story/mine_diamond': 'diamond',
+  'story/enter_the_nether': 'flint_and_steel',
+  'story/enchant_item': 'enchanted_book',
+  'story/follow_ender_eye': 'ender_eye',
+  'story/enter_the_end': 'end_stone',
+  'nether/root': 'netherrack',
+  'nether/find_fortress': 'nether_wart',
+  'nether/obtain_blaze_rod': 'blaze_rod',
+  'nether/brew_potion': 'potion',
+  'nether/obtain_ancient_debris': 'ancient_debris',
+  'nether/ride_strider': 'stick',
+  'nether/create_beacon': 'beacon',
+  'end/root': 'end_stone',
+  'end/kill_dragon': 'nether_star',
+  'end/elytra': 'elytra',
+  'adventure/root': 'map',
+  'adventure/kill_a_mob': 'iron_sword',
+  'adventure/sleep_in_bed': 'red_bed',
+  'adventure/trade': 'emerald',
+  'adventure/shoot_arrow': 'bow',
+  'adventure/summon_iron_golem': 'pumpkin',
+  'adventure/adventuring_time': 'diamond_boots',
+  'husbandry/root': 'wheat',
+  'husbandry/plant_seed': 'wheat_seeds',
+  'husbandry/breed_an_animal': 'carrot',
+  'husbandry/tame_an_animal': 'lead',
+  'husbandry/fishy_business': 'fishing_rod',
+  'husbandry/balanced_diet': 'apple',
+}
+export const GOALS = Object.fromEntries(Object.entries(ICONS).map(([id, item]) => [id, { display: { icon: { id: `minecraft:${item}` } } }]))
+
+const BREWS = [
+  ['healing', 'der Heilung', 'Healing'],
+  ['swiftness', 'der Schnelligkeit', 'Swiftness'],
+  ['night_vision', 'der Nachtsicht', 'Night Vision'],
+  ['fire_resistance', 'der Feuerresistenz', 'Fire Resistance'],
+  ['water_breathing', 'der Unterwasseratmung', 'Water Breathing'],
+]
+
 export function linesOf(german: boolean): Record<string, string> {
   const lines: Record<string, string> = {}
+  for (const [id, de, en] of BREWS)
+    for (const [kind, before, name] of [
+      ['potion', 'Trank', 'Potion'],
+      ['splash_potion', 'Wurftrank', 'Splash Potion'],
+    ])
+      lines[`item.minecraft.${kind}.effect.${id}`] = german ? `${before} ${de}` : `${name} of ${en}`
   for (const [kind, text] of Object.entries(LISTS))
     for (const [id, de, en] of rowsOf(text)) lines[`${kind}.minecraft.${id}`] = (german ? de : en)!
   for (const [id, title, text, name, story] of rowsOf(ADVANCEMENTS)) {

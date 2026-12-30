@@ -1,6 +1,6 @@
 import { Bookmark, Crosshair, History, MapPin, MapPinPlus, Pencil, Ruler, Search, Sun, Trash2 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
-import { useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type SubmitEvent, type ReactNode } from 'react'
 import { may } from '@shared/rights.ts'
 import { REGION } from '@shared/tiles.ts'
 import type { MapInfo, PastMoment, Place, PlacesState, ServerDetail } from '@shared/types.ts'
@@ -57,7 +57,7 @@ function PlaceDialog({
       : send<Place>('POST', area, { ...place, world, dimension })
   }, [area])
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, { onSuccess: onClose, onError: complainOutsideFields })
   }
@@ -238,8 +238,9 @@ export function MapPage() {
           dimension={search.dimension ?? ''}
           deep={search.view === '3d'}
           layers={search.layers}
+          spot={search.spot}
           onLayers={(layers) => setFilters({ layers })}
-          onDimension={(dimension) => setFilters({ dimension })}
+          onDimension={(dimension) => setFilters({ dimension, spot: '' })}
           onDeep={(deep) => setFilters({ view: deep ? '3d' : '' })}
         />
       )}
@@ -269,12 +270,21 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
 const NOON = 12
 const hourOf = (ticks: number) => ((((ticks % 24_000) + 24_000) % 24_000) / 1000 + 6) % 24
 
+const MARKED = 'gefunden'
+const markOf = (spot: string | undefined): Pin | null => {
+  const [x, y, z] = (spot ?? '').split(' ').map(Number)
+  return [x, y, z].every((value) => Number.isSafeInteger(value)) && z !== undefined
+    ? { id: MARKED, kind: 'found', title: t`Diese Stelle`, x: x!, y: y!, z }
+    : null
+}
+
 function Placed({
   server,
   data,
   dimension,
   deep,
   layers,
+  mark,
   onLayers,
   head,
 }: {
@@ -283,16 +293,17 @@ function Placed({
   dimension: string
   deep: boolean
   layers: Shared['layers']
+  mark: Pin | null
   onLayers: (layers: Shared['layers']) => void
   head: ReactNode
 }) {
   const state = useApi<PlacesState>(`servers/${server.id}/places`, {}, true, 60_000).data
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(mark && mark.id)
   const [spots, setSpots] = useState(false)
   const [mode, setMode] = useState<'place' | 'measure' | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [look, setLook] = useState<[number, number | null, number] | null>(null)
-  const [start, setStart] = useState({ x: data.spawn[0], z: data.spawn[1], count: 0 })
+  const [start, setStart] = useState({ x: mark?.x ?? data.spawn[0], z: mark?.z ?? data.spawn[1], count: 0 })
   const [travelling, setTravelling] = useState(false)
   const [at, setAt] = useState<number | null>(null)
   const [split, setSplit] = useState(false)
@@ -300,7 +311,7 @@ function Placed({
   const [changed, setChanged] = useState<number | null>(null)
   const [hour, setHour] = useState<number | null>(null)
   const [finding, setFinding] = useState(false)
-  const [found, setFound] = useState<Pin | null>(null)
+  const [found, setFound] = useState<Pin | null>(mark)
   const lens = useRef<View>({ ...start, scale: 1 })
   const busy = useRef(0)
   const stage = useRef<Relief | null>(null)
@@ -550,8 +561,8 @@ function Placed({
           onClose={() => setFinding(false)}
           onFound={(spot) => {
             setFinding(false)
-            setFound({ id: 'gefunden', kind: 'found', ...spot })
-            setSelected('gefunden')
+            setFound({ id: MARKED, kind: 'found', ...spot })
+            setSelected(MARKED)
             go(spot)
           }}
         />
@@ -565,6 +576,7 @@ function MapView({
   dimension,
   deep,
   layers,
+  spot,
   onLayers,
   onDimension,
   onDeep,
@@ -573,6 +585,7 @@ function MapView({
   dimension: string
   deep: boolean
   layers: string | undefined
+  spot: string | undefined
   onLayers: (layers: string) => void
   onDimension: (dimension: string) => void
   onDeep: (deep: boolean) => void
@@ -619,12 +632,13 @@ function MapView({
         const current = drawn.find(({ id }) => id === dimension) ?? drawn[0]!
         return (
           <Placed
-            key={`${server.id}${data.world}${current.id}`}
+            key={`${server.id}${data.world}${current.id}${spot ?? ''}`}
             server={server}
             data={data}
             dimension={current.id}
             deep={deep}
             layers={chosen}
+            mark={markOf(spot)}
             onLayers={(next) => onLayers([...next].join('.'))}
             head={
               <>

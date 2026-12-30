@@ -1,10 +1,10 @@
-import { createReadStream, createWriteStream } from 'node:fs'
+import { closeSync, createReadStream, createWriteStream, fstatSync, openSync, readSync } from 'node:fs'
 import { mkdir, open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable, type Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
-import { crc32, createDeflateRaw, createInflateRaw, deflateRaw, inflateRaw } from 'node:zlib'
+import { crc32, createDeflateRaw, createInflateRaw, deflateRaw, inflateRaw, inflateRawSync } from 'node:zlib'
 import { m } from '../shared/speech.ts'
 import { Refusal } from './errors.ts'
 import { inParallel } from './web.ts'
@@ -47,15 +47,9 @@ export async function openZip(path: string) {
   }
 }
 
-async function readDirectory(file: FileHandle) {
-  const { size } = await file.stat()
-  const read = async (position: number, length: number) => {
-    const data = Buffer.alloc(length)
-    const { bytesRead } = await file.read(data, 0, length, position)
-    return data.subarray(0, bytesRead)
-  }
+function* directoryOf(size: number): Generator<[position: number, length: number], ZipEntry[], Buffer> {
   const tailStart = Math.max(0, size - 65_557)
-  const tail = await read(tailStart, size - tailStart)
+  const tail = yield [tailStart, size - tailStart]
   const end = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]))
   if (end < 0) throw broken()
   let count = tail.readUInt16LE(end + 10)
@@ -64,14 +58,14 @@ async function readDirectory(file: FileHandle) {
   if (count === 0xffff || length === WIDE || start === WIDE) {
     const locator = end - 20
     if (locator < 0 || tail.readUInt32LE(locator) !== 0x07064b50) throw broken()
-    const wide = await read(Number(tail.readBigUInt64LE(locator + 8)), 56)
+    const wide = yield [Number(tail.readBigUInt64LE(locator + 8)), 56]
     if (wide.readUInt32LE(0) !== 0x06064b50) throw broken()
     count = Number(wide.readBigUInt64LE(32))
     length = Number(wide.readBigUInt64LE(40))
     start = Number(wide.readBigUInt64LE(48))
   }
   if (length > 512 * 1024 * 1024) throw broken()
-  const directory = await read(start, length)
+  const directory = yield [start, length]
   const entries: ZipEntry[] = []
   let at = 0
   while (entries.length < count) {
@@ -103,12 +97,56 @@ async function readDirectory(file: FileHandle) {
     entries.push({ name, folder: /[/\\]$/.test(name), size: full, packed, method: directory.readUInt16LE(at + 10), offset })
     at = extraEnd + directory.readUInt16LE(at + 32)
   }
+  return entries
+}
 
-  const place = async (entry: ZipEntry) => {
-    const head = await read(entry.offset, 30)
-    if (head.length < 30 || head.readUInt32LE(0) !== 0x04034b50) throw broken()
-    return entry.offset + 30 + head.readUInt16LE(26) + head.readUInt16LE(28)
+const bodyAt = (entry: ZipEntry, head: Buffer): number => {
+  if (head.length < 30 || head.readUInt32LE(0) !== 0x04034b50) throw broken()
+  return entry.offset + 30 + head.readUInt16LE(26) + head.readUInt16LE(28)
+}
+
+export type QuickZip = ReturnType<typeof openQuickly>
+
+export function openQuickly(path: string) {
+  const file = openSync(path, 'r')
+  const read = (position: number, length: number) => {
+    const data = Buffer.alloc(length)
+    return data.subarray(0, readSync(file, data, 0, length, position))
   }
+  try {
+    const steps = directoryOf(fstatSync(file).size)
+    let step = steps.next()
+    while (!step.done) step = steps.next(read(...step.value))
+    const entries = new Map(step.value.map((entry) => [entry.name, entry]))
+    return {
+      names: () => entries.keys(),
+      read(name: string): Buffer | null {
+        const entry = entries.get(name)
+        if (!entry || entry.folder || entry.size > IN_MEMORY || (entry.method !== 0 && entry.method !== 8)) return null
+        const data = read(bodyAt(entry, read(entry.offset, 30)), entry.packed)
+        return entry.method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, entry.size) })
+      },
+      close: () => closeSync(file),
+    }
+  } catch (error) {
+    closeSync(file)
+    throw error
+  }
+}
+
+async function readDirectory(file: FileHandle) {
+  const { size } = await file.stat()
+  const read = async (position: number, length: number) => {
+    const data = Buffer.alloc(length)
+    const { bytesRead } = await file.read(data, 0, length, position)
+    return data.subarray(0, bytesRead)
+  }
+  const steps = directoryOf(size)
+  let step = steps.next()
+  while (!step.done) step = steps.next(await read(...step.value))
+  const entries = step.value
+
+  const place = async (entry: ZipEntry) => bodyAt(entry, await read(entry.offset, 30))
   const known = (entry: ZipEntry) => {
     if (entry.method !== 0 && entry.method !== 8)
       throw new Refusal(400, m`${entry.name} ist auf eine Art gepackt, die Headland nicht kennt`)

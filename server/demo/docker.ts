@@ -474,8 +474,31 @@ export async function startDocker(
       tell(container, 'Saving the game (this may take a moment!)')
       tell(container, 'Saved the game')
     } else if (first === 'gamerule') tell(container, `Game rule ${name} is now set to ${rest.join(' ')}`)
-    else if (first === 'whitelist') tell(container, `Whitelist is now turned ${name}`)
-    else if (first === 'ban') tell(container, `Banned ${name}: ${rest.join(' ') || 'Banned by an operator.'}`)
+    else if (first === 'item') {
+      const [kind, player = '', , , item = ''] = rest
+      const there = name === 'replace' && kind === 'entity' && container.online.has(player)
+      tell(container, there ? `Replaced a slot on ${player} with [${item === 'minecraft:air' ? 'Air' : item}]` : 'No entity was found')
+    } else if (first === 'whitelist' && name === 'reload') tell(container, 'Reloaded the whitelist')
+    else if (first === 'whitelist' && (name === 'add' || name === 'remove')) {
+      const [player = ''] = rest
+      const file = join(folderOf(container), 'whitelist.json')
+      const list = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { uuid: string; name: string }[]) : []
+      const known = list.some((entry) => entry.name === player)
+      if (known === (name === 'add')) return tell(container, known ? 'Player is already whitelisted' : 'Player is not whitelisted')
+      const next = known ? list.filter((entry) => entry.name !== player) : [...list, { uuid: dashed(uuidOf(player)), name: player }]
+      writeFileSync(file, JSON.stringify(next, null, 2))
+      tell(container, known ? `Removed ${player} from the whitelist` : `Added ${player} to the whitelist`)
+    } else if (first === 'whitelist') tell(container, `Whitelist is now turned ${name}`)
+    else if (first === 'kick') {
+      if (!container.online.delete(name)) return tell(container, 'No player was found')
+      info(container, `${name} lost connection: ${rest.join(' ')}`)
+      tell(container, `${name} left the game`)
+      tell(container, `Kicked ${name}: ${rest.join(' ')}`)
+    } else if (first === 'testrefuse') {
+      print(container, `[${clock()}] [User Authenticator #1/INFO]: UUID of player ${name} is ${dashed(uuidOf(name))}`)
+      info(container, `Disconnecting ${name} (/203.0.113.7:51234): You are not white-listed on this server!`)
+      info(container, `${name} (/203.0.113.7:51234) lost connection: You are not white-listed on this server!`)
+    } else if (first === 'ban') tell(container, `Banned ${name}: ${rest.join(' ') || 'Banned by an operator.'}`)
     else unknown(container, line)
   }
 

@@ -1,16 +1,18 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { SCORE_IDS, SCORES, type ScoreKind } from '../shared/gifts.ts'
-import { SOFTWARE_INFO } from '../shared/software.ts'
+import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { m, type Text } from '../shared/speech.ts'
-import type { Item, Player, PlayerAction, PlayerProfile, PlayersState, Ranking, Version } from '../shared/types.ts'
+import type { Player, PlayerAction, PlayerProfile, PlayersState, Ranking, Version } from '../shared/types.ts'
 import type { Backups } from './backups.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import { Refusal } from './errors.ts'
 import type { Live } from './live.ts'
-import { dig, isCompound, numberIn, readNbt, textIn, type Compound, type Tag } from './nbt.ts'
+import { readItem, readItems } from './items.ts'
+import { dig, isCompound, numberIn, readNbt, type Compound } from './nbt.ts'
 import { readProperties, writeProperties } from './properties.ts'
 import type { Servers } from './servers.ts'
 import { inOwn } from './speech.ts'
@@ -32,6 +34,14 @@ const ORES: { ore: string; blocks: string[]; around: string[]; limit: number }[]
   },
 ]
 const ENOUGH_BLOCKS = 100
+const GEYSER = 'https://api.geysermc.org/v2/utils/uuid/bedrock_or_java'
+const PLACES: Record<number, string> = {
+  100: 'armor.feet',
+  101: 'armor.legs',
+  102: 'armor.chest',
+  103: 'armor.head',
+  [-106]: 'weapon.offhand',
+}
 const WANTED_NAME = /^[.*]?\w{1,16}$/
 
 interface Listed {
@@ -40,24 +50,11 @@ interface Listed {
   reason?: string
 }
 
-export const dashed = (id: string) => (id.includes('-') ? id : id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'))
+const isBedrock = (name: string) => /^[.*]/.test(name)
+const placeOf = (slot: number, chest: boolean) =>
+  chest ? `enderchest.${slot}` : slot < 0 || slot >= 100 ? PLACES[slot] : slot < 9 ? `hotbar.${slot}` : `inventory.${slot - 9}`
 
-export function readItem(tag: Tag, slot?: number): Item | null {
-  if (!isCompound(tag)) return null
-  const id = textIn(tag.id)
-  if (!id || id === 'minecraft:air') return null
-  const old = dig(tag, 'tag')
-  const parts = dig(tag, 'components')
-  const enchantments =
-    dig(parts, 'minecraft:enchantments') ?? dig(parts, 'minecraft:stored_enchantments') ?? dig(old, 'Enchantments') ?? dig(old, 'ench')
-  return {
-    slot: slot ?? numberIn(tag.Slot) ?? 0,
-    id: id.replace(/^minecraft:/, ''),
-    count: numberIn(tag.count) ?? numberIn(tag.Count) ?? 1,
-    damage: numberIn(dig(parts, 'minecraft:damage')) ?? numberIn(dig(old, 'Damage')),
-    enchanted: Array.isArray(enchantments) ? enchantments.length > 0 : isCompound(enchantments) && Object.keys(enchantments).length > 0,
-  }
-}
+export const dashed = (id: string) => (id.includes('-') ? id : id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'))
 
 export function minedOf(mined: Record<string, number>): PlayerProfile['mined'] {
   const sum = (names: string[]) => names.reduce((total, name) => total + (mined[`minecraft:${name}`] ?? 0), 0)
@@ -66,8 +63,15 @@ export function minedOf(mined: Record<string, number>): PlayerProfile['mined'] {
     const rock = sum(around)
     if (count === 0 || rock + count < ENOUGH_BLOCKS) return []
     const per = Math.round((count / (rock + count)) * 10000) / 10
-    return [{ ore, count, per, limit, odd: count >= 10 && per > limit }]
+    return [{ id: blocks[0]!, ore, count, per, limit, odd: count >= 10 && per > limit }]
   })
+}
+
+export function offlineUuid(name: string): string {
+  const sum = createHash('md5').update(`OfflinePlayer:${name}`).digest()
+  sum[6] = (sum[6]! & 0x0f) | 0x30
+  sum[8] = (sum[8]! & 0x3f) | 0x80
+  return dashed(sum.toString('hex'))
 }
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
@@ -152,6 +156,20 @@ export function createPlayers(tools: {
     await rename(`${target}.neu`, target)
   }
 
+  const lookUpBedrock = async (name: string): Promise<Listed> => {
+    const [prefix, own] = [name.slice(0, 1), name.slice(1)]
+    for (const gamertag of new Set([own, own.replaceAll('_', ' ')])) {
+      const query = `${encodeURIComponent(prefix + gamertag)}?prefix=${encodeURIComponent(prefix)}`
+      const answer = await web.ask(`${GEYSER}/${query}`)
+      if (answer.status === 503)
+        throw new Refusal(503, m`Geyser kennt ${name} noch nicht. Einmal auf irgendeinem Server mit Geyser beitreten genügt.`, {
+          name: m`Diesen Namen kennt Geyser noch nicht`,
+        })
+      if (answer.status === 200) return { uuid: dashed(((await answer.json()) as { id: string }).id), name }
+    }
+    throw new Refusal(404, m`Einen Spieler namens ${name} gibt es nicht`, { name: m`Den Namen gibt es nicht` })
+  }
+
   const lookUp = async (server: string, name: string): Promise<Listed> => {
     const known = db.get<{ uuid: string; name: string }>(
       'SELECT uuid, name FROM players WHERE server_id = ? AND name = ? COLLATE NOCASE',
@@ -161,6 +179,9 @@ export function createPlayers(tools: {
     if (known && !known.uuid.startsWith('offline:')) return known
     const cached = (await readList(server, 'usercache.json')).find((entry) => entry.name.toLowerCase() === name.toLowerCase())
     if (cached) return { uuid: cached.uuid, name: cached.name }
+    if (isBedrock(name)) return lookUpBedrock(name)
+    const { stored } = servers.need(server)
+    if (!stored.open && (await readProperties(root(server)))['online-mode'] === 'false') return { uuid: offlineUuid(name), name }
     const found = await web
       .json<{ id: string; name: string }>(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`)
       .catch((error: unknown) => {
@@ -191,17 +212,22 @@ export function createPlayers(tools: {
     disallow: { file: 'whitelist.json', on: false },
   }
 
+  const namesOf = async (server: string): Promise<Map<string, string>> => {
+    const names = new Map(
+      db
+        .all<{ uuid: string; name: string }>('SELECT uuid, name FROM players WHERE server_id = ?', server)
+        .map(({ uuid, name }) => [uuid, name]),
+    )
+    for (const { uuid, name } of await readList(server, 'usercache.json')) if (!names.has(uuid)) names.set(uuid, name)
+    return names
+  }
+
   const tally = (server: string): Promise<Tally[]> => {
     const known = tallies.get(server)
     if (known && known.until > Date.now()) return known.work
     const work = (async () => {
       const { stats } = await worlds.placesOf(server)
-      const names = new Map(
-        db
-          .all<{ uuid: string; name: string }>('SELECT uuid, name FROM players WHERE server_id = ?', server)
-          .map(({ uuid, name }) => [uuid, name]),
-      )
-      for (const { uuid, name } of await readList(server, 'usercache.json')) if (!names.has(uuid)) names.set(uuid, name)
+      const names = await namesOf(server)
       const files = (await readdir(stats).catch(() => [] as string[])).filter((file) => names.has(file.slice(0, -5))).slice(0, MOST_RANKED)
       const people: Tally[] = []
       await inParallel(files, 16, async (file) => {
@@ -219,6 +245,31 @@ export function createPlayers(tools: {
   const changed = (server: string) => live.changed(`servers/${server}/players`)
 
   return {
+    names: namesOf,
+    find(server: string, name: string): Promise<Listed> {
+      if (!WANTED_NAME.test(name)) throw new Refusal(400, m`So heißt kein Spieler`, { name: m`So heißt kein Spieler` })
+      return lookUp(server, name)
+    },
+    async lists(server: string): Promise<{ allowed: Listed[] | null; ops: Listed[]; banned: Listed[]; on: boolean }> {
+      const [allowed, ops, banned, properties] = await Promise.all([
+        readFile(join(root(server), 'whitelist.json'), 'utf8').then(
+          (text) => {
+            try {
+              const list = JSON.parse(text) as unknown
+              return Array.isArray(list) ? (list as Listed[]) : null
+            } catch {
+              return null
+            }
+          },
+          () => [],
+        ),
+        readList(server, 'ops.json'),
+        readList(server, 'banned-players.json'),
+        readProperties(root(server)),
+      ])
+      return { allowed, ops, banned, on: properties['white-list'] === 'true' }
+    },
+
     async state(server: string): Promise<PlayersState> {
       const unit = servers.need(server)
       const [allowed, ops, banned, bannedIps, properties] = await Promise.all([
@@ -284,7 +335,8 @@ export function createPlayers(tools: {
         .replace(/[\r\n]+/g, ' ')
         .trim()
         .slice(0, 200)
-      if (unit.state === 'running') {
+      const byFile = isBedrock(name) && (action === 'allow' || action === 'disallow')
+      if (unit.state === 'running' && !byFile) {
         servers.send(server, COMMANDS[action](name, why).trim())
         await new Promise((done) => setTimeout(done, 400))
         changed(server)
@@ -311,7 +363,41 @@ export function createPlayers(tools: {
         })
       }
       await writeList(server, place.file, list)
+      if (byFile && unit.state === 'running') servers.send(server, 'whitelist reload')
       changed(server)
+    },
+
+    async refresh(server: string) {
+      const unit = servers.need(server)
+      if (unit.state !== 'running') return
+      const answer = await servers.ask(server, 'save-all', /^Saving the game|^Saved the game/, /^Saved the game/, 30_000)
+      if (!answer.some((line) => line.startsWith('Saved'))) throw new Refusal(503, m`Der Server hat nicht geantwortet`)
+      changed(server)
+    },
+
+    async take(server: string, uuid: string, wish: { slot: number; chest: boolean; id: string; count: number }) {
+      const unit = servers.need(server)
+      const [name] = [...unit.online].find(([, guest]) => guest.uuid === uuid) ?? []
+      if (unit.state !== 'running' || !name) throw new Refusal(409, m`Wegnehmen geht nur, solange die Person spielt`)
+      const { software, version } = unit.stored
+      if (software !== 'custom' && !atLeast(version, '1.17')) throw new Refusal(409, m`Das geht erst ab Minecraft 1.17`)
+      const place = placeOf(wish.slot, wish.chest)
+      if (!place) throw new Refusal(400, m`Dieses Fach gibt es nicht`)
+      await this.refresh(server)
+      const now = await this.profile(server, uuid)
+      const item = (wish.chest ? now.chest : now.inventory).find(({ slot }) => slot === wish.slot)
+      if (!item || item.id !== wish.id || item.count !== wish.count)
+        throw new Refusal(409, m`Dort liegt inzwischen etwas anderes. Sieh noch einmal nach.`)
+      const answer = await servers.ask(
+        server,
+        `item replace entity ${name} ${place} with minecraft:air`,
+        /^Replaced |^No targets accepted|^The target does not have|^No entity was found/,
+        1,
+        5000,
+      )
+      if (!answer[0]?.startsWith('Replaced')) throw new Refusal(409, m`Der Server hat nichts weggenommen. In der Konsole steht, warum.`)
+      await this.refresh(server)
+      return { name, item }
     },
 
     async setWhitelist(server: string, on: boolean) {
@@ -340,7 +426,6 @@ export function createPlayers(tools: {
       const data = saved && readData(saved.data)
       const savedAt = saved?.at ?? null
       const stats = counted && readStats(counted.data)
-      const list = (tag: Tag | undefined) => (Array.isArray(tag) ? tag.flatMap((entry) => readItem(entry) ?? []) : [])
       const worn = dig(data ?? undefined, 'equipment')
       const pos = dig(data ?? undefined, 'Pos')
       const own = stats?.['minecraft:custom'] ?? {}
@@ -365,12 +450,12 @@ export function createPlayers(tools: {
           : null,
         savedAt,
         inventory: [
-          ...list(dig(data ?? undefined, 'Inventory')),
+          ...readItems(dig(data ?? undefined, 'Inventory')),
           ...(isCompound(worn)
             ? Object.entries(ARMOR).flatMap(([part, slot]) => (worn[part] ? (readItem(worn[part], slot) ?? []) : []))
             : []),
         ],
-        chest: list(dig(data ?? undefined, 'EnderItems')),
+        chest: readItems(dig(data ?? undefined, 'EnderItems')),
         stats: figures.flatMap(([label, value, show]) => (value === undefined ? [] : [{ label, value: show(value) }])),
         mined: minedOf(stats?.['minecraft:mined'] ?? {}),
         visits: db

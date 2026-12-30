@@ -4,6 +4,7 @@ import { AI_KINDS } from '../shared/ai.ts'
 import { type ContestWish, type Game, GAME_IDS, GAMES, PLACES } from '../shared/contests.ts'
 import type { DiscordWish } from '../shared/discord.ts'
 import { type DateWish, NO_PAGE, PACK_FOLDERS } from '../shared/meeting.ts'
+import { CODE, type GateRules, type KeyWish, NO_GATE, tidyCode } from '../shared/gate.ts'
 import { type Gift, LEVELS_OF, MOST_GIVEN, NO_SCORES, SCORE_IDS, TIMES, WEATHERS, type DayTime } from '../shared/gifts.ts'
 import { type Announcement, BARS, MOST_COLORS, WAY_IDS } from '../shared/stage.ts'
 import { DOOR_IDS, FACE_IDS, FORM_IDS, SCENE_IDS, THEME_IDS } from '../shared/look.ts'
@@ -305,6 +306,32 @@ const gift = z.object({
     .default([]),
 }) satisfies z.ZodType<Gift>
 
+const span = (most: number) =>
+  z.coerce
+    .number(m`Trag eine Zahl ein`)
+    .int(m`Nimm eine ganze Zahl`)
+    .min(0, m`Nimm 0 oder mehr`)
+    .max(most, m`Das ist zu viel`)
+const YEARS = 87_600
+export const gateInput = z.object({
+  idle: z.object({
+    on: z.boolean(),
+    hours: span(YEARS).min(1, m`Mindestens eine Stunde`),
+    fresh: span(YEARS),
+    spare: span(100_000),
+    warn: span(8760),
+    back: z.boolean(),
+  }),
+  friends: z.object({ on: z.boolean(), each: span(100).min(1, m`Mindestens eins`), after: span(10_000), stay: span(YEARS) }),
+  places: span(10_000),
+  queue: z.boolean(),
+  daily: span(1440).default(0),
+  text: z
+    .string()
+    .trim()
+    .max(4000, m`Höchstens 4.000 Zeichen`),
+}) satisfies z.ZodType<GateRules>
+
 export const settingsInput = z.object({
   name,
   group: z
@@ -461,6 +488,7 @@ export const settingsInput = z.object({
     })
     .refine(({ on, slug }) => !on || slug !== '', { message: m`Gib der Seite eine Adresse`, path: ['slug'] })
     .default(NO_PAGE),
+  gate: gateInput.default(NO_GATE),
 }) satisfies z.ZodType<ServerSettings>
 
 const paintColor = z.string().regex(/^#[\da-f]{6}$/i, packText(m`Eine Farbe sieht so aus: ${'#2f81f7'}`))
@@ -609,15 +637,107 @@ export const requestInput = z.object({
   mail: z.string().max(0).default(''),
 })
 export const decideInput = z.object({ yes: z.boolean() })
-const eventIds = z.array(z.enum(Object.keys(NOTIFY_EVENT) as [NotifyEvent, ...NotifyEvent[]])).max(20)
+const eventIds = z.array(z.enum(Object.keys(NOTIFY_EVENT) as [NotifyEvent, ...NotifyEvent[]])).max(40)
+const instant = z.number().int().min(0).nullable()
+const bounty = z.object({ kit: z.string().trim().max(40).default(''), commands: z.string().trim().max(2000).default('') })
+export const admitInput = z.object({
+  name: playerName,
+  by: z.string().max(60),
+  how: z.enum(['key', 'discord']).default('key'),
+  until: instant.default(null),
+  again: z.boolean().default(false),
+  gift: bounty.nullable().default(null),
+})
+export const guestsInput = z.object({
+  names: z
+    .array(playerName)
+    .min(1, m`Trag einen Namen ein`)
+    .max(500, m`Höchstens 500 auf einmal`),
+  until: instant.default(null),
+  note: z.string().trim().max(200).default(''),
+  how: z.enum(['panel', 'knock']).default('panel'),
+})
+export const guestChange = z
+  .object({
+    until: instant,
+    kept: z.boolean(),
+    away: instant,
+    note: z
+      .string()
+      .trim()
+      .max(200, m`Höchstens 200 Zeichen`),
+    daily: span(1440).nullable(),
+  })
+  .partial()
+export const uuidsInput = z.object({ uuids: z.array(z.string().max(60)).min(1).max(500) })
+export const knockInput = z.object({ name: playerName, quiet: z.boolean() })
+export const openInput = z.object({
+  hours: z.coerce
+    .number(m`Trag eine Zahl ein`)
+    .int(m`Nimm eine ganze Zahl`)
+    .min(1, m`Mindestens eine Stunde`)
+    .max(720, m`Höchstens 30 Tage`),
+  stay: z.boolean(),
+})
+export const gateKeyInput = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, m`Trag einen Namen ein`)
+    .max(60, m`Höchstens 60 Zeichen`),
+  code: z
+    .string()
+    .max(40, m`Höchstens 32 Zeichen`)
+    .transform(tidyCode)
+    .refine((code) => code === '' || CODE.test(code), m`Nimm 6 bis 32 Buchstaben, Ziffern und Bindestriche`)
+    .default(''),
+  servers: z
+    .array(z.string().regex(/^[a-z0-9]{8}$/))
+    .min(1, m`Wähl mindestens einen Server`)
+    .max(200)
+    .transform((servers) => [...new Set(servers)]),
+  uses: span(10_000),
+  until: instant,
+  stay: span(YEARS),
+  name: z.union([z.literal(''), playerName]).default(''),
+  kit: z.string().trim().max(40).default(''),
+  commands: z
+    .string()
+    .trim()
+    .max(2000, m`Höchstens 2.000 Zeichen`)
+    .default(''),
+}) satisfies z.ZodType<KeyWish>
+export const newKeyInput = gateKeyInput.extend({
+  count: z.coerce
+    .number(m`Trag eine Zahl ein`)
+    .int(m`Nimm eine ganze Zahl`)
+    .min(1, m`Mindestens eins`)
+    .max(100, m`Höchstens 100 auf einmal`)
+    .default(1),
+})
+export const keyUseInput = z.object({ name: playerName, agreed: z.boolean().default(false) })
 export const pushInput = z.object({
   endpoint: z.url().max(1000),
   keys: z.object({ p256dh: z.string().regex(/^[\w-]{80,100}$/), auth: z.string().regex(/^[\w-]{20,30}$/) }),
   agent: z.string().max(200),
   events: eventIds,
   servers: z.array(z.string().max(20)).max(500),
+  quiet: z
+    .object({ from: z.number().int().min(0).max(23), to: z.number().int().min(0).max(23) })
+    .nullable()
+    .default(null),
+  zone: z.string().max(60).default(''),
 })
-export const pushChange = pushInput.pick({ events: true, servers: true })
+export const pushChange = pushInput.pick({ events: true, servers: true, quiet: true, zone: true })
+export const bellInput = z.object({
+  events: eventIds,
+  servers: z.array(z.string().max(20)).max(500),
+  toasts: z.boolean(),
+  people: z
+    .array(z.object({ uuid: z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i), name: z.string().min(1).max(40) }))
+    .max(100)
+    .default([]),
+})
 export const readyInput = z.object({ version })
 
 export const paths = z.array(z.string().min(1).max(1000)).min(1).max(1000)
@@ -663,6 +783,12 @@ export const renameInput = z.object({ name: z.string().trim() })
 const chunk = z.tuple([z.number().int().min(-1_875_000).max(1_875_000), z.number().int().min(-1_875_000).max(1_875_000)])
 export const sectionInput = z.object({ dimension: z.string().max(100), from: chunk, to: chunk, backup: z.string().nullable() })
 export const pastInput = z.object({ backup: z.string() })
+export const takeInput = z.object({
+  slot: z.number().int().min(-106).max(103),
+  chest: z.boolean(),
+  id: z.string().max(200),
+  count: z.number().int().min(1).max(9999),
+})
 export const trimInput = z.object({ minutes: z.coerce.number().int().min(0).max(100000), really: z.boolean() })
 export const datapackInput = z.object({ file: z.string().min(1).max(200), on: z.boolean() })
 export const generateInput = z.object({
@@ -782,6 +908,7 @@ export const discordLinkInput = z.object({
   board: z.union([z.literal(''), snowflake]),
   crew: z.array(snowflake).max(20),
   chiefs: z.array(snowflake).max(20),
+  players: z.array(snowflake).max(20).default([]),
 }) satisfies z.ZodType<DiscordWish>
 export const hookInput = z
   .object({

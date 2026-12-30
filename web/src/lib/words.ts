@@ -37,7 +37,6 @@ export const PROFILE = each(PROFILE_INFO, ({ title, hint }) => ({ title: say(tit
 export const HAPPENING = each(TASK_EVENT, ({ title, minutes }) => ({ title: say(title), minutes: minutes !== null }))
 
 export const EVENTS = optionsOf(EVENT)
-export const NOTICES = optionsOf(NOTICE)
 export const STEPS = optionsOf(STEP)
 export const STAGES = (Object.keys(LEVEL) as Level[]).map((value) => ({ value, label: LEVEL[value].title, hint: LEVEL[value].hint }))
 export const PROFILES = optionsOf(each(PROFILE, ({ title }) => title))

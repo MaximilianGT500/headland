@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { deflateSync, gzipSync } from 'node:zlib'
-import { nbtOf, tag } from './region.ts'
+import { cartsBy, chestsIn } from './chests.ts'
+import { nbtOf, packRegion, tag } from './region.ts'
 import { RULES } from './services.ts'
 
 const DATA_VERSION = 5141
@@ -20,6 +21,7 @@ const LIVELY = [
 ]
 export const STAGES = 5
 const LOT = 26
+const HOME = 77
 const ROOFS = ['spruce_planks', 'dark_oak_planks', 'bricks', 'red_terracotta', 'cobblestone', 'blue_terracotta']
 
 type Dimension = 'overworld' | 'the_nether' | 'the_end'
@@ -73,6 +75,11 @@ class Writer {
       this.#at = this.#data.writeInt32BE(high, this.#at)
       this.#at = this.#data.writeInt32BE(low, this.#at)
     }
+    return this
+  }
+  raw(body: Buffer) {
+    this.#need(body.length)
+    this.#at += body.copy(this.#data, this.#at)
     return this
   }
   long(name: string, value: number) {
@@ -385,35 +392,28 @@ export function createWorld(seed: number, stage = STAGES) {
       if (climates.length > 1) out.packed('data', quarters, 32 - Math.clz32(climates.length - 1))
       out.byte(0).byte(0)
     }
-    out.open(9, 'block_entities').byte(10).int(0).byte(0)
+    const chests = seed === HOME ? chestsIn(dimension, chunkX, chunkZ) : []
+    out.open(9, 'block_entities').byte(10).int(chests.length)
+    for (const chest of chests) out.raw(chest)
+    out.byte(0)
     return out.done()
   }
 
   const region = (dimension: Dimension, regionX: number, regionZ: number, radius: number, at: number): Buffer | null => {
-    const head = Buffer.alloc(8192)
-    const bodies: Buffer[] = []
-    let sector = 2
+    const chunks: Parameters<typeof packRegion>[0] = []
     for (let index = 0; index < 1024; index++) {
-      const chunkX = regionX * 32 + (index % 32)
-      const chunkZ = regionZ * 32 + Math.floor(index / 32)
-      const far = Math.hypot(chunkX + 0.5, chunkZ + 0.5)
+      const x = regionX * 32 + (index % 32)
+      const z = regionZ * 32 + Math.floor(index / 32)
+      const far = Math.hypot(x + 0.5, z + 0.5)
       if (far > radius) continue
       const lived = LIVELY.reduce(
-        (sum, { x, z, hours, wide }) =>
-          sum + hours * 72_000 * Math.exp(-(((chunkX * 16 + 8 - x) / wide) ** 2) - ((chunkZ * 16 + 8 - z) / wide) ** 2),
+        (sum, spot) =>
+          sum + spot.hours * 72_000 * Math.exp(-(((x * 16 + 8 - spot.x) / spot.wide) ** 2) - ((z * 16 + 8 - spot.z) / spot.wide) ** 2),
         90_000 / (1 + far),
       )
-      const packed = deflateSync(chunk(dimension, chunkX, chunkZ, far > radius * 0.7 ? 0 : lived), { level: 6 })
-      const body = Buffer.alloc(Math.ceil((packed.length + 5) / 4096) * 4096)
-      body.writeUInt32BE(packed.length + 1)
-      body[4] = 2
-      packed.copy(body, 5)
-      head.writeUInt32BE((sector << 8) | (body.length / 4096), index * 4)
-      head.writeUInt32BE(Math.floor(at / 1000), 4096 + index * 4)
-      sector += body.length / 4096
-      bodies.push(body)
+      chunks.push({ x, z, at, data: deflateSync(chunk(dimension, x, z, far > radius * 0.7 ? 0 : lived), { level: 6 }) })
     }
-    return bodies.length > 0 ? Buffer.concat([head, ...bodies]) : null
+    return chunks.length > 0 ? packRegion(chunks) : null
   }
 
   const write = async (
@@ -470,6 +470,12 @@ export function createWorld(seed: number, stage = STAGES) {
         for (let regionZ = -reach; regionZ < reach; regionZ++) {
           const data = region(dimension, regionX, regionZ, sizes[dimension], at)
           if (data) await save(`dimensions/minecraft/${dimension}/region/r.${regionX}.${regionZ}.mca`, data)
+          const carts = seed === HOME ? cartsBy(dimension).filter(({ x, z }) => x >> 5 === regionX && z >> 5 === regionZ) : []
+          if (carts.length > 0)
+            await save(
+              `dimensions/minecraft/${dimension}/entities/r.${regionX}.${regionZ}.mca`,
+              packRegion(carts.map((cart) => ({ ...cart, at, data: deflateSync(cart.data) }))),
+            )
         }
   }
   return Object.assign(write, { biomeOf })

@@ -28,6 +28,7 @@ import { clientWire, newSecret, SYSTEM, WHO, wrap } from './wire.ts'
 
 const FIRST_DELAY = 1000
 const LAST_DELAY = 15_000
+const SILENCE = 60_000
 const PULSE = 15_000
 const FRESH = 1500
 const PATIENCE = 4000
@@ -111,6 +112,8 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
   const links = new Map<string, Link>()
   const risen = new Set<(id: string) => void>()
   const hearers = new Set<(told: Told) => void>()
+  const missed = new Map<string, NodeJS.Timeout | 'told'>()
+  let turned: (name: string, up: boolean, problem: Text | null) => void = () => undefined
 
   const hostOf = ({ address }: Row) => (address.includes(':') ? `[${address}]` : address)
   const agentFor = ({ secret }: Row) => new Agent({ keepAlive: true, maxSockets: 48, ...clientWire(secret) })
@@ -274,6 +277,19 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     link.delay = Math.min(LAST_DELAY, link.delay * 1.7)
     if (was) announce(link)
     else live.changed('nodes')
+    if (!was || missed.has(link.row.id)) return
+    const timer = setTimeout(() => {
+      missed.set(link.row.id, 'told')
+      turned(link.row.name, false, link.problem)
+    }, SILENCE)
+    timer.unref()
+    missed.set(link.row.id, timer)
+  }
+  const found = ({ row }: Link) => {
+    const timer = missed.get(row.id)
+    missed.delete(row.id)
+    if (timer === 'told') turned(row.name, true, null)
+    else clearTimeout(timer)
   }
 
   const greet = async (link: Link) => {
@@ -284,6 +300,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     link.up = true
     link.problem = null
     link.delay = FIRST_DELAY
+    found(link)
     announce(link)
     for (const listener of risen) listener(link.row.id)
   }
@@ -324,6 +341,9 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
   const shut = (link: Link) => {
     link.closed = true
     if (link.timer) clearTimeout(link.timer)
+    const timer = missed.get(link.row.id)
+    if (timer !== 'told') clearTimeout(timer)
+    missed.delete(link.row.id)
     link.socket?.terminate()
     link.agent.destroy()
   }
@@ -383,6 +403,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     jobs: () => [...links.values()].flatMap(({ jobs }) => [...jobs.values()]),
     jobHolder: (job: string) => [...links.values()].find(({ jobs }) => jobs.has(job)) ?? null,
     onTold: (work: (told: Told) => void) => void hearers.add(work),
+    onTurn: (work: typeof turned) => void (turned = work),
     hookProblem: (hook: string) => [...links.values()].map(({ hooks }) => hooks[hook]).find(Boolean) ?? null,
 
     open() {

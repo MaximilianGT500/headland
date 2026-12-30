@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { AI_INFO, AI_KINDS, type AiAudience, type AiKind, type AiModel, type AiService, type AiSettings } from '@shared/ai.ts'
 import { nameOf } from '../app/ai.tsx'
 import { Only } from '../app/session.tsx'
@@ -50,7 +50,7 @@ function ServiceForm({ service, onDone }: { service: AiService | null; onDone: (
   const look = useSend(() => send<Found>('POST', 'settings/ai/models', place), [])
   const save = useSend(() => send<{ id: string }>('PUT', 'settings/ai/services', { ...place, model }), ['settings', 'servers', 'admin'])
   const problems = { ...fieldsOf(look.error), ...fieldsOf(save.error) }
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     if (found)
       return save.mutate(undefined, {

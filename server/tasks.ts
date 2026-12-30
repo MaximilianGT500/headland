@@ -135,11 +135,13 @@ export function createTasks(tools: {
     task.running = true
     const fill = (text: string) =>
       text.replaceAll('{player}', player).replaceAll('{players}', String(unit.online.size)).replaceAll('{server}', unit.stored.name)
+    const before = task.result
     try {
       for (const step of task.steps) await act(unit, step, fill)
       task.result = null
     } catch (error) {
       task.result = textOf(error)
+      if (packText(task.result) !== packText(before)) notify.task(unit, m`Aufgabe „${task.name}“ ist gescheitert`, task.result)
     } finally {
       task.running = false
       task.ranAt = Date.now()

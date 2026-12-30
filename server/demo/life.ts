@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { OLD_PLUGIN, TROUBLE } from './brain.ts'
 import type { FakeContainer, Play, Stage } from './docker.ts'
 import { clockOf, coresOf, lastRestart, loadOf, memoryShareOf, MINUTE, NAP } from './past.ts'
-import { addressOf, idOf, PEOPLE, spotOf } from './people.ts'
+import { addressOf, idOf, PEOPLE, spotOf, takeFrom } from './people.ts'
 import { either } from './words.ts'
 import { createWorld } from './world.ts'
 
@@ -261,6 +261,13 @@ export function createLife(): Play & { close: () => void } {
           const far = Math.round(Math.hypot(spot[0] - x, spot[1] - z))
           stage.tell(container, `The nearest ${id} is at [${spot[0]}, ${kind === 'biome' ? 70 : '~'}, ${spot[1]}] (${far} blocks away)`)
         }
+        return true
+      }
+      const [, person = '', place = ''] = /^item replace entity (\w+) (\S+) with minecraft:air$/.exec(line) ?? []
+      if (person) {
+        void takeFrom(join(stage.folderOf(container), 'world'), person, place).then((done) =>
+          stage.tell(container, done ? `Replaced a slot on ${person} with [Air]` : 'No entity was found'),
+        )
         return true
       }
       const [first = '', name = '', ...rest] = line.replace(/^\//, '').split(' ')

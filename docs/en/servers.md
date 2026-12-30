@@ -9,6 +9,7 @@ This is how you create a Minecraft server and what you can do with it afterwards
 - [Mods and plugins](#mods-and-plugins)
 - [Worlds and map](#worlds-and-map)
 - [Players](#players)
+- [Whitelist](#whitelist)
 - [Game master](#game-master)
 - [Meeting point and public page](#meeting-point-and-public-page)
 - [Chat, announcements and polls](#chat-announcements-and-polls)
@@ -158,8 +159,9 @@ Under **Worlds** you can
 
 ## Players
 
-Everyone who has ever been there is listed here. A click shows inventory, ender chest, statistics and visits. You can kick, ban, add to the whitelist and make operators, on all servers at once if you like.
+Everyone who has ever been there is listed here. A click shows inventory and ender chest [with the pictures from the game](#pictures-from-minecraft), plus statistics and visits. You can kick, ban and make operators, on all servers at once if you like. Who may join at all is decided under [Whitelist](#whitelist).
 
+- **Look at items and take them away:** Move over a slot to see enchantments, durability and, for shulker boxes, what is inside. A click offers **Take away** while the person is playing. This works from Minecraft 1.17.
 - **Earlier state** brings back inventory, experience and place from a backup when someone has lost everything.
 - **Mining** shows how much ore somebody finds per 1,000 blocks. High values hint at X-ray, they do not prove it.
 - **Your own buttons** are created under **Settings › Server**. They run a command for the player.
@@ -169,6 +171,69 @@ Everyone who has ever been there is listed here. A click shows inventory, ender 
 - **Timed bans:** One hour, one week or forever. After that Headland unbans the person by itself.
 - **Record:** Notes and warnings about a person. Kicks and bans made in the panel show up there by themselves.
 - **Messages for later** are read in the chat on the next visit. Under **Chat** you can let players leave them for each other too, with `!post Emi See you tomorrow`.
+- **Tell me when somebody joins:** You find this under **Actions** for every player. The [bell](operations.md#the-bell) then tells you as soon as the person joins.
+
+### What is where?
+
+Under **Players › Items** Headland counts what is in chests, barrels, minecarts, shulker boxes, inventories and ender chests, including containers from mods. Search for diamonds, for example, and you see every place with its coordinates and contents. From there you jump to the map.
+
+The first time this takes a few minutes in large worlds. After that Headland only reads what has changed since.
+
+### Pictures from Minecraft
+
+The pictures of the items belong to Mojang, so Headland does not ship them. It downloads the latest version of the game from Mojang once and draws the pictures from it on your machine. This happens by itself, also when a new version comes out. For items from mods Headland uses the files of the mods on your server.
+
+- Where a picture is missing, the name is shown.
+- Without signing in, Headland shows none of these pictures. The public page only has names.
+- Under **Administration › Settings** you turn the pictures off. Headland then deletes the downloaded game as well.
+- If your machine has no internet, copy the file `versions/26.4.1/26.4.1.jar` from the folder of your Minecraft launcher to `data/cache/bilder/` and restart Headland. Use the latest version you have there.
+
+## Whitelist
+
+Who may join? Under **Whitelist** each person is listed with what you want to know: how they got onto the list, when they were last there and when they drop off by themselves. The switch at the top turns the whitelist on and off. Whatever somebody enters in the game or in the console is picked up by Headland on its own.
+
+- **At the door** everyone waits who wants to come in: requests from the [public page](#meeting-point-and-public-page), people who tried to join and are not on the list, and the waiting list. One click lets them in.
+- **Add** takes one name or many at once, forever or until a date. You can also take over everyone from another server.
+- **Open house** lets anyone in for a few hours. After that the list applies again by itself, and if you like, whoever came in that time stays on it.
+- **History** shows who was added or removed, when and how.
+
+You need the right **Players** at the server for this. Behind a proxy every server has its own whitelist.
+
+### Keys
+
+A key is a link like `panel.example.com/k/SUMMER-2026`. Whoever opens it and types their name from Minecraft is on the whitelist right away, without an account and without you doing anything. You send it, show the QR code or just tell the code. People also redeem it on the public page or on Discord with `/key`.
+
+For every key you decide
+
+- how often and until when it can be redeemed,
+- for which of your servers it counts,
+- how long the access lasts afterwards, for example a weekend,
+- whether it is only for one particular name,
+- which [kit](#game-master) and which commands there are on the first visit, for example for a rank. Only people who may use the console can add commands.
+
+If there is a text under **Rules**, every person agrees to it when redeeming, on Discord it is part of the answer. Anyone who tries ten wrong codes has to wait an hour. If you delete a key, whoever has already redeemed it stays on the list.
+
+### People who stay away too long
+
+Under **Whitelist › Rules** you set after how many hours, days or weeks without a visit somebody drops off the list. For people who have never been there you can set a shorter time. Before you save, you see who it would hit right away.
+
+- **Times when the server was off do not count.**
+- **Exempt** are operators, everyone with **Always keep** and, if you like, regulars from a certain play time on.
+- **Holidays:** With `!away 14` in the chat somebody keeps their place for 14 days, 90 at most.
+- **Coming back without asking:** Whoever was removed for this simply joins again. On the first attempt Headland puts the person back on the list, on the second they are in.
+- **Tell me beforehand** lets you know a few hours or days earlier who is about to be removed.
+
+### Places, play time and invitations
+
+These are under **Whitelist › Rules** as well:
+
+- **Places:** This many people fit on the list. When it is full, whoever redeems a key goes on the **waiting list** and moves up as soon as a place is free. By hand you can add somebody beyond that.
+- **Play time per day:** When it is up, the person is kicked until midnight. Ten minutes and one minute before, the chat says so. In the list you set something else for single people, operators are exempt.
+- **Invite friends:** Players bring somebody along themselves with `!invite Emi`. You decide how many and from which play time on, and the list shows who invited whom.
+
+### On a phone, tablet or console
+
+Whoever plays with Bedrock through [Geyser](#mods-and-plugins) is on the list with a dot in front of the name, for example `.Emi`. Headland gets the matching ID from GeyserMC. If GeyserMC does not know the name yet, joining any server with Geyser once is enough.
 
 ## Game master
 
@@ -196,7 +261,8 @@ What counts is what happens from the beginning. Contests need Minecraft 1.13 or 
 
 - **Events:** Building night, dragon fight or a move, once or every week. Headland reminds players in the chat an hour and 15 minutes ahead, shows the beginning large on screen and starts the server ten minutes earlier if you like.
 - **Public page:** A page for your players at an address like `panel.example.com/s/survival`, without signing in. It shows the address to join, who is online, the next events with a link for the calendar and your own text. The map is added if you want, flat and in 3D. It does not show players, seed or beds there.
-- **Requests:** Anyone who wants to join enters their player name on the page and answers your question. If you accept, the person is on the whitelist right away.
+- **Requests:** Anyone who wants to join enters their player name on the page and answers your question. If you accept, the person is on the [whitelist](#whitelist) right away. Anyone who already has a [key](#keys) redeems it there as well.
+- **Preview:** When you send the link in Discord or WhatsApp, it shows how many are playing right now and the address to join.
 - **Modpack for players:** For a server with mods, the page offers what your players need. If it runs a modpack from the catalogue, the page leads to exactly that version. Otherwise Headland packs the mods that belong on the client, for the Modrinth launcher, Prism and ATLauncher. When something changes, the new version is available under the same link.
 
 Whether names, only a number or nothing about the players appears there depends on **Settings › Server**, as with the [status page](operations.md#status-page-and-badges).

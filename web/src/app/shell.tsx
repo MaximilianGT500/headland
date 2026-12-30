@@ -13,6 +13,7 @@ import { cx } from '../ui/cx.ts'
 import { Progress, StatusMark } from '../ui/marks.tsx'
 import { complain, notify } from '../ui/overlay.tsx'
 import { Ambient } from './ambient.tsx'
+import { BellButton, BellDrawer, BellLink, useBell } from './bell.tsx'
 import { BrandMark } from './brand.tsx'
 import { ADMIN, adminPages, inAdmin, lowerPages, mainPages, serverIdIn, serverPages, titleFor, type NavPage } from './nav.ts'
 import { NoticeBar } from './notices.tsx'
@@ -157,6 +158,8 @@ function Frame() {
   const { pathname } = useLocation()
   const [menu, setMenu] = useState(false)
   const [search, setSearch] = useState(false)
+  const [bell, setBell] = useState(false)
+  const { unread } = useBell()
   const servers = useApi<Server[]>('servers')
   const server = servers.data?.find(({ id }) => id === serverIdIn(pathname))
   const me = useMe()
@@ -164,8 +167,8 @@ function Frame() {
   const title = titleFor(pathname, me, server)
 
   useEffect(() => {
-    document.title = title ? `${title} – ${name}` : name
-  }, [title, name])
+    document.title = `${unread > 0 ? `(${unread}) ` : ''}${title ? `${title} – ${name}` : name}`
+  }, [title, name, unread])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
@@ -180,6 +183,7 @@ function Frame() {
     <div data-frame className="relative lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
       <Ambient />
       <LiveLink servers={servers.data ?? []} />
+      <BellLink />
       <a
         href="#inhalt"
         className="sr-only z-50 rounded-md bg-bright px-3 py-2 text-onbright focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
@@ -190,7 +194,10 @@ function Frame() {
         data-ui="side"
         className="no-bar sticky top-0 hidden h-dvh flex-col gap-6 overflow-y-auto border-r border-line px-6 pt-7 pb-5 *:shrink-0 lg:flex"
       >
-        <Brand />
+        <div className="flex items-center justify-between gap-3">
+          <Brand />
+          <BellButton unread={unread} onOpen={() => setBell(true)} className="-mr-2" />
+        </div>
         <button
           type="button"
           onClick={() => setSearch(true)}
@@ -205,6 +212,7 @@ function Frame() {
       </aside>
       <header className="sticky top-0 z-30 flex h-14 items-center border-b border-line bg-ground px-4 lg:hidden">
         <Brand className="mr-auto" />
+        <BellButton unread={unread} onOpen={() => setBell(true)} className="size-10" />
         <Button look="quiet" aria-label={t`Suchen`} onClick={() => setSearch(true)} icon={<Search size={18} />} className="size-10" />
         <Button look="quiet" aria-label={t`Menü öffnen`} onClick={() => setMenu(true)} icon={<Menu size={18} />} className="size-10" />
       </header>
@@ -229,13 +237,16 @@ function Frame() {
           <Outlet />
         </div>
       </main>
+      <BellDrawer open={bell} onClose={() => setBell(false)} />
       <Palette open={search} onClose={() => setSearch(false)} servers={servers.data ?? []} />
     </div>
   )
 }
 
+const OUTSIDE = new Set<string>(['/status', '/s/$slug', '/k', '/k/$code'])
+
 export function Shell() {
-  const open = useRouterState({ select: ({ matches }) => matches.some(({ routeId }) => routeId === '/status' || routeId === '/s/$slug') })
+  const open = useRouterState({ select: ({ matches }) => matches.some(({ routeId }) => OUTSIDE.has(routeId)) })
   return open ? <Outlet /> : <Inside />
 }
 

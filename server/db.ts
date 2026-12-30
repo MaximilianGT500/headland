@@ -179,6 +179,42 @@ const STEPS = [
   ) STRICT;
   CREATE INDEX contests_by_server ON contests (server_id, at);
   `,
+  `
+  CREATE TABLE gates (
+    server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE, lost INTEGER NOT NULL, ticked INTEGER NOT NULL, door TEXT
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE guests (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, uuid TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE,
+    how TEXT NOT NULL, by_name TEXT NOT NULL, at INTEGER NOT NULL, until INTEGER, kept INTEGER NOT NULL DEFAULT 0, away INTEGER,
+    note TEXT NOT NULL DEFAULT '', seen INTEGER NOT NULL, lost INTEGER NOT NULL DEFAULT 0, warned INTEGER NOT NULL DEFAULT 0, gift TEXT, daily INTEGER,
+    PRIMARY KEY (server_id, uuid)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE knocks (
+    server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, name TEXT NOT NULL COLLATE NOCASE, uuid TEXT, count INTEGER NOT NULL,
+    first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, quiet INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (server_id, name)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE queue (
+    id TEXT PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, name TEXT NOT NULL COLLATE NOCASE,
+    how TEXT NOT NULL, by_name TEXT NOT NULL, at INTEGER NOT NULL, wish TEXT NOT NULL, UNIQUE (server_id, name)
+  ) STRICT;
+  CREATE TABLE gatelog (
+    id INTEGER PRIMARY KEY, server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, at INTEGER NOT NULL, what TEXT NOT NULL,
+    name TEXT NOT NULL COLLATE NOCASE, how TEXT, by_name TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX gatelog_by_server ON gatelog (server_id, id);
+  CREATE TABLE gatekeys (
+    id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, record TEXT NOT NULL, by_name TEXT NOT NULL, at INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE keyuses (
+    key_id TEXT NOT NULL REFERENCES gatekeys(id) ON DELETE CASCADE, uuid TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL,
+    way TEXT NOT NULL, PRIMARY KEY (key_id, uuid)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TABLE news (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, event TEXT NOT NULL, server_id TEXT, server_name TEXT, title TEXT NOT NULL,
+    text TEXT NOT NULL, player TEXT, face TEXT, ref TEXT, user_id TEXT REFERENCES users(id) ON DELETE CASCADE, done TEXT
+  ) STRICT;
+  CREATE INDEX news_by_time ON news (at);
+  `,
 ]
 
 export type Database = ReturnType<typeof openDatabase>

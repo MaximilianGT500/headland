@@ -12,7 +12,7 @@ import {
   Share2,
   Trash2,
 } from 'lucide-react'
-import { type FormEvent, useState } from 'react'
+import { type SubmitEvent, useState } from 'react'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
 import type { LogHits, NodeInfo, ServerDetail } from '@shared/types.ts'
@@ -33,7 +33,7 @@ function CloneDialog({ server, open, onClose }: { server: ServerDetail; open: bo
   const [worlds, setWorlds] = useState(true)
   const clone = useSend(() => send<{ id: string }>('POST', `servers/${server.id}/clone`, { name, worlds }), ['servers'])
   const problems = fieldsOf(clone.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     clone.mutate(undefined, {
       onSuccess: ({ id }) => {
@@ -69,7 +69,7 @@ function TemplateDialog({ server, open, onClose }: { server: ServerDetail; open:
   const [newest, setNewest] = useState(true)
   const save = useSend(() => send('POST', 'templates', { server: server.id, name, text, newest }), ['templates'])
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {
@@ -145,7 +145,7 @@ function SayDialog({ server, open, onClose }: { server: ServerDetail; open: bool
   const [text, setText] = useState('')
   const say = useSend(() => send('POST', 'say', { text, servers: [server.id] }), [])
   const problems = fieldsOf(say.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     say.mutate(undefined, {
       onSuccess: () => {
@@ -177,7 +177,7 @@ function LogSearch({ server }: { server: ServerDetail }) {
   const [text, setText] = useState('')
   const [wanted, setWanted] = useState('')
   const found = useApi<LogHits>(`servers/${server.id}/logs`, { q: wanted }, wanted.length > 1)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     setWanted(text.trim())
   }
@@ -269,7 +269,7 @@ function ShareDialog({ server, open, onClose }: { server: ServerDetail; open: bo
 function MaintenanceDialog({ server, open, onClose }: { server: ServerDetail; open: boolean; onClose: () => void }) {
   const [text, setText] = useState('')
   const begin = useSend(() => send('POST', `servers/${server.id}/maintenance`, { on: true, text }), [`servers/${server.id}`, 'servers'])
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     begin.mutate(undefined, { onSuccess: onClose, onError: complain })
   }

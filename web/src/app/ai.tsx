@@ -1,5 +1,5 @@
 import { ArrowUp, Check, Square, X } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type SubmitEvent, type KeyboardEvent } from 'react'
 import { AI_INFO, type AiMark, type AiMessage, type AiPart, type AiPlan, type AiReady, type AiStep, type AiTalk } from '@shared/ai.ts'
 import { may } from '@shared/rights.ts'
 import { SOFTWARE_INFO } from '@shared/software.ts'
@@ -248,7 +248,7 @@ function Question({ ai }: { ai: Ai }) {
     element.style.height = 'auto'
     element.style.height = `${Math.min(element.scrollHeight, MOST_ROWS * 20 + 16)}px`
   }, [text])
-  const submit = (event?: FormEvent) => {
+  const submit = (event?: SubmitEvent) => {
     event?.preventDefault()
     if (!text.trim() || ai.busy) return
     ai.ask(text.trim())

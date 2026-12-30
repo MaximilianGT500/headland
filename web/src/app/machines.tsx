@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type SubmitEvent, type ReactNode } from 'react'
 import type { AdminOverview, Host, HostDay, MainNode, MainState, NodeInfo, Server } from '@shared/types.ts'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { bytes, count, date, percent } from '../lib/format.ts'
@@ -235,7 +235,7 @@ export function NodeForm({
     ['nodes', 'servers', 'admin'],
   )
   const problems = fieldsOf(save.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: ({ id, secret }) => {

@@ -133,14 +133,28 @@ docker compose exec headland headland password emi
 
 ## Notifications
 
-Under **Administration › Notifications**, Headland reports to Discord, Telegram, Slack, ntfy or your own address when
+Headland reaches you in three ways: in the [bell](#the-bell) in the interface, [on your devices](#on-your-phone-and-computer) and [in your channels](#in-your-channels). For each of them you choose what interests you:
 
-- a server starts, stops or crashes,
-- somebody comes, goes, dies, completes an advancement or writes in the chat,
-- a backup is finished or has failed,
-- CPU, memory or disk space run short,
-- an [event](servers.md#meeting-point-and-public-page) is coming up or somebody wants to join in,
-- a week is over: on Mondays at nine, who played for how long and whether the server crashed.
+| Topic      | Events                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Whitelist  | Somebody wants to join in, is at the door, was invited, moves up, their access has expired, or somebody was away for too long                  |
+| Servers    | Crashed, lagging, started, stopped, CPU, memory or disk space short, machine unreachable                                                       |
+| Players    | Here for the first time, joined, left, died, completed an advancement                                                                          |
+| Day to day | Backup finished or failed, [task](servers.md#tasks) failed, updates available, sign-in from a new device, an event is coming up, weekly report |
+
+The weekly report comes on Mondays at nine: who played for how long and whether the server crashed.
+
+### The bell
+
+It is at the top next to the name and shows how much is new. Everybody has their own choice and only sees what they may see. Anything about the whitelist only goes to people who have the right **Players** at the server.
+
+- **Waiting for you** is at the very top: you accept requests right there, and whoever is at the door gets in with one click. You also start a crashed server again from there.
+- **Set up notifications** opens the choice by event and by server. With **Show right away**, every piece of news also pops up at the edge at once.
+- **Also when these people join:** Pick single players. You find this under **Players** for each person.
+
+### In your channels
+
+Under **Administration › Notifications** you connect Discord, Telegram, Slack, ntfy or an address of your own, a different channel for each server if you like. The chat from the game can go there too.
 
 On Discord, a status message also keeps track of which servers are on and who is playing. If the chat should go the other way too, connect a [bot of your own](administration.md#discord). Your own address gets every event as JSON by `POST`. The header `x-headland-signature` contains the signature with HMAC-SHA256, so that your program can check whether the message is genuine.
 
@@ -150,6 +164,7 @@ Under **Account › Notifications on your devices**, Headland also reaches you d
 
 - Headland needs a domain with [HTTPS](https.md) for this.
 - On iPhone and iPad it works from iOS 16.4. Add Headland to the home screen through **Share** first and open it from there.
+- **Quiet at night:** You decide from when to when. Crashes, short memory and machines that are down still come through.
 - Delivery goes through the browser’s service, that is Google, Mozilla, Apple or Microsoft. Headland encrypts the content beforehand, only your device can read it.
 
 ## Status page and badges
@@ -224,6 +239,11 @@ Everything is in the `data` folder next to `compose.yaml`:
 | Passkeys and connected accounts             | until you delete them                |
 | Places on the map                           | until you delete them                |
 | Notes, warnings and bans                    | until you delete them                |
+| Whitelist entries and who got in how        | until the person is off the list     |
+| History of the whitelist                    | 180 days                             |
+| Who tried to join in vain                   | 14 days after, 180 days if hidden    |
+| Keys and who redeemed them                  | until you delete them                |
+| News in the bell                            | 30 days                              |
 | Messages for later                          | until they are read, 90 days at most |
 | Events and decided requests                 | 60 days afterwards                   |
 | Devices for notifications                   | until you turn them off              |
@@ -243,9 +263,10 @@ Headland sends no usage data to us or anyone else. It only connects to the outsi
 | Docker Hub                                                 | Java and MariaDB                                                        |
 | Mojang, Paper, Purpur, Fabric, Quilt, Forge, NeoForge      | Versions and downloads of the software                                  |
 | Mojang                                                     | Names and faces of players                                              |
+| Mojang                                                     | The game itself, for the pictures of the items, can be off              |
 | Modrinth, CurseForge                                       | Mods, plugins, modpacks and data packs                                  |
-| GeyserMC                                                   | Geyser and Floodgate, if you set up Bedrock                             |
-| GitHub                                                     | Whether there is a new version, can be off                              |
+| GeyserMC                                                   | Geyser and Floodgate, if you set up Bedrock, and names from there       |
+| GitHub, Modrinth, CurseForge                               | Twice a day, whether there are new versions, can be off                 |
 | GitHub, project `misode/mcmeta`                            | Names of items, biomes and advancements, commands to complete           |
 | Discord, GitHub, Google or your sign-in service            | Only if you set it up under **Administration › Sign-in**                |
 | mclo.gs                                                    | Only if you share a log                                                 |

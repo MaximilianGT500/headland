@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, MoreHorizontal, Plus, X } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { ServerDetail, Step, StepKind, Task, TaskEvent, TaskInput, Trigger } from '@shared/types.ts'
 import { AnnounceFields, FRESH_CALL } from '../app/announce.tsx'
 import { ServerPage } from '../app/server.tsx'
@@ -186,7 +186,7 @@ function TaskForm({ server, start, id, onDone }: { server: ServerDetail; start: 
   }, [area])
   const problems = fieldsOf(save.error)
   const change = (patch: Partial<Plan>) => setPlan((before) => ({ ...before, ...patch }))
-  const submit = (happened: FormEvent) => {
+  const submit = (happened: SubmitEvent) => {
     happened.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

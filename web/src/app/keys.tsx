@@ -1,5 +1,5 @@
 import { Fingerprint } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Bond, Passkey, Session } from '@shared/types.ts'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { useBrand } from '../lib/brand.ts'
@@ -19,7 +19,7 @@ export function PasskeyPart() {
   const brand = useBrand()
   const add = useSend(() => makePasskey(name || t`Passkey`, brand.name), ['account/passkeys'])
   const remove = useSend((id: string) => send('DELETE', `account/passkeys/${id}`), ['account/passkeys'])
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     add.mutate(undefined, {
       onSuccess: () => {

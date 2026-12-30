@@ -1,5 +1,5 @@
 import { MoreHorizontal, Plus } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type SubmitEvent } from 'react'
 import type { DatabasesState, Job, ServerDatabase, ServerDetail } from '@shared/types.ts'
 import { ServerPage, useServerJob } from '../app/server.tsx'
 import { useUploads } from '../app/uploads.ts'
@@ -66,7 +66,7 @@ function NewForm({ server, onDone }: { server: string; onDone: () => void }) {
   const [name, setName] = useState('')
   const add = useSend(() => send<{ job: Job }>('POST', `servers/${server}/databases`, { name }), [])
   const problems = fieldsOf(add.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     add.mutate(undefined, { onSuccess: onDone, onError: complainOutsideFields })
   }

@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useId, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
+import { createContext, use, useEffect, useId, useState, type SubmitEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import type { Brand, Scene as SceneName } from '@shared/look.ts'
 import type { PublicNotice, PublicServer, Session } from '@shared/types.ts'
 import { fieldsOf, queries, send, useApi, useSend } from '../lib/api.ts'
@@ -198,7 +198,7 @@ export function DoorFrame({
   )
 }
 
-function Door({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+export function Door({ title, text, children }: { title: string; text: string; children: ReactNode }) {
   const brand = useBrand()
   const notices = useApi<Session>('session').data?.notices ?? []
   const servers = useApi<PublicServer[]>('status', {}, brand.door.design === 'live', 15_000)
@@ -253,7 +253,7 @@ export function DoorField({
   )
 }
 
-const DoorButton = ({ children, busy }: { children: ReactNode; busy: boolean }) => (
+export const DoorButton = ({ children, busy }: { children: ReactNode; busy: boolean }) => (
   <Button type="submit" look="solid" busy={busy} className="h-9">
     {children}
   </Button>
@@ -273,7 +273,7 @@ export function SetUpPage() {
   const [password, setPassword] = useState('')
   const setUp = useSend(() => send('POST', 'setup', { code, name, password, language: speech.language }), [])
   const problems = fieldsOf(setUp.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     setUp.mutate(undefined, { onSuccess: () => intoPanel('/start'), onError: complainOutsideFields })
   }
@@ -319,7 +319,7 @@ export function InvitePage() {
   const [password, setPassword] = useState('')
   const accept = useSend(() => send('POST', 'invites/accept', { code, name, password }), [])
   const problems = fieldsOf(accept.error)
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     accept.mutate(undefined, { onSuccess: () => intoPanel(), onError: complainOutsideFields })
   }
@@ -453,7 +453,7 @@ function PasswordPage() {
   const signIn = useSend(() => send('POST', 'session', { name, password, code }), [])
   const problems = fieldsOf(signIn.error)
   const second = 'code' in problems || code !== ''
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     signIn.mutate(undefined, { onSuccess: () => void enter() })
   }

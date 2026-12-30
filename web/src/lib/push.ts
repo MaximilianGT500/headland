@@ -1,7 +1,8 @@
-import type { NotifyEvent } from '@shared/types.ts'
+import type { PushDevice } from '@shared/types.ts'
 import { send } from './api.ts'
 import { t } from './i18n.ts'
 
+export type PushWish = Pick<PushDevice, 'events' | 'servers' | 'quiet'>
 export type Reach = 'ready' | 'insecure' | 'phone' | 'missing'
 
 const APPLE = /iPhone|iPad/
@@ -22,7 +23,10 @@ export async function ownDevice(): Promise<string | null> {
   return known && idOf(known.endpoint)
 }
 
-export async function turnOn(key: string, events: NotifyEvent[], servers: string[]) {
+const placed = (wish: PushWish) => ({ ...wish, zone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '' })
+export const changeDevice = (id: string, wish: PushWish) => send('PUT', `account/push/${encodeURIComponent(id)}`, placed(wish))
+
+export async function turnOn(key: string, wish: PushWish) {
   const answer = await Notification.requestPermission()
   if (answer !== 'granted')
     throw new Error(t`Dein Browser erlaubt hier keine Benachrichtigungen. Das änderst du in den Einstellungen der Seite.`)
@@ -33,7 +37,7 @@ export async function turnOn(key: string, events: NotifyEvent[], servers: string
     throw new Error(t`Der Dienst deines Browsers für Benachrichtigungen ist nicht erreichbar`)
   })
   const { endpoint, keys } = made.toJSON()
-  return send<{ id: string }>('POST', 'account/push', { endpoint, keys, agent: navigator.userAgent.slice(0, 200), events, servers })
+  return send<{ id: string }>('POST', 'account/push', { endpoint, keys, agent: navigator.userAgent.slice(0, 200), ...placed(wish) })
 }
 
 export async function turnOff(id: string) {

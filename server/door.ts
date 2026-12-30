@@ -12,6 +12,7 @@ export interface DoorPlan {
 }
 
 const LONGEST = 2048
+export const KNOCK = 'knock '
 
 export function writeVarInt(value: number): Buffer {
   const bytes: number[] = []
@@ -51,7 +52,11 @@ const readText = (data: Buffer, start: number): [text: string, end: number] => {
   return [data.toString('utf8', size[1], size[1] + size[0]), size[1] + size[0]]
 }
 
-export function openDoor(plan: DoorPlan, onWake: (name: string) => void): Promise<{ close: () => Promise<void> }> {
+export function openDoor(
+  plan: DoorPlan,
+  onWake: (name: string) => void,
+  onRefuse: (name: string) => void = () => undefined,
+): Promise<{ close: () => Promise<void> }> {
   const sockets = new Set<Socket>()
   const names = plan.names ? new Set(plan.names.map((name) => name.toLowerCase())) : null
   const status = (protocol: number) =>
@@ -92,6 +97,7 @@ export function openDoor(plan: DoorPlan, onWake: (name: string) => void): Promis
       const welcome = !names || names.has(name.toLowerCase())
       socket.end(packet(0, textPart(JSON.stringify({ text: welcome ? plan.waking : plan.refused }))))
       if (welcome) onWake(name)
+      else onRefuse(name)
     }
 
     socket.on('data', (chunk) => {
@@ -133,6 +139,10 @@ export function openDoor(plan: DoorPlan, onWake: (name: string) => void): Promis
 
 if (import.meta.main) {
   const plan = JSON.parse(process.env.DOOR ?? '{}') as DoorPlan
-  const door = await openDoor(plan, () => void setTimeout(() => void door.close().then(() => process.exit(0)), 300))
+  const door = await openDoor(
+    plan,
+    () => void setTimeout(() => void door.close().then(() => process.exit(0)), 300),
+    (name) => console.log(`${KNOCK}${name}`),
+  )
   process.on('SIGTERM', () => process.exit(3))
 }

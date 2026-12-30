@@ -2,9 +2,12 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import { packText } from '../shared/speech.ts'
-import { encodePng, heightsOf, outsideOf, packLayers, paintRegion, shrink, spliceRegion, trimRegion } from './anvil.ts'
+import { heightsOf, outsideOf, packLayers, paintRegion, shrink, spliceRegion, trimRegion } from './anvil.ts'
 import { checkBlocks, fingerprint, hashFile, restoreFile, storeFile } from './blocks.ts'
 import { textOf } from './errors.ts'
+import { drawPicture, spacesIn } from './pictures/paint.ts'
+import { encodePng } from './png.ts'
+import { countPlayers, countRegion, findStock, sumStock } from './stockroom.ts'
 import { wasteIn, weigh, weighServer } from './weigh.ts'
 
 const SIDE = 512
@@ -37,6 +40,12 @@ const tasks = {
   weigh,
   weighServer,
   wasteIn,
+  drawPicture,
+  spacesIn,
+  countRegion,
+  countPlayers,
+  sumStock,
+  findStock,
 }
 
 export type Tasks = typeof tasks

@@ -16,6 +16,7 @@ export type Signal =
   | { kind: 'login'; player: string; ip: string | null }
   | { kind: 'chat' | 'death' | 'advancement' | 'command'; player: string; text: string }
   | { kind: 'behind'; ms: number }
+  | { kind: 'refused'; player: string; uuid: string | null; ip: string | null }
   | { kind: 'generating'; world: string; chunks: number; share: number; left: number; rate: number }
   | { kind: 'generated'; world: string; chunks: number }
   | { kind: 'held'; asked: boolean }
@@ -38,6 +39,9 @@ const addressIn = (text: string) => {
   return isIP(host) ? host : null
 }
 const numberOf = (text: string) => Number(text.replace(',', '.'))
+const REFUSED = new RegExp(
+  `^Disconnecting (?:\\S*GameProfile\\S*?\\[(?<profile>.*\\bname=(?<long>${NAME})\\b.*)\\]|(?<short>${NAME})) \\((?<address>[^)]*)\\): .`,
+)
 const RULES: [pattern: RegExp, read: (match: RegExpExecArray) => Signal][] = [
   [/^Done \([\d.,]+s\)!/, () => ({ kind: 'ready' })],
   [new RegExp(`^(${NAME})(?: \\(formerly known as ${NAME}\\))? joined the game$`), (m) => ({ kind: 'join', player: m[1]! })],
@@ -48,6 +52,15 @@ const RULES: [pattern: RegExp, read: (match: RegExpExecArray) => Signal][] = [
   ],
   [new RegExp(`^(${NAME}) ?\\[(.+)\\]:? logged in with entity id`), (m) => ({ kind: 'login', player: m[1]!, ip: addressIn(m[2]!) })],
   [new RegExp(`^(${NAME}) lost connection: `), (m) => ({ kind: 'leave', player: m[1]! })],
+  [
+    REFUSED,
+    ({ groups }) => ({
+      kind: 'refused',
+      player: (groups!.long ?? groups!.short)!,
+      uuid: /\bid=([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})/.exec(groups!.profile ?? '')?.[1] ?? null,
+      ip: addressIn(groups!.address!),
+    }),
+  ],
   [
     new RegExp(`^\\[connected player\\] (${NAME}) \\((.+)\\) has connected$`),
     (m) => ({ kind: 'login', player: m[1]!, ip: addressIn(m[2]!) }),

@@ -1,5 +1,5 @@
 import { Trash2 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import type { Remark, RemarkKind, ServerDetail } from '@shared/types.ts'
 import { fieldsOf, send, useApi, useSend } from '../lib/api.ts'
 import { ago, dateTime, plural } from '../lib/format.ts'
@@ -33,7 +33,7 @@ function RemarkDialog({ server, uuid, name, onClose }: { server: string; uuid: s
   const [text, setText] = useState('')
   const area = `servers/${server}/players/${uuid}/remarks`
   const save = useSend(() => send('POST', area, { kind, text }), [area])
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
       onSuccess: () => {

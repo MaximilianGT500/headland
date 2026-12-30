@@ -1,5 +1,5 @@
 import { Plus, Send, Trash2 } from 'lucide-react'
-import { Fragment, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
 import { may } from '@shared/rights.ts'
 import type { Announcement, ChatReply, Poll } from '@shared/stage.ts'
 import type { EventKind, GameEvent, PollsState, ServerDetail } from '@shared/types.ts'
@@ -63,7 +63,7 @@ function Talk({ server }: { server: ServerDetail }) {
     if (stuck && box.current) box.current.scrollTop = box.current.scrollHeight
   }, [last, stuck])
   const running = server.state === 'running'
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     if (!text.trim()) return
     speak.mutate(undefined, { onSuccess: () => setText(''), onError: complain })
@@ -143,7 +143,7 @@ function Announce({ server }: { server: ServerDetail }) {
   const [player, setPlayer] = useState(EVERYONE)
   const call = useSend(() => send('POST', `servers/${server.id}/announce`, { announce: wish, player: player || null }), [])
   const running = server.state === 'running'
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     call.mutate(undefined, { onSuccess: () => notify(t`Ansage gemacht`), onError: complainOutsideFields })
   }
@@ -213,7 +213,7 @@ function Polls({ server }: { server: ServerDetail }) {
   const problems = fieldsOf(start.error)
   const manage = may(server, 'players')
   const running = server.state === 'running'
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     start.mutate(undefined, {
       onSuccess: () => {

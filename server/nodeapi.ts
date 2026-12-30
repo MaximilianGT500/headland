@@ -62,6 +62,8 @@ export function createNodeApp(panel: Panel) {
     db.writeSetting('name', orders.name)
     db.writeSetting('contact', Date.now())
     db.writeSetting('address', orders.address)
+    db.writeSetting('news', orders.news ?? true)
+    if ((orders.pictures ?? true) !== panel.pictures.on()) await panel.pictures.turn(orders.pictures)
     if (orders.curseforge !== (db.readSetting<string>('curseforge') ?? '')) {
       db.writeSetting('curseforge', orders.curseforge)
       panel.web.forget()

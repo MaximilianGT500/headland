@@ -1,7 +1,8 @@
 import { createCipheriv, createHash } from 'node:crypto'
-import { encodePng } from '../anvil.ts'
+import { encodePng } from '../png.ts'
+import { clientJar } from './art.ts'
 import { createFakeDiscord, type FakeDiscord } from './discord.ts'
-import { linesOf, REGISTRIES } from './game.ts'
+import { GOALS, linesOf, REGISTRIES, TRAITS } from './game.ts'
 import { zipParts, type Packing } from '../zip.ts'
 import { createMinds, type Brain, type Minds } from './minds.ts'
 import { either } from './words.ts'
@@ -184,12 +185,34 @@ const SKINS: Record<string, [skin: number[], hair: number[], shirt: number[]]> =
   ],
 }
 
+const COMPLEXIONS = [
+  [240, 200, 170],
+  [222, 176, 140],
+  [250, 214, 190],
+  [150, 104, 78],
+  [196, 146, 108],
+]
+const HAIRS = [
+  [44, 36, 34],
+  [122, 74, 40],
+  [210, 176, 108],
+  [92, 58, 36],
+  [150, 60, 38],
+]
+const SHIRTS = [
+  [70, 120, 160],
+  [94, 138, 82],
+  [150, 90, 150],
+  [190, 98, 62],
+  [92, 100, 116],
+]
+const GAMERTAGS: Record<string, string> = { 'Mia Tablet': '01f64c1b7a32', EmiAmHandy: '01f6aa10b2c4' }
+const met = new Set(Object.keys(SKINS))
+export const meet = (name: string) => void met.add(name)
+
 export function skinOf(name: string): Buffer {
-  const [skin, hair, shirt] = SKINS[name] ?? [
-    [230, 190, 160],
-    [80, 80, 80],
-    [110, 110, 120],
-  ]
+  const lot = createHash('md5').update(name).digest()
+  const [skin, hair, shirt] = SKINS[name] ?? [COMPLEXIONS, HAIRS, SHIRTS].map((all, index) => all[lot[index]! % all.length]!)
   const side = 64
   const pixels = Buffer.alloc(side * side * 4)
   const dot = (x: number, y: number, color: number[]) => pixels.set([...color, 255], (y * side + x) * 4)
@@ -508,6 +531,7 @@ export interface Services {
   posts: { id: string; body: Record<string, unknown> }[]
   versions: FakeVersion[]
   slowDiscord: number
+  shyGeyser: boolean
   minds: Minds
   post?: (url: URL, body: Buffer, headers: Headers) => Response
 }
@@ -523,6 +547,7 @@ export async function createServices({
   commands = COMMANDS as unknown,
   weight = 1,
   brain = (() => [{ text: 'Hier ist alles in Ordnung.' }]) as Brain,
+  everyone = false,
 } = {}): Promise<Services> {
   const discord = createFakeDiscord()
   const server = given ?? (await zipOf([{ name: 'version.json', from: Buffer.from('{"id":"26.4.1","java_version":25}') }]))
@@ -1056,11 +1081,17 @@ export async function createServices({
           })
         const id = /\/v1\/packages\/(.+)\.json$/.exec(path)?.[1]
         const game = games.find((entry) => entry[0] === id)
+        const client = await clientJar()
         return game
           ? json({
               id,
               javaVersion: { component: 'java-runtime', majorVersion: game[2] },
               downloads: {
+                client: {
+                  sha1: hash('sha1', client),
+                  size: client.length,
+                  url: `https://piston-data.mojang.com/v1/objects/${hash('sha1', client)}/client.jar`,
+                },
                 server: {
                   sha1: hash('sha1', server),
                   size: server.length,
@@ -1071,6 +1102,7 @@ export async function createServices({
           : new Response('', { status: 404 })
       }
       case 'piston-data.mojang.com':
+        return file(path.endsWith('/client.jar') ? await clientJar() : server)
       case 'fill-data.papermc.io':
         return file(server)
       case 'fill.papermc.io':
@@ -1140,12 +1172,25 @@ export async function createServices({
         return json({ project_id: project, version: '2.12.0', build: 1200, downloads: names })
       }
       case 'api.mojang.com': {
-        const wanted = /^\/users\/profiles\/minecraft\/(\w{1,16})$/.exec(path)?.[1]?.toLowerCase()
-        const name = Object.keys(SKINS).find((entry) => entry.toLowerCase() === wanted)
+        const given = /^\/users\/profiles\/minecraft\/(\w{1,16})$/.exec(path)?.[1]
+        const wanted = given?.toLowerCase()
+        if (given && everyone && ![...met].some((entry) => entry.toLowerCase() === wanted)) meet(given)
+        const name = [...met].find((entry) => entry.toLowerCase() === wanted)
         return name ? json({ id: uuidOf(name), name }) : json({ path, errorMessage: `Couldn't find any profile with name ${wanted}` }, 404)
       }
+      case 'api.geysermc.org': {
+        const given = /^\/v2\/utils\/uuid\/bedrock_or_java\/(.+)$/.exec(path)?.[1]
+        const prefix = url.searchParams.get('prefix')
+        if (!given || !prefix || prefix.length > 16) return json({ message: 'you have to provide a prefix' }, 400)
+        const gamertag = given.startsWith(prefix) ? given.slice(prefix.length) : null
+        if (gamertag === null)
+          return new Response(null, { status: 302, headers: { location: `https://api.mojang.com/users/profiles/minecraft/${given}` } })
+        if (services.shyGeyser) return json({ message: 'unable to handle request: too much traffic' }, 503)
+        const known = GAMERTAGS[gamertag] ?? (everyone && /^[\w ]{1,16}$/.test(gamertag) ? uuidOf(gamertag).slice(0, 12) : null)
+        return known ? json({ name: prefix + gamertag, id: `00000000000000000009${known}` }) : new Response(null, { status: 204 })
+      }
       case 'sessionserver.mojang.com': {
-        const name = Object.keys(SKINS).find((entry) => path.endsWith(uuidOf(entry)))
+        const name = [...met].find((entry) => path.endsWith(uuidOf(entry)))
         if (!name) return new Response(null, { status: 204 })
         const textures = Buffer.from(
           JSON.stringify({ textures: { SKIN: { url: `http://textures.minecraft.net/texture/${name}` } } }),
@@ -1231,6 +1276,10 @@ export async function createServices({
             return json(commands)
           case 'summary/registries/data.min.json':
             return json(REGISTRIES)
+          case 'summary/item_components/data.min.json':
+            return json(TRAITS)
+          case 'summary/data/advancement/data.min.json':
+            return json(GOALS)
           case 'assets-json/assets/minecraft/lang/de_de.json':
             return json(linesOf(true))
           default:
@@ -1253,6 +1302,7 @@ export async function createServices({
     posts,
     versions,
     slowDiscord: 0,
+    shyGeyser: false,
     minds: createMinds(brain),
     fetch: async (input, init = {}) => {
       const url = new URL(input instanceof Request ? input.url : input)

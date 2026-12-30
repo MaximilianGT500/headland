@@ -30,6 +30,7 @@ export interface DiscordWish {
   board: string
   crew: string[]
   chiefs: string[]
+  players: string[]
 }
 export interface DiscordLink extends DiscordWish {
   server: string
@@ -52,19 +53,25 @@ export const DISCORD_EVENTS: NotifyEvent[] = [
   'start',
   'stop',
   'crash',
+  'newcomer',
   'date',
   'request',
+  'knock',
+  'gate',
+  'lag',
   'backup',
+  'task',
+  'update',
   'weekly',
 ]
-export const DISCORD_USUAL: NotifyEvent[] = ['join', 'leave', 'death', 'feat', 'crash', 'date', 'request']
+export const DISCORD_USUAL: NotifyEvent[] = ['join', 'leave', 'death', 'feat', 'crash', 'date', 'request', 'knock']
 
-export type OrderId = 'status' | 'start' | 'stop' | 'restart' | 'whitelist' | 'command' | 'dates'
+export type OrderId = 'status' | 'join' | 'key' | 'start' | 'stop' | 'restart' | 'whitelist' | 'command' | 'dates'
 
 interface OrderInfo {
   text: Text
   names: Partial<Record<Language, string>>
-  needs: 'crew' | 'chiefs' | null
+  needs: 'crew' | 'chiefs' | 'players' | null
 }
 
 export const ORDERS: Record<OrderId, OrderInfo> = {
@@ -76,6 +83,16 @@ export const ORDERS: Record<OrderId, OrderInfo> = {
   dates: {
     text: m`Zeigt die nächsten Termine`,
     names: { de: 'termine', fr: 'dates', es: 'citas', it: 'appuntamenti', nl: 'agenda', pl: 'terminy', pt: 'encontros' },
+    needs: null,
+  },
+  join: {
+    text: m`Setzt dich selbst auf die Whitelist`,
+    names: { de: 'mitspielen', fr: 'rejoindre', es: 'unirse', it: 'unisciti', nl: 'meedoen', pl: 'dołącz', pt: 'entrar' },
+    needs: 'players',
+  },
+  key: {
+    text: m`Löst einen Schlüssel ein und setzt dich auf die Whitelist`,
+    names: { de: 'schlüssel', fr: 'clé', es: 'llave', it: 'chiave', nl: 'sleutel', pl: 'klucz', pt: 'chave' },
     needs: null,
   },
   start: {

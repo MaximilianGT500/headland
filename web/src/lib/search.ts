@@ -26,6 +26,8 @@ const KEYS = [
   'ai',
   'year',
   'layers',
+  'item',
+  'spot',
 ] as const
 
 export type Search = Partial<Record<(typeof KEYS)[number], string>>
