@@ -1,12 +1,13 @@
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { zstdCompress, zstdDecompress } from 'node:zlib'
-import { m, type Text } from '../shared/speech.ts'
+import { inner, m, type Text } from '../shared/speech.ts'
 import type { AwayState, DepotInfo, DepotServer } from '../shared/types.ts'
 import type { Backups } from './backups.ts'
 import { blockPath } from './blocks.ts'
-import type { Bundles, Letter } from './bundle.ts'
+import { letterIn, type Bundles } from './bundle.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import { openDepot, prepare, type Depot, type Place } from './depot.ts'
@@ -25,6 +26,10 @@ const AGAIN = 30 * 60 * 1000
 const LETTER = 'server.json.zst'
 const TABLES = ['tasks', 'players', 'visits', 'backups'] as const
 const ID = /^[a-z0-9]{8}$/
+const MOST_LETTER = 256 * 1024 * 1024
+const AT_ONCE = 64
+const portions = (names: string[]) =>
+  Array.from({ length: Math.ceil(names.length / AT_ONCE) }, (_, index) => names.slice(index * AT_ONCE, (index + 1) * AT_ONCE))
 
 export type Courier = ReturnType<typeof createCourier>
 
@@ -62,9 +67,11 @@ export function createCourier({
   let active: string | null = null
   const queue = new Set<string>()
   const problems = new Map<string, Text>()
+  const coming = new Set<string>()
   const listeners: ((unit: Unit, problem: Text) => void)[] = []
   const storeOf = (server: string) => join(config.folders.backups, server, 'blocks')
 
+  const damaged = () => new Refusal(409, m`Ein Backup ist beschädigt und lässt sich nicht auslagern. Prüf deine Backups.`)
   const withDepot = async <T>(work: (depot: Depot) => Promise<T>): Promise<T> => {
     if (!place) throw new Refusal(409, m`Es ist keine Fernsicherung eingerichtet`)
     const depot = openDepot(place)
@@ -81,9 +88,21 @@ export function createCourier({
     await rename(`${path}.neu`, path)
   }
 
+  const damagedIn = async (server: string, names: string[]) => {
+    const wrong: string[] = []
+    await inParallel(
+      portions(names),
+      pool.width,
+      async (part) => void wrong.push(...(await pool.run('checkBlocks', storeOf(server), part))),
+    )
+    return wrong
+  }
+
   const sendBackup = async (depot: Depot, server: string, id: string, there: Map<string, number>, job: JobControl) => {
+    const target = place
     const paper = await backups.paper(server, id)
     const lacking = (await backups.blocksIn(paper)).filter((hash) => !there.has(depot.blockName(hash)))
+    if ((await damagedIn(server, lacking)).length > 0) throw damaged()
     let done = 0
     await inParallel(lacking, WIDTH, async (hash) => {
       job.signal.throwIfAborted()
@@ -94,7 +113,7 @@ export function createCourier({
     })
     await depot.put(`${server}/${paperOf(id)}`, paper)
     there.set(paperOf(id), paper.length)
-    backups.sent(server, id)
+    if (place === target) backups.sent(server, id)
     live.changed(`servers/${server}/backups`)
   }
 
@@ -107,12 +126,17 @@ export function createCourier({
         await depot.remove(`${server}/${paperOf(id)}`)
         job.signal.throwIfAborted()
       }
-    const own = new Set(backups.known(server).map(({ id }) => id))
+    const read = new Set<string>()
     const used = new Set<string>()
-    for (const id of own) for (const hash of await backups.blocksOf(server, id).catch(() => [])) used.add(depot.blockName(hash))
+    for (const { id } of backups.known(server)) {
+      const blocks = await backups.blocksOf(server, id).catch(() => null)
+      if (!blocks) continue
+      read.add(id)
+      for (const hash of blocks) used.add(depot.blockName(hash))
+    }
     for (const name of there.keys()) {
       const id = /^([\da-f-]{36})\.json\.zst$/.exec(name)?.[1]
-      if (!id || own.has(id)) continue
+      if (!id || read.has(id)) continue
       const paper = await depot.get(`${server}/${name}`)
       for (const hash of paper ? await backups.blocksIn(paper) : []) used.add(depot.blockName(hash))
     }
@@ -128,22 +152,24 @@ export function createCourier({
     withDepot(async (depot) => {
       job.step(m`Bestand wird verglichen`)
       const there = await depot.list(server)
-      let damaged: unknown = null
+      const target = place
+      let problem: Refusal | null = null
       for (const { id, awayAt } of backups.known(server)) {
         if (there.has(paperOf(id))) {
-          if (awayAt === null) backups.sent(server, id)
+          if (awayAt === null && place === target) backups.sent(server, id)
           continue
         }
         await sendBackup(depot, server, id, there, job).catch((error: unknown) => {
           if (!backups.known(server).some((entry) => entry.id === id)) return
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          damaged = new Refusal(409, m`Ein Backup ist beschädigt und lässt sich nicht auslagern. Prüf deine Backups.`)
+          const isDamaged = (error as NodeJS.ErrnoException).code === 'ENOENT' || (error instanceof Refusal && error.status === 409)
+          if (!isDamaged) throw error
+          problem = damaged()
         })
       }
       await sweep(depot, server, there, job)
       if (!servers.units.has(server)) return
       await depot.put(`${server}/${LETTER}`, await compress(Buffer.from(JSON.stringify(bundles.letterOf(server, TABLES)))))
-      if (damaged) throw damaged
+      if (problem) throw problem
     })
 
   const pump = async () => {
@@ -190,7 +216,7 @@ export function createCourier({
 
   const readLetter = async (depot: Depot, id: string) => {
     const data = await depot.get(`${id}/${LETTER}`)
-    const letter = data ? (JSON.parse((await decompress(data)).toString('utf8')) as Letter) : null
+    const letter = data ? letterIn((await decompress(data, { maxOutputLength: MOST_LETTER })).toString('utf8')) : null
     return letter?.stored.id === id ? letter : null
   }
 
@@ -238,11 +264,16 @@ export function createCourier({
     async list(isHere: (id: string) => boolean): Promise<DepotServer[]> {
       return withDepot(async (depot) => {
         const found: DepotServer[] = []
+        const problems: unknown[] = []
         await inParallel(
           (await depot.folders()).filter((id) => ID.test(id)),
           WIDTH,
           async (id) => {
-            const letter = await readLetter(depot, id)
+            const letter = await readLetter(depot, id).catch((error: unknown) => {
+              if (error instanceof Refusal && error.status === 502) throw error
+              problems.push(error)
+              return null
+            })
             if (!letter) return
             const { stored, tables } = letter
             found.push({
@@ -256,25 +287,29 @@ export function createCourier({
             })
           },
         )
+        if (found.length === 0 && problems.length > 0) throw problems[0]
         return found.sort((a, b) => b.last - a.last)
       })
     },
     bringBack(id: string) {
       if (!ID.test(id)) throw new Refusal(400, m`Diesen Server gibt es dort nicht`)
       if (servers.units.has(id)) throw new Refusal(409, m`Den Server gibt es hier schon. Seine Backups stehen bei ihm.`)
-      return jobs.start(null, m`Server zurückholen`, async (job) =>
+      if (coming.has(id)) throw new Refusal(409, m`Gerade läuft schon „${inner(m`Server zurückholen`)}“. Warte, bis das fertig ist.`)
+      coming.add(id)
+      const started = jobs.start(null, m`Server zurückholen`, async (job) =>
         withDepot(async (depot) => {
           job.step(m`Bestand wird gelesen`)
           const letter = await readLetter(depot, id)
           if (!letter) throw new Refusal(404, m`Diesen Server gibt es dort nicht`)
           const there = await depot.list(id)
-          const { stored, tables } = letter
+          const { tables } = letter
           tables.backups = tables.backups
             .filter((row) => there.has(paperOf(String(row.id))))
             .map((row) => ({ ...row, away_at: Date.now() }))
           const newest = tables.backups.toSorted((a, b) => Number(b.at) - Number(a.at))[0]
           if (!newest) throw new Refusal(404, m`Dort liegt kein vollständiges Backup`)
           const root = join(config.folders.backups, id)
+          const fresh = !existsSync(root)
           try {
             const blocks = new Set<string>()
             for (const { id: backup } of tables.backups) {
@@ -291,15 +326,8 @@ export function createCourier({
               job.step(m`Blöcke werden geholt`, ++done / blocks.size)
             })
             job.step(m`Blöcke werden geprüft`)
-            const names = [...blocks]
-            const parts = Array.from({ length: Math.ceil(names.length / 64) }, (_, index) => names.slice(index * 64, index * 64 + 64))
-            let wrong = 0
-            await inParallel(parts, pool.width, async (part) => {
-              wrong += (await pool.run('checkBlocks', storeOf(id), part)).length
-            })
-            if (wrong > 0) throw new Refusal(409, m`${wrong} von ${names.length} Blöcken fehlen dort oder sind beschädigt`)
-            stored.proxy = null
-            stored.far = []
+            const wrong = (await damagedIn(id, [...blocks])).length
+            if (wrong > 0) throw new Refusal(409, m`${wrong} von ${blocks.size} Blöcken fehlen dort oder sind beschädigt`)
             await mkdir(servers.folderOf(id), { recursive: true })
             bundles.settle(letter)
             await backups.unfold(id, String(newest.id), job)
@@ -309,11 +337,14 @@ export function createCourier({
             return { id }
           } catch (error) {
             if (servers.units.has(id)) await servers.remove(id)
-            else await rm(root, { recursive: true, force: true })
+            else if (fresh) await rm(root, { recursive: true, force: true })
             throw error
           }
         }),
       )
+      const leave = () => void coming.delete(id)
+      started.done.then(leave, leave)
+      return started
     },
     remove(id: string, name: string) {
       if (!ID.test(id)) throw new Refusal(400, m`Diesen Server gibt es dort nicht`)
@@ -329,7 +360,10 @@ export function createCourier({
         }),
       )
     },
-    open: wantAll,
+    open() {
+      backups.rouse()
+      wantAll()
+    },
     close: () => clearInterval(timer),
   }
 }

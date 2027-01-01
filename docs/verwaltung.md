@@ -70,6 +70,8 @@ Reicht eine Stufe nicht ganz, gib **einzelne Rechte** dazu: Starten und stoppen,
 
 Wer Dateien ändern oder Befehle eingeben darf, kann sich im Spiel selbst mehr Rechte geben. Vergib beides nur an Leute, denen du vertraust.
 
+Befehle in Aufgaben, Knöpfen, Makros, Antworten und Belohnungen ändert nur, wer auch die Konsole bedienen darf. Mit **Aufgaben** oder **Einstellungen** allein geht alles andere.
+
 ## Rollen
 
 Eine Rolle öffnet Bereiche der Verwaltung oder alle Server auf einmal. Anlegen und ändern können sie nur Administratoren.
@@ -83,7 +85,7 @@ Eine Rolle öffnet Bereiche der Verwaltung oder alle Server auf einmal. Anlegen 
 | Einstellungen  | Adresse, Schlüssel, Benachrichtigungen, Fernsicherung und SFTP                |
 | Protokoll      | Wer hat wann was geändert                                                     |
 
-Niemand vergibt mehr Rechte, als er selbst hat, und niemand ändert ein Konto, das mehr darf als das eigene. Das prüft der Server bei jeder Anfrage.
+Niemand vergibt mehr Rechte, als er selbst hat, und niemand ändert ein Konto, das mehr darf als das eigene. Den Besitzer eines Servers bestimmt nur, wer ihn selbst besitzt oder ihn verwaltet und neue Server anlegen darf. Das prüft der Server bei jeder Anfrage.
 
 ## Eigene Server mit Kontingent
 

@@ -15,6 +15,7 @@ import {
   type ReactNode,
   type ComponentProps,
 } from 'react'
+import { copyText } from '../lib/copy.ts'
 import { cx } from './cx.ts'
 import { t } from '../lib/i18n.ts'
 
@@ -465,10 +466,7 @@ export function CopyButton({ text, label = t`Kopieren`, className }: { text: str
       aria-label={done ? t`Kopiert` : label}
       onClick={(event) => {
         event.stopPropagation()
-        navigator.clipboard.writeText(text).then(
-          () => setDone(true),
-          () => setDone(false),
-        )
+        void copyText(text).then(setDone)
       }}
       className={cx(
         'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-raise hover:text-ink',

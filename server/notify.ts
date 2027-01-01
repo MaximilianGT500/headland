@@ -16,6 +16,7 @@ const LONG = 5 * 60 * 1000
 const TIGHT = 5 * 1024 ** 3
 const SLOW = 55
 const NEW = 5000
+const MOST_WAITING = 200
 
 export interface StoredHook extends Omit<Hook, 'signed' | 'keyed'> {
   token: string | null
@@ -68,7 +69,7 @@ export function createNotify({
   const enqueue = (hook: StoredHook, message: Message) => {
     const list = waiting.get(hook.id)
     if (list) {
-      list.push(message)
+      if (list.length < MOST_WAITING) list.push(message)
       return
     }
     waiting.set(hook.id, [message])
@@ -245,8 +246,10 @@ export function createNotify({
     change(id: string, { token, ...input }: HookInput) {
       const hook = find(id)
       const target = input.target.includes('…') ? hook.target : input.target
-      checkTarget(hook.kind, target, token || hook.token)
-      Object.assign(hook, { ...input, kind: hook.kind, target, token: token || hook.token, lastError: null })
+      const moved = hook.kind === 'ntfy' && URL.canParse(target) && new URL(target).origin !== new URL(hook.target).origin
+      const kept = token || (moved ? null : hook.token)
+      checkTarget(hook.kind, target, kept)
+      Object.assign(hook, { ...input, kind: hook.kind, target, token: kept, lastError: null })
       store()
       return show(hook)
     },

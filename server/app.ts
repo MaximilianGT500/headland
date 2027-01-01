@@ -1,6 +1,5 @@
-import { createReadStream, existsSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadable } from 'node:stream/web'
 import { upgradeWebSocket } from '@hono/node-server'
@@ -9,10 +8,12 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { secureHeaders } from 'hono/secure-headers'
+import type { z } from 'zod'
 import { BRAND_FILES, type Brand } from '../shared/look.ts'
+import type { DiscordWish } from '../shared/discord.ts'
 import type { KeyView } from '../shared/gate.ts'
-import type { PublicView } from '../shared/meeting.ts'
-import { may, WHOLE, type Access, type Quota } from '../shared/rights.ts'
+import type { PublicPage, PublicView } from '../shared/meeting.ts'
+import { may, WHOLE, type Access, type Area, type Quota } from '../shared/rights.ts'
 import { SOFTWARE, SOFTWARE_INFO, type Software } from '../shared/software.ts'
 import { inner, m, packText, unpackText } from '../shared/speech.ts'
 import {
@@ -37,10 +38,11 @@ import {
 } from '../shared/types.ts'
 import { createTalks } from './ai/talks.ts'
 import { SCRIPTS } from './parcel.ts'
-import { isStaff, type Who } from './auth.ts'
+import { createLines, isStaff, netOf, type Who } from './auth.ts'
 import { readUpTo, type Sign } from './brand.ts'
 import { findChecks } from './checks.ts'
 import { missing, Refusal } from './errors.ts'
+import { streamIn } from './fence.ts'
 import { badge, metrics } from './figures.ts'
 import * as input from './input.ts'
 import { answerError, createKit, type Ctx, type Env, failure, type Note, QUIET } from './kit.ts'
@@ -67,7 +69,11 @@ const HOUR = 3_600_000
 const MOST_WISHES = 5
 const MOST_MISSES = 10
 const MOST_ENTRIES = 30
+const MOST_KNOWN = 5000
 const EVERYONE = '*'
+const WATCH = 30_000
+const FREIGHT = /^\/api\/(?:uploads|brand\/[^/]+\/upload|servers\/[^/]+\/(?:uploads|(?:files|resourcepack|databases\/[^/]+)\/upload))$/
+const CHANNEL = /^(ai|console|events|server|stats):([\w-]{1,40})$/
 const LOOKERS = /bot|whatsapp|facebookexternalhit|telegram|slack|signal|preview|embed/i
 const GUEST: Who = {
   id: 'gast',
@@ -82,6 +88,18 @@ const GUEST: Who = {
 
 type Link = NonNullable<ReturnType<Panel['nodes']['holder']>>
 type Part = { events: (GameEvent & { server: string })[]; visitors: { day: string; players: string[] }[] }
+
+function keepRecent(known: Map<string, number[]>, key: string, times: number[]) {
+  known.delete(key)
+  known.set(key, times)
+  if (known.size <= MOST_KNOWN) return
+  const since = Date.now() - HOUR
+  for (const [old, at] of known) if ((at.at(-1) ?? 0) < since) known.delete(old)
+  for (const old of known.keys()) {
+    if (known.size <= MOST_KNOWN) break
+    known.delete(old)
+  }
+}
 
 function readCall(text: string): { sub?: string; unsub?: string } | null {
   try {
@@ -120,9 +138,10 @@ export function createApp(panel: Panel, webRoot: string) {
     )
   }
   const acting = new WeakMap<Request, Who>()
+  const bearerOf = (c: Context) => /^Bearer ([a-z]{2}_[\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]
   const whoIs = (c: Context): Who | null => {
     if (config.demo) return auth.first()
-    const bearer = /^Bearer ([a-z]{2}_[\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]
+    const bearer = bearerOf(c)
     if (bearer) return auth.byKey(bearer)
     const secret = getCookie(c, COOKIE)
     return secret ? auth.bySession(secret) : null
@@ -132,10 +151,9 @@ export function createApp(panel: Panel, webRoot: string) {
     if (!/^(?:GET|HEAD|OPTIONS)$/.test(c.req.method) || c.req.header('upgrade')) {
       const origin = c.req.header('origin')
       const site = c.req.header('sec-fetch-site')
-      const foreign = origin
-        ? new URL(origin).host !== c.req.header('host') && new URL(origin).host !== c.req.header('x-forwarded-host')
-        : false
-      if (!c.req.header('authorization') && ((site && site !== 'same-origin' && site !== 'none') || (foreign && site !== 'same-origin')))
+      const from = origin && URL.canParse(origin) ? new URL(origin).host : null
+      const foreign = Boolean(origin) && (!from || (from !== c.req.header('host') && from !== c.req.header('x-forwarded-host')))
+      if (!bearerOf(c) && ((site && site !== 'same-origin' && site !== 'none') || (foreign && site !== 'same-origin')))
         throw new Refusal(403, m`Diese Anfrage kam von einer fremden Seite`)
     }
     await next()
@@ -144,7 +162,7 @@ export function createApp(panel: Panel, webRoot: string) {
   const needUser: MiddlewareHandler<Env> = async (c, next) => {
     const who = c.get('actor') ?? whoIs(c)
     if (!who) throw new Refusal(401, m`Melde dich an`)
-    if (who.owes && !/\/api\/account\/second$/.test(c.req.path)) throw new Refusal(403, m`Richte zuerst den zweiten Faktor ein`)
+    if (who.owes && c.req.path !== '/api/account/second') throw new Refusal(403, m`Richte zuerst den zweiten Faktor ein`)
     c.set('who', who)
     await next()
   }
@@ -163,6 +181,11 @@ export function createApp(panel: Panel, webRoot: string) {
     })
   })
 
+  app.use('/api/*', async (c, next) => {
+    await next()
+    c.res.headers.set('content-security-policy', SAFE['content-security-policy'])
+    if (/^\/api\/status\/[^/]+\.svg$/.test(c.req.path)) c.res.headers.set('cross-origin-resource-policy', 'cross-origin')
+  })
   app.use(
     secureHeaders({
       contentSecurityPolicy: {
@@ -206,7 +229,7 @@ export function createApp(panel: Panel, webRoot: string) {
   })
   api.use(sameSite)
   const small = bodyLimit({ maxSize: 5 * 1024 * 1024 })
-  api.use(async (c, next) => (/\/(?:uploads|upload)$/.test(c.req.path) ? next() : small(c, next)))
+  api.use(async (c, next) => (FREIGHT.test(c.req.path) ? next() : small(c, next)))
   api.use(async (c, next) => {
     await next()
     if (!c.res.headers.has('cache-control')) c.header('cache-control', 'no-store')
@@ -357,10 +380,10 @@ export function createApp(panel: Panel, webRoot: string) {
     const known = new Map<string, number[]>()
     return (ip: string) => {
       const now = Date.now()
-      const recent = (known.get(ip) ?? []).filter((at) => at > now - HOUR)
+      const net = netOf(ip)
+      const recent = (known.get(net) ?? []).filter((at) => at > now - HOUR)
       if (recent.length >= most) throw new Refusal(429, m`Das waren viele Anfragen. Versuch es in einer Stunde noch einmal.`)
-      known.set(ip, [...recent, now])
-      if (known.size > 5000) for (const [key, times] of known) if (times.every((at) => at < now - HOUR)) known.delete(key)
+      keepRecent(known, net, [...recent, now])
     }
   }
   const slowDown = hourly(MOST_WISHES)
@@ -397,14 +420,14 @@ export function createApp(panel: Panel, webRoot: string) {
   })
 
   const misses = new Map<string, number[]>()
-  const missesOf = (ip: string) => (misses.get(ip) ?? []).filter((at) => at > Date.now() - HOUR)
+  const missesOf = (net: string) => (misses.get(net) ?? []).filter((at) => at > Date.now() - HOUR)
   const guessing = async <T>(ip: string, work: () => Promise<T>): Promise<T> => {
-    if (missesOf(ip).length >= MOST_MISSES || missesOf(EVERYONE).length >= MOST_MISSES * 50)
-      throw new Refusal(429, m`Das waren viele falsche Schlüssel. Versuch es in einer Stunde noch einmal.`)
+    const net = netOf(ip)
+    const most = missesOf(EVERYONE).length >= MOST_MISSES * 50 ? 1 : MOST_MISSES
+    if (missesOf(net).length >= most) throw new Refusal(429, m`Das waren viele falsche Schlüssel. Versuch es in einer Stunde noch einmal.`)
     return work().catch((error: unknown) => {
       if (error instanceof Refusal && error.status === 404 && error.fields?.code)
-        for (const key of [ip, EVERYONE]) misses.set(key, [...missesOf(key), Date.now()])
-      if (misses.size > 5000) for (const key of misses.keys()) if (missesOf(key).length === 0) misses.delete(key)
+        for (const key of [net, EVERYONE]) keepRecent(misses, key, [...missesOf(key), Date.now()].slice(-MOST_MISSES * 50))
       throw error
     })
   }
@@ -493,19 +516,15 @@ export function createApp(panel: Panel, webRoot: string) {
   api.get(
     '/live',
     upgradeWebSocket((c) => {
-      const who = (c as unknown as Ctx).get('who')
+      let who = (c as unknown as Ctx).get('who')
       const mayHear = (channel: string) => {
-        const [kind, rest] = channel.split(':')
-        if (kind === 'jobs' || kind === 'changed') return true
-        if (kind === 'news' || kind === 'bell') return !who.key
-        if (kind === 'ai') return talks.owns(who, rest ?? '')
-        const access = rest ? auth.accessOf(who, rest) : null
-        return (
-          access !== null &&
-          (kind === 'console'
-            ? LEVEL_ORDER[access.level] >= LEVEL_ORDER.moderate || may(access, 'console')
-            : /^(?:server|stats|events)$/.test(kind ?? ''))
-        )
+        if (channel === 'jobs' || channel === 'changed') return true
+        if (channel === 'news' || channel === 'bell') return !who.key
+        const [, kind, rest] = CHANNEL.exec(channel) ?? []
+        if (!kind || !rest) return false
+        if (kind === 'ai') return talks.owns(who, rest)
+        const access = auth.accessOf(who, rest)
+        return access !== null && (kind !== 'console' || LEVEL_ORDER[access.level] >= LEVEL_ORDER.moderate || may(access, 'console'))
       }
       const sees = (channel: string, item: unknown) => {
         if (channel === 'bell') return item === who.id
@@ -517,20 +536,36 @@ export function createApp(panel: Panel, webRoot: string) {
       }
       let seat: ReturnType<typeof live.join> | null = null
       let relay: ReturnType<typeof nodes.relay> | null = null
+      let watch: NodeJS.Timeout | null = null
+      const heard = new Map<string, Link | null>()
+      const tell = (link: Link | null, call: { sub?: string; unsub?: string }) =>
+        link ? relay?.message(link, call) : seat?.message(JSON.stringify(call))
+      const quit = (channel: string) => {
+        const link = heard.get(channel)
+        if (heard.delete(channel)) tell(link ?? null, { unsub: channel })
+      }
       return {
         onOpen: (_event, socket) => {
           seat = live.join(socket.raw!, { user: who.id, may: mayHear, sees })
           relay = nodes.relay(socket.raw!)
+          watch = setInterval(() => {
+            const now = whoIs(c)
+            if (!now || now.owes) return socket.close(4001, 'Neu anmelden')
+            who = now
+            for (const channel of heard.keys()) if (!mayHear(channel)) quit(channel)
+          }, WATCH)
+          watch.unref()
         },
         onMessage: (event) => {
-          if (typeof event.data !== 'string') return
-          const call = readCall(event.data)
-          const channel = call?.sub ?? call?.unsub
-          const link = channel ? nodes.holder(channel.split(':')[1] ?? '') : null
-          if (!link) return seat?.message(event.data)
-          if (mayHear(channel!)) relay?.message(link, call!)
+          const call = typeof event.data === 'string' ? readCall(event.data) : null
+          if (call?.unsub !== undefined) return quit(call.unsub)
+          if (call?.sub === undefined || heard.has(call.sub) || !mayHear(call.sub)) return
+          const link = nodes.holder(CHANNEL.exec(call.sub)?.[2] ?? '')
+          heard.set(call.sub, link)
+          tell(link, { sub: call.sub })
         },
         onClose: () => {
+          if (watch) clearInterval(watch)
           seat?.leave()
           relay?.close()
         },
@@ -723,7 +758,13 @@ export function createApp(panel: Panel, webRoot: string) {
     })
     return c.json(list.slice(0, 200).map(({ file: _file, needs: _needs, ...release }) => release))
   })
-  api.post('/packs/preview', async (c) => c.json(await panel.packs.preview(await body(c, input.packInput))))
+  const needContent: MiddlewareHandler<Env> = async (c, next) => {
+    const who = c.get('who')
+    if (!auth.mayPanel(who, 'create') && !quotaOf(who) && !(await everything(who)).some((server) => may(server, 'content')))
+      throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    await next()
+  }
+  api.post('/packs/preview', needContent, async (c) => c.json(await panel.packs.preview(await body(c, input.packInput))))
   api.get('/icons/:source/:project', async (c) =>
     picture(c, await market.icon(c.req.param('source') === 'curseforge' ? 'curseforge' : 'modrinth', c.req.param('project')), 86400),
   )
@@ -1065,6 +1106,7 @@ export function createApp(panel: Panel, webRoot: string) {
   api.put('/settings/entries', needPerson, async (c) => {
     const wish = await body(c, input.entryInput)
     auth.checkWish(c.get('who'), { admin: false, role: wish.join ? wish.role : null, quota: wish.join ? wish.quota : null, servers: [] })
+    if (!c.get('who').admin && panel.providers.takesOver(wish)) throw new Refusal(403, m`Das dürfen nur Administratoren`)
     await panel.providers.test(wish)
     panel.providers.save(wish)
     live.changed('session', 'settings')
@@ -1080,6 +1122,17 @@ export function createApp(panel: Panel, webRoot: string) {
   const bot = () => {
     if (!panel.discord) throw missing(m`Diese Adresse`)
     return panel.discord
+  }
+  const checkSteering = (who: Who, server: string, wish: DiscordWish) => {
+    const before = bot()
+      .info()
+      .links.find((link) => link.server === server)
+    const access = auth.accessOf(who, server)
+    const gives = (kind: 'crew' | 'chiefs' | 'players', ...areas: Area[]) =>
+      wish[kind].some((role) => before?.guild !== wish.guild || !before[kind].includes(role)) &&
+      !(access && areas.every((area) => may(access, area)))
+    if (gives('crew', 'power', 'players') || gives('chiefs', 'console') || gives('players', 'players'))
+      throw new Refusal(403, m`Du kannst niemandem mehr Rechte geben, als du selbst hast`)
   }
   api.get('/discord', needRight('settings'), (c) => c.json(bot().info()))
   api.put('/discord', needRight('settings'), needPerson, async (c) => {
@@ -1097,7 +1150,9 @@ export function createApp(panel: Panel, webRoot: string) {
     const id = idOf(c)
     const name = nameOf(id)
     if (name === null) throw missing(m`Den Server`)
-    bot().link(id, await body(c, input.discordLinkInput))
+    const wish = await body(c, input.discordLinkInput)
+    checkSteering(c.get('who'), id, wish)
+    bot().link(id, wish)
     note(c, m`Server mit Discord verbunden`, '', id)
     return c.json({ ok: true })
   })
@@ -1256,11 +1311,17 @@ export function createApp(panel: Panel, webRoot: string) {
   const own = (who: Who, server: string) => {
     if (!who.admin) auth.setOwner(server, who.id)
   }
+  const counted = createLines()
   api.post('/servers', needCreator, async (c) => {
     const who = c.get('who')
-    const { node: wanted, template, ...wish } = await body(c, input.newServerInput)
+    const wish = await body(c, input.newServerInput)
+    return auth.mayPanel(who, 'create') ? build(c, wish, true) : counted(who.id, () => build(c, wish, false))
+  })
+  const build = async (c: Ctx, { node: wanted, template, ...wish }: z.output<typeof input.newServerInput>, free: boolean) => {
+    const who = c.get('who')
     if (template) wish.plan = input.planInput.parse(panel.templates.get(template).plan)
-    const free = auth.mayPanel(who, 'create')
+    const page = wish.plan?.settings.page
+    if (page?.on && (await panel.fleet()).some((server) => server.page === page.slug)) page.on = false
     if (!free) await checkQuota(who, { servers: 1, memory: wish.memory })
     const picked = wish.upload && wanted !== AUTO
     if (picked && !free && !isOpen(wanted)) throw new Refusal(409, m`Dort entstehen gerade keine neuen Server`)
@@ -1284,26 +1345,37 @@ export function createApp(panel: Panel, webRoot: string) {
     note(c, m`Server angelegt`, m`${unit.stored.name}`, unit.stored.id)
     live.changed('servers')
     return c.json({ id: unit.stored.id }, 201)
-  })
+  }
   api.use('/servers/:id/clone', async (c, next) => {
     await next()
     if (c.res.status === 200 || c.res.status === 201) own(c.get('who'), ((await c.res.clone().json()) as { id: string }).id)
   })
   api.put('/servers/:id', async (c, next) => {
     const who = c.get('who')
+    const access = auth.accessOf(who, c.req.param('id'))
+    if (!access || !may(access, 'settings')) return next()
+    const { memory, page } = ((await c.req.raw.clone().json()) ?? {}) as { memory?: unknown; page?: Partial<PublicPage> }
+    const fleet = await panel.fleet()
+    const slug = page?.on ? String(page.slug).trim().toLowerCase() : null
+    if (slug && fleet.some((server) => server.page === slug) && fleet.find(({ id }) => id === c.req.param('id'))?.page !== slug)
+      throw new Refusal(409, m`Diese Adresse benutzt schon ein anderer Server`, {
+        'page.slug': m`Diese Adresse benutzt schon ein anderer Server`,
+      })
     const owner = auth.ownerOf(c.req.param('id'))
-    if (owner && !auth.mayPanel(who, 'create') && auth.quotaOf(owner)) {
-      const { memory } = (await c.req.raw.clone().json()) as { memory?: unknown }
+    if (!owner || auth.mayPanel(who, 'create') || !auth.quotaOf(owner)) return next()
+    await counted(owner, async () => {
       const before = (await panel.fleet()).find(({ id }) => id === c.req.param('id'))?.memory ?? 0
       if (Number(memory) > before) await checkQuota({ ...who, id: owner }, { servers: 0, memory: Number(memory) - before })
-    }
-    await next()
+      await next()
+    })
   })
   api.put('/servers/:id/owner', need(), needRight('people'), needPerson, async (c) => {
     const { user } = await body(c, input.ownerInput)
+    if (!auth.mayOwn(c.get('who'), idOf(c))) throw new Refusal(403, m`Du kannst niemandem mehr Rechte geben, als du selbst hast`)
     if (user) auth.checkTarget(user, c.get('who'))
+    const before = auth.ownerOf(idOf(c))
     auth.setOwner(idOf(c), user)
-    if (user) panel.dismiss(user)
+    for (const person of new Set([before, user])) if (person) panel.dismiss(person)
     live.changed('servers', 'users')
     note(c, m`Besitzer geändert`, user ? m`${auth.me(user)?.name ?? ''}` : '', idOf(c))
     return c.json({ ok: true })
@@ -1337,10 +1409,10 @@ export function createApp(panel: Panel, webRoot: string) {
       if (!may(access, 'players') || (wish.commands && !may(access, 'console'))) throw new Refusal(403, m`Dafür fehlt dir das Recht`)
     }
   }
-  const keyOf = (c: Ctx) => {
+  const keyOf = (c: Ctx, using = true) => {
     const key = panel.gateKeys.find(c.req.param('key')!)
     if (!key.servers.includes(idOf(c))) throw missing(m`Diesen Schlüssel`)
-    mayKeys(c.get('who'), { servers: key.servers.filter((server) => nameOf(server) !== null), commands: '' })
+    mayKeys(c.get('who'), { servers: key.servers.filter((server) => nameOf(server) !== null), commands: using ? key.commands : '' })
     return key
   }
   api.get('/servers/:id/keys', need('players'), (c) => {
@@ -1363,14 +1435,14 @@ export function createApp(panel: Panel, webRoot: string) {
     return c.json({ ok: true })
   })
   api.put('/servers/:id/keys/:key/on', need('players'), async (c) => {
-    const { id, title } = keyOf(c)
     const { on } = await body(c, input.switchInput)
+    const { id, title } = keyOf(c, on)
     panel.gateKeys.turn(id, !on)
     note(c, on ? m`Schlüssel eingeschaltet` : m`Schlüssel ausgeschaltet`, m`${title}`, idOf(c))
     return c.json({ ok: true })
   })
   api.delete('/servers/:id/keys/:key', need('players'), (c) => {
-    const { id, title } = keyOf(c)
+    const { id, title } = keyOf(c, false)
     panel.gateKeys.remove(id)
     note(c, m`Schlüssel gelöscht`, m`${title}`, idOf(c))
     return c.json({ ok: true })
@@ -1501,11 +1573,9 @@ export function createApp(panel: Panel, webRoot: string) {
       return c.text(inOwn(m`Nicht gefunden`), 404)
     }
     const path = await panel.resources.file(id, sha1)
-    if (!path) return c.text(inOwn(m`Nicht gefunden`), 404)
-    return c.body(Readable.toWeb(createReadStream(path)) as ReadableStream, 200, {
-      ...headers,
-      'content-length': String((await stat(path)).size),
-    })
+    const file = path && (await streamIn(dirname(path), basename(path)).catch(() => null))
+    if (!file) return c.text(inOwn(m`Nicht gefunden`), 404)
+    return c.body(Readable.toWeb(file.body) as ReadableStream, 200, { ...headers, 'content-length': String(file.size) })
   })
 
   if (!existsSync(join(webRoot, 'index.html'))) {

@@ -162,7 +162,7 @@ export function Rewards({ server }: { server: ServerDetail }) {
             { rewards: list },
             {
               onSuccess: () => {
-                setDraft(null)
+                setDraft((now) => (now === draft ? null : now))
                 notify(t`Gespeichert`, t`Headland prüft die Spielzeit jede Minute.`)
               },
               onError: complainOutsideFields,

@@ -1,11 +1,13 @@
-import { readFile, statfs } from 'node:fs/promises'
+import { statfs } from 'node:fs/promises'
 import { arch, availableParallelism, cpus, freemem, release, totalmem, type, uptime } from 'node:os'
 import { join } from 'node:path'
+import { z } from 'zod'
 import type { Host, LiveStats, Sample } from '../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import type { Docker, RawStats } from './docker.ts'
 import { reasonOf } from './errors.ts'
+import { readTextIn } from './fence.ts'
 import type { Live } from './live.ts'
 import type { Servers, Unit } from './servers.ts'
 
@@ -35,14 +37,9 @@ const DEMO_NODE = {
 }
 const POINTS = 240
 
-export interface Measure {
-  at: number
-  tick: number
-  worst: number
-  heap: number
-  max: number
-  pause: number
-}
+const amount = z.number().min(-1).max(Number.MAX_SAFE_INTEGER)
+const measureShape = z.object({ at: amount, tick: amount, worst: amount, heap: amount, max: amount, pause: amount })
+export type Measure = z.infer<typeof measureShape>
 
 interface Before {
   at: number
@@ -68,8 +65,8 @@ export const usedMemory = ({ usage = 0, stats = {} }: RawStats['memory_stats']) 
 
 export function readMeasure(text: string, now = Date.now()): Measure | null {
   try {
-    const measure = JSON.parse(text) as Measure
-    return now - measure.at < 15_000 ? measure : null
+    const { data } = measureShape.safeParse(JSON.parse(text))
+    return data && Math.abs(now - data.at) < 15_000 ? data : null
   } catch {
     return null
   }
@@ -128,7 +125,7 @@ export function createStats({
     if (!container) return
     const [raw, text] = await Promise.all([
       docker.stats(container),
-      readFile(join(config.folders.run, id, 'stand'), 'utf8').catch(() => ''),
+      readTextIn(join(config.folders.run, id), 'stand', 4096).catch(() => ''),
     ])
     if (unit.container !== container) return
     const now = Date.now()

@@ -7,6 +7,7 @@ import { missing, Refusal } from './errors.ts'
 import type { Web } from './web.ts'
 
 const PATIENCE = 10 * 60 * 1000
+const MOST_OPEN = 5000
 const GOOGLE = 'https://accounts.google.com'
 
 export interface StoredEntry extends EntrySettings {
@@ -69,7 +70,10 @@ export function createProviders({ db, auth, web }: { db: Database; auth: Auth; w
   const sweep = <T extends { until: number }>(map: Map<string, T>) => {
     const now = Date.now()
     for (const [key, { until }] of map) if (until < now) map.delete(key)
-    if (map.size > 5000) map.clear()
+    for (const key of map.keys()) {
+      if (map.size < MOST_OPEN) break
+      map.delete(key)
+    }
   }
 
   const ask = <T>(url: string, token: string) =>
@@ -185,6 +189,15 @@ export function createProviders({ db, auth, web }: { db: Database; auth: Auth; w
       const next = { ...wish, secret }
       db.writeSetting('entries', before ? list.map((one) => (one.kind === wish.kind ? next : one)) : [...list, next])
     },
+    takesOver(wish: EntrySettings) {
+      const before = read().find(({ kind }) => kind === wish.kind)
+      return (
+        wish.kind === 'oidc' &&
+        before !== undefined &&
+        before.issuer.replace(/\/$/, '') !== wish.issuer.replace(/\/$/, '') &&
+        db.get('SELECT user_id FROM bonds WHERE entry = ?', wish.kind) !== undefined
+      )
+    },
     async test(wish: StoredEntry): Promise<Text | null> {
       await wayTo(wish)
       return null
@@ -207,6 +220,7 @@ export function createProviders({ db, auth, web }: { db: Database; auth: Auth; w
       const trip: Trip = { entry: entry.kind, state: fresh(), verifier: fresh(), nonce: fresh(), back, user, until: Date.now() + PATIENCE }
       trips.set(id, trip)
       const to = new URL(way.authorize)
+      if (!/^https?:$/.test(to.protocol)) throw refused()
       const asked = {
         response_type: 'code',
         client_id: entry.client,

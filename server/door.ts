@@ -12,6 +12,7 @@ export interface DoorPlan {
 }
 
 const LONGEST = 2048
+const MOST_GUESTS = 512
 export const KNOCK = 'knock '
 
 export function writeVarInt(value: number): Buffer {
@@ -71,6 +72,7 @@ export function openDoor(
     let data: Buffer = Buffer.alloc(0)
     let phase: 'hello' | 'status' | 'login' = 'hello'
     let protocol = 0
+    let told = false
     sockets.add(socket)
     socket.setTimeout(10_000, () => socket.destroy())
     socket.on('error', () => socket.destroy())
@@ -88,8 +90,11 @@ export function openDoor(
         return
       }
       if (phase === 'status') {
-        if (id === 0) socket.write(packet(0, textPart(status(protocol))))
-        else if (id === 1) socket.end(packet(1, body.subarray(start, start + 8)))
+        if (id === 0) {
+          if (told) return socket.destroy()
+          told = true
+          socket.write(packet(0, textPart(status(protocol))))
+        } else if (id === 1) socket.end(packet(1, body.subarray(start, start + 8)))
         return
       }
       if (id !== 0) return socket.destroy()
@@ -122,6 +127,7 @@ export function openDoor(
 
   return new Promise((done, fail) => {
     const server = createServer(talk)
+    server.maxConnections = MOST_GUESTS
     server.once('error', fail)
     server.listen(plan.port, () => {
       server.off('error', fail)

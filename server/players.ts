@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { SCORE_IDS, SCORES, type ScoreKind } from '../shared/gifts.ts'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
@@ -10,6 +9,7 @@ import type { Backups } from './backups.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import { Refusal } from './errors.ts'
+import { listIn, readIn, readTextIn, statIn, writeIn } from './fence.ts'
 import type { Live } from './live.ts'
 import { readItem, readItems } from './items.ts'
 import { dig, isCompound, numberIn, readNbt, type Compound } from './nbt.ts'
@@ -44,11 +44,31 @@ const PLACES: Record<number, string> = {
 }
 const WANTED_NAME = /^[.*]?\w{1,16}$/
 
+const LISTABLE_NAME = /^\P{Cc}{1,40}$/u
+const OFFLINE_UUID = /^[\da-f]{8}-[\da-f]{4}-3/i
+const MOST_LIST = 4 * 1024 * 1024
+export const MOST_STATS = 4 * 1024 * 1024
+const MOST_DATA = 32 * 1024 * 1024
+
 interface Listed {
   uuid: string
   name: string
   reason?: string
 }
+type Entry = Record<string, unknown>
+
+const isEntry = (value: unknown): value is Entry => typeof value === 'object' && value !== null && !Array.isArray(value)
+const nullIfMissing = (error: unknown) => {
+  if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+  throw error
+}
+const peopleIn = (list: Entry[]): Listed[] =>
+  list.flatMap(({ uuid, name, reason }) =>
+    typeof uuid === 'string' && /^[\w:-]{1,60}$/.test(uuid) && typeof name === 'string' && LISTABLE_NAME.test(name)
+      ? [{ uuid, name, ...(typeof reason === 'string' ? { reason: reason.slice(0, 500) } : {}) }]
+      : [],
+  )
+const isNamed = (entry: Entry, name: string) => typeof entry.name === 'string' && entry.name.toLowerCase() === name.toLowerCase()
 
 const isBedrock = (name: string) => /^[.*]/.test(name)
 const placeOf = (slot: number, chest: boolean) =>
@@ -84,15 +104,22 @@ function readData(raw: Buffer): Compound | null {
   }
 }
 
-function readStats(raw: Buffer): Record<string, Record<string, number>> | null {
+export type Counted = Record<string, Record<string, number>>
+
+export function readStats(raw: Buffer): Counted | null {
   try {
-    return (JSON.parse(raw.toString('utf8')) as { stats: Record<string, Record<string, number>> }).stats
+    const { stats } = JSON.parse(raw.toString('utf8')) as Entry
+    if (!isEntry(stats)) return null
+    return Object.fromEntries(
+      Object.entries(stats).flatMap(([group, values]) =>
+        isEntry(values) ? [[group, Object.fromEntries(Object.entries(values).filter(([, value]) => Number.isFinite(value)))]] : [],
+      ),
+    ) as Counted
   } catch {
     return null
   }
 }
 
-type Counted = Record<string, Record<string, number>>
 interface Tally {
   uuid: string
   name: string
@@ -138,22 +165,28 @@ export function createPlayers(tools: {
   const faces = new Map<string, { until: number; work: Promise<string | null> }>()
   const root = (server: string) => servers.folderOf(server)
 
-  const readList = async <T = Listed>(server: string, file: string): Promise<T[]> =>
-    readFile(join(root(server), file), 'utf8').then(
-      (text) => {
-        try {
-          const list = JSON.parse(text) as unknown
-          return Array.isArray(list) ? (list as T[]) : []
-        } catch {
-          return []
-        }
-      },
-      () => [],
-    )
-  const writeList = async (server: string, file: string, list: unknown[]) => {
-    const target = join(root(server), file)
-    await writeFile(`${target}.neu`, `${JSON.stringify(list, null, 2)}\n`)
-    await rename(`${target}.neu`, target)
+  const readEntries = async (server: string, file: string): Promise<Entry[] | null> => {
+    try {
+      const text = await readTextIn(root(server), file, MOST_LIST).catch(nullIfMissing)
+      const list = text === null ? [] : (JSON.parse(text) as unknown)
+      return Array.isArray(list) ? list.filter(isEntry) : null
+    } catch {
+      return null
+    }
+  }
+  const readList = async (server: string, file: string) => peopleIn((await readEntries(server, file)) ?? [])
+  const changing = new Map<string, Promise<unknown>>()
+  const changeList = (server: string, file: string, change: (list: Entry[]) => Entry[]): Promise<void> => {
+    const key = `${server}/${file}`
+    const work = (changing.get(key) ?? Promise.resolve()).then(async () => {
+      const list = await readEntries(server, file)
+      if (!list) throw new Refusal(409, m`Die Datei ${file} lässt sich gerade nicht lesen`)
+      await writeIn(root(server), file, `${JSON.stringify(change(list), null, 2)}\n`)
+    })
+    const settled = work.catch(() => undefined)
+    changing.set(key, settled)
+    void settled.then(() => changing.get(key) === settled && changing.delete(key))
+    return work
   }
 
   const lookUpBedrock = async (name: string): Promise<Listed> => {
@@ -170,18 +203,28 @@ export function createPlayers(tools: {
     throw new Refusal(404, m`Einen Spieler namens ${name} gibt es nicht`, { name: m`Den Namen gibt es nicht` })
   }
 
+  const identityOf = async (server: string): Promise<'mojang' | 'offline' | 'unsure'> => {
+    const { proxy, open } = servers.need(server).stored
+    if ((await readProperties(root(server)))['online-mode'] !== 'false') return 'mojang'
+    if (!proxy) return 'offline'
+    if (open) return 'unsure'
+    const config = await readTextIn(root(proxy), 'velocity.toml', MOST_LIST).catch(() => '')
+    return /^\s*online-mode\s*=\s*false/m.test(config) ? 'offline' : 'mojang'
+  }
+
   const lookUp = async (server: string, name: string): Promise<Listed> => {
-    const known = db.get<{ uuid: string; name: string }>(
-      'SELECT uuid, name FROM players WHERE server_id = ? AND name = ? COLLATE NOCASE',
-      server,
-      name,
+    const identity = await identityOf(server)
+    const fits = ({ uuid }: Listed) => !uuid.startsWith('offline:') && !(identity === 'mojang' && OFFLINE_UUID.test(uuid))
+    const known = db
+      .all<Listed>('SELECT uuid, name FROM players WHERE server_id = ? AND name = ? COLLATE NOCASE ORDER BY last_at DESC', server, name)
+      .find(fits)
+    if (known) return { uuid: known.uuid, name: known.name }
+    const cached = (await readList(server, 'usercache.json')).find(
+      (entry) => entry.name.toLowerCase() === name.toLowerCase() && fits(entry),
     )
-    if (known && !known.uuid.startsWith('offline:')) return known
-    const cached = (await readList(server, 'usercache.json')).find((entry) => entry.name.toLowerCase() === name.toLowerCase())
     if (cached) return { uuid: cached.uuid, name: cached.name }
     if (isBedrock(name)) return lookUpBedrock(name)
-    const { stored } = servers.need(server)
-    if (!stored.open && (await readProperties(root(server)))['online-mode'] === 'false') return { uuid: offlineUuid(name), name }
+    if (identity === 'offline') return { uuid: offlineUuid(name), name }
     const found = await web
       .json<{ id: string; name: string }>(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(name)}`)
       .catch((error: unknown) => {
@@ -226,13 +269,16 @@ export function createPlayers(tools: {
     const known = tallies.get(server)
     if (known && known.until > Date.now()) return known.work
     const work = (async () => {
-      const { stats } = await worlds.placesOf(server)
+      const stats = relative(root(server), (await worlds.placesOf(server)).stats)
       const names = await namesOf(server)
-      const files = (await readdir(stats).catch(() => [] as string[])).filter((file) => names.has(file.slice(0, -5))).slice(0, MOST_RANKED)
+      const files = (await listIn(root(server), stats).catch(() => []))
+        .map(({ name }) => name)
+        .filter((file) => names.has(file.slice(0, -5)))
+        .slice(0, MOST_RANKED)
       const people: Tally[] = []
       await inParallel(files, 16, async (file) => {
         const uuid = file.slice(0, -5)
-        const counted = readStats(await readFile(join(stats, file)).catch(() => Buffer.alloc(0)))
+        const counted = readStats(await readIn(root(server), join(stats, file), MOST_STATS).catch(() => Buffer.alloc(0)))
         if (counted) people.push({ uuid, name: names.get(uuid)!, counted })
       })
       return people
@@ -250,24 +296,15 @@ export function createPlayers(tools: {
       if (!WANTED_NAME.test(name)) throw new Refusal(400, m`So heißt kein Spieler`, { name: m`So heißt kein Spieler` })
       return lookUp(server, name)
     },
-    async lists(server: string): Promise<{ allowed: Listed[] | null; ops: Listed[]; banned: Listed[]; on: boolean }> {
-      const [allowed, ops, banned, properties] = await Promise.all([
-        readFile(join(root(server), 'whitelist.json'), 'utf8').then(
-          (text) => {
-            try {
-              const list = JSON.parse(text) as unknown
-              return Array.isArray(list) ? (list as Listed[]) : null
-            } catch {
-              return null
-            }
-          },
-          () => [],
-        ),
+    async lists(server: string): Promise<{ allowed: Listed[] | null; there: boolean; ops: Listed[]; banned: Listed[]; on: boolean }> {
+      const [info, allowed, ops, banned, properties] = await Promise.all([
+        statIn(root(server), 'whitelist.json').catch(() => null),
+        readEntries(server, 'whitelist.json').then((list) => list && peopleIn(list)),
         readList(server, 'ops.json'),
         readList(server, 'banned-players.json'),
         readProperties(root(server)),
       ])
-      return { allowed, ops, banned, on: properties['white-list'] === 'true' }
+      return { allowed, there: info !== null, ops, banned, on: properties['white-list'] === 'true' }
     },
 
     async state(server: string): Promise<PlayersState> {
@@ -276,7 +313,7 @@ export function createPlayers(tools: {
         readList(server, 'whitelist.json'),
         readList(server, 'ops.json'),
         readList(server, 'banned-players.json'),
-        readList<{ ip: string; reason: string }>(server, 'banned-ips.json'),
+        readEntries(server, 'banned-ips.json').then((list) => list ?? []),
         readProperties(root(server)),
       ])
       const players = new Map<string, Player>()
@@ -320,7 +357,9 @@ export function createPlayers(tools: {
         ),
         whitelist: properties['white-list'] === 'true',
         online: properties['online-mode'] !== 'false',
-        bannedIps: bannedIps.map(({ ip, reason }) => ({ ip, reason })),
+        bannedIps: bannedIps.flatMap(({ ip, reason }) =>
+          typeof ip === 'string' ? [{ ip, reason: typeof reason === 'string' ? reason : '' }] : [],
+        ),
       }
     },
 
@@ -345,25 +384,35 @@ export function createPlayers(tools: {
       if (SOFTWARE_INFO[unit.stored.software].proxy) throw new Refusal(409, m`Das geht nur, während der Proxy läuft`)
       const created = `${new Date().toISOString().slice(0, 19).replace('T', ' ')} +0000`
       if (byIp) {
-        const list = (await readList<{ ip: string }>(server, 'banned-ips.json')).filter(({ ip }) => ip !== name)
-        if (action === 'banIp')
-          list.push({ ip: name, created, source: 'Headland', expires: 'forever', reason: why || inOwn(m`Gesperrt`) } as { ip: string })
-        await writeList(server, 'banned-ips.json', list)
+        const ban = { ip: name, created, source: 'Headland', expires: 'forever', reason: why || inOwn(m`Gesperrt`) }
+        await changeList(server, 'banned-ips.json', (list) => [
+          ...list.filter(({ ip }) => ip !== name),
+          ...(action === 'banIp' ? [ban] : []),
+        ])
         return changed(server)
       }
       const place = LISTS[action]
       if (!place) throw new Refusal(409, m`Der Server läuft gerade nicht`)
-      const list = (await readList(server, place.file)).filter((entry) => entry.name.toLowerCase() !== name.toLowerCase())
-      if (place.on) {
-        const player = await lookUp(server, name)
-        list.push({
-          ...player,
-          ...(action === 'op' ? { level: 4, bypassesPlayerLimit: false } : {}),
-          ...(action === 'ban' ? { created, source: 'Headland', expires: 'forever', reason: why || inOwn(m`Gesperrt`) } : {}),
-        })
-      }
-      await writeList(server, place.file, list)
+      const player = place.on ? await lookUp(server, name) : null
+      await changeList(server, place.file, (list) => [
+        ...list.filter((entry) => !isNamed(entry, name) && !(player && entry.uuid === player.uuid)),
+        ...(player
+          ? [
+              {
+                ...player,
+                ...(action === 'op' ? { level: 4, bypassesPlayerLimit: false } : {}),
+                ...(action === 'ban' ? { created, source: 'Headland', expires: 'forever', reason: why || inOwn(m`Gesperrt`) } : {}),
+              },
+            ]
+          : []),
+      ])
       if (byFile && unit.state === 'running') servers.send(server, 'whitelist reload')
+      changed(server)
+    },
+
+    async strike(server: string, { uuid, name }: Pick<Listed, 'uuid' | 'name'>) {
+      await changeList(server, 'whitelist.json', (list) => list.filter((entry) => entry.uuid !== uuid && !isNamed(entry, name)))
+      if (servers.need(server).state === 'running') servers.send(server, 'whitelist reload')
       changed(server)
     },
 
@@ -415,9 +464,10 @@ export function createPlayers(tools: {
       const places = SOFTWARE_INFO[unit.stored.software].proxy ? null : await worlds.placesOf(server)
       const known = places !== null && UUID.test(uuid)
       const load = async (path: string) => {
-        if (backup) return backups.file(server, backup, relative(root(server), path))
-        const [data, info] = await Promise.all([readFile(path), stat(path)])
-        return { data, at: Math.round(info.mtimeMs) }
+        const file = relative(root(server), path)
+        if (backup) return backups.file(server, backup, file)
+        const [data, info] = await Promise.all([readIn(root(server), file, MOST_DATA), statIn(root(server), file)])
+        return { data, at: Math.round(info?.mtimeMs ?? Date.now()) }
       }
       const [saved, counted] = await Promise.all([
         known ? load(join(places.playerData, `${uuid}.dat`)).catch(() => null) : null,
@@ -498,11 +548,12 @@ export function createPlayers(tools: {
       if ([...unit.online.values()].some((guest) => guest.uuid === uuid))
         throw new Refusal(409, m`Das geht nur, wenn die Person gerade nicht spielt`)
       const { playerData } = await worlds.placesOf(server)
-      const file = join(playerData, `${uuid}.dat`)
-      const found = await backups.file(server, backup, relative(root(server), file))
+      const file = relative(root(server), join(playerData, `${uuid}.dat`))
+      const found = await backups.file(server, backup, file)
       if (!found) throw new Refusal(404, m`Davon ist in diesem Backup nichts enthalten`)
-      if (existsSync(file)) await copyFile(file, `${file}_old`)
-      await writeFile(file, found.data)
+      const before = await readIn(root(server), file).catch(nullIfMissing)
+      if (before) await writeIn(root(server), `${file}_old`, before)
+      await writeIn(root(server), file, found.data)
       changed(server)
     },
 

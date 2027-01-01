@@ -1,14 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { gunzipSync, gzipSync, inflateSync } from 'node:zlib'
 import { CELLS, LOWEST, NOTHING } from '../shared/tiles.ts'
 import { blend, colorOf, shineOf } from './colors.ts'
+import { readInSync, removeInSync, statInSync, writeInSync } from './fence.ts'
 import { unpackLz4 } from './lz4.ts'
 import { Reader } from './nbt.ts'
 
 const SECTOR = 4096
 const SIDE = 512
 const PADDED_SINCE = 2529
+export const MOST_REGION = 512 * 1024 * 1024
+const MOST_CHUNK = 64 * 1024 * 1024
+const MOST_SECTIONS = 512
+const MOST_NAMES = 4096
+const HIGHEST = 127
 
 interface Slot {
   index: number
@@ -30,7 +35,7 @@ interface ChunkView {
   reader: Reader
   version: number
   bottom: number
-  inhabited: number
+  inhabited: number | null
   status: string
   heights: { at: number; length: number } | null
   sections: Section[]
@@ -64,8 +69,17 @@ export function openChunk(file: Buffer, { index, start }: Slot, outside: Outside
   if (!large && (length <= 0 || start + 5 + length > file.length)) return null
   const packed = large ? outside(index) : file.subarray(start + 5, start + 5 + length)
   if (!packed) return null
+  const most = { maxOutputLength: MOST_CHUNK }
   try {
-    return kind === 2 ? inflateSync(packed) : kind === 1 ? gunzipSync(packed) : kind === 3 ? packed : kind === 4 ? unpackLz4(packed) : null
+    return kind === 2
+      ? inflateSync(packed, most)
+      : kind === 1
+        ? gunzipSync(packed, most)
+        : kind === 3
+          ? packed
+          : kind === 4
+            ? unpackLz4(packed, MOST_CHUNK)
+            : null
   } catch {
     return null
   }
@@ -89,11 +103,12 @@ function readSection(reader: Reader): Section {
   }
   const palette = () => {
     const inner = reader.type()
-    const size = reader.int()
+    const size = reader.entries(inner, MOST_NAMES)
+    section.names = []
     for (let entry = 0; entry < size; entry++) section.names.push(nameIn(inner))
   }
   const states = () => {
-    section.length = reader.int()
+    section.length = reader.span(8)
     section.data = reader.at
     reader.at += section.length * 8
   }
@@ -103,10 +118,11 @@ function readSection(reader: Reader): Section {
       const part = reader.text()
       if (part === 'palette' && inner === 9) {
         const kind = reader.type()
-        const size = reader.int()
+        const size = reader.entries(kind, MOST_NAMES)
+        found.names = []
         for (let entry = 0; entry < size; entry++) found.names.push(nameIn(kind))
       } else if (part === 'data' && inner === 12) {
-        found.length = reader.int()
+        found.length = reader.span(8)
         found.data = reader.at
         reader.at += found.length * 8
       } else reader.skip(inner)
@@ -127,7 +143,7 @@ function readSection(reader: Reader): Section {
     else if (key === 'BlockStates' && type === 12) states()
     else if (key === 'biomes' && type === 10) climate()
     else if (key === 'BlockLight' && type === 7) {
-      const size = reader.int()
+      const size = reader.span(1)
       if (size === 2048) section.light = reader.at
       reader.at += size
     } else reader.skip(type)
@@ -138,7 +154,7 @@ function readSection(reader: Reader): Section {
 
 export function viewChunk(data: Buffer, whole: boolean): ChunkView {
   const reader = new Reader(data)
-  const view: ChunkView = { reader, version: 0, bottom: 0, inhabited: 0, status: '', heights: null, sections: [] }
+  const view: ChunkView = { reader, version: 0, bottom: 0, inhabited: null, status: '', heights: null, sections: [] }
   let floor: number | null = null
   const body = () => {
     for (let type = reader.type(); type !== 0; type = reader.type()) {
@@ -152,22 +168,24 @@ export function viewChunk(data: Buffer, whole: boolean): ChunkView {
         for (let inner = reader.type(); inner !== 0; inner = reader.type()) {
           const name = reader.text()
           if (inner === 12 && (name === 'WORLD_SURFACE' || (name === 'MOTION_BLOCKING' && !view.heights))) {
-            const length = reader.int()
+            const length = reader.span(8)
             view.heights = { at: reader.at, length }
             reader.at += length * 8
           } else reader.skip(inner)
         }
       } else if (whole && (key === 'sections' || key === 'Sections') && type === 9) {
         const inner = reader.type()
-        const size = reader.int()
-        for (let index = 0; index < size; index++) if (inner === 10) view.sections.push(readSection(reader))
+        const size = reader.entries(inner, MOST_SECTIONS)
+        for (let index = 0; index < size; index++)
+          if (inner === 10) view.sections.push(readSection(reader))
+          else reader.skip(inner)
       } else reader.skip(type)
     }
   }
   reader.type()
   reader.words()
   body()
-  view.bottom = floor ?? 0
+  view.bottom = Math.max(-HIGHEST * 16, Math.min(HIGHEST * 16, floor ?? 0))
   return view
 }
 
@@ -198,13 +216,21 @@ const shade = (color: number, factor: number) =>
   (Math.min(255, ((color >> 8) & 255) * factor) << 8) |
   Math.min(255, (color & 255) * factor)
 
-export const outsideOf = (region: string): Outside => {
+export const readRegion = (path: string): Buffer => readInSync(dirname(path), basename(path), MOST_REGION)
+
+export const outsideIn = (root: string, region: string): Outside => {
   const [, x, z] = /r\.(-?\d+)\.(-?\d+)\.mca$/.exec(region) ?? []
   return (index) => {
+    if (!x || !z) return null
     const path = join(dirname(region), `c.${Number(x) * 32 + (index % 32)}.${Number(z) * 32 + Math.floor(index / 32)}.mcc`)
-    return existsSync(path) ? readFileSync(path) : null
+    try {
+      return readInSync(root, path, MOST_CHUNK)
+    } catch {
+      return null
+    }
   }
 }
+export const outsideOf = (region: string): Outside => outsideIn(dirname(region), basename(region))
 
 export interface Painted {
   pixels: Buffer
@@ -227,25 +253,20 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): P
   const names = ['']
   const lamps: [at: number, strength: number][] = []
   let chunks = 0
-  for (const slot of slotsOf(file)) {
+  const paint = (slot: Slot) => {
     const data = openChunk(file, slot, outside)
-    if (!data) continue
-    let view: ChunkView
-    try {
-      view = viewChunk(data, true)
-    } catch {
-      continue
-    }
-    if (view.sections.length === 0 || (view.status && !/full|postprocessed|spawn|heightmaps/.test(view.status))) continue
+    if (!data) return
+    const view = viewChunk(data, true)
+    if (view.sections.length === 0 || (view.status && !/full|postprocessed|spawn|heightmaps/.test(view.status))) return
     chunks++
-    lived[slot.index] = Math.min(0xffffffff, Math.floor(view.inhabited / 20))
+    lived[slot.index] = Math.min(0xffffffff, Math.max(0, Math.floor((view.inhabited ?? 0) / 20)))
     const lit = view.sections.some((section) => section.light >= 0)
     const padded = view.version >= PADDED_SINCE
     const byY = new Map<number, Section>()
     const colors = new Map<Section, Int32Array>()
     let highest = -100
     for (const section of view.sections) {
-      if (section.names.length === 0) continue
+      if (section.names.length === 0 || Math.abs(section.y) > HIGHEST) continue
       byY.set(section.y, section)
       colors.set(section, Int32Array.from(section.names, colorOf))
       if (section.names.length > 1 || colors.get(section)![0] !== -1) highest = Math.max(highest, section.y)
@@ -334,6 +355,12 @@ export function paintRegion(file: Buffer, roofed: boolean, outside?: Outside): P
       pixels[at * 4 + 3] = 255
     }
   }
+  for (const slot of slotsOf(file))
+    try {
+      paint(slot)
+    } catch {
+      continue
+    }
   for (const [at, strength] of lamps) spread(shine, tops, at, strength)
   return { pixels, chunks, tops, shine, lived, biomes, names }
 }
@@ -418,7 +445,7 @@ function compose(chunks: { file: Buffer; slot: Slot }[]): Buffer {
   const head = parts[0]!
   let sector = 2
   for (const { file, slot } of chunks) {
-    const length = file.readUInt32BE(slot.start) + 4
+    const length = Math.min(file.readUInt32BE(slot.start) + 4, slot.sectors * SECTOR)
     const sectors = Math.ceil(length / SECTOR)
     const body = Buffer.alloc(sectors * SECTOR)
     file.copy(body, 0, slot.start, Math.min(file.length, slot.start + length))
@@ -430,8 +457,10 @@ function compose(chunks: { file: Buffer; slot: Slot }[]): Buffer {
   return Buffer.concat(parts)
 }
 
-export function spliceRegion(path: string, given: Uint8Array | null, indexes: number[]): number {
-  const own = existsSync(path) ? readFileSync(path) : Buffer.alloc(0)
+const readOwn = (root: string, path: string) => (statInSync(root, path) ? readInSync(root, path, MOST_REGION) : null)
+
+export function spliceRegion(root: string, path: string, given: Uint8Array | null, indexes: number[]): number {
+  const own = readOwn(root, path) ?? Buffer.alloc(0)
   const old = given ? Buffer.from(given) : Buffer.alloc(0)
   const wanted = new Set(indexes)
   const back = slotsOf(old).filter(({ index }) => wanted.has(index))
@@ -439,24 +468,22 @@ export function spliceRegion(path: string, given: Uint8Array | null, indexes: nu
     ...slotsOf(own).flatMap((slot) => (wanted.has(slot.index) ? [] : [{ file: own, slot }])),
     ...back.map((slot) => ({ file: old, slot })),
   ].sort((a, b) => a.slot.index - b.slot.index)
-  if (chunks.length === 0) rmSync(path, { force: true })
-  else {
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(`${path}.neu`, compose(chunks))
-    renameSync(`${path}.neu`, path)
-  }
+  if (chunks.length === 0) removeInSync(root, path)
+  else writeInSync(root, path, compose(chunks))
   return back.length
 }
 
-export function trimRegion(path: string, ticks: number, really: boolean): Trimmed {
-  const file = readFileSync(path)
+export function trimRegion(region: string, ticks: number, really: boolean, root = dirname(dirname(region))): Trimmed {
+  const path = relative(root, region)
+  const file = readInSync(root, path, MOST_REGION)
   const slots = slotsOf(file)
   const keep = slots.filter((slot) => {
     if ((file[slot.start + 4]! & 0x80) !== 0) return true
     const data = openChunk(file, slot)
     if (!data) return true
     try {
-      return viewChunk(data, false).inhabited >= ticks
+      const { inhabited } = viewChunk(data, false)
+      return inhabited === null || inhabited >= ticks
     } catch {
       return true
     }
@@ -464,18 +491,14 @@ export function trimRegion(path: string, ticks: number, really: boolean): Trimme
   const result: Trimmed = { chunks: slots.length, dropped: slots.length - keep.length, before: file.length, after: file.length }
   if (result.dropped === 0) return result
   const kept = new Set(keep.map(({ index }) => index))
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const neighbours = ['entities', 'poi'].map((folder) => join(dirname(dirname(path)), folder, name)).filter(existsSync)
-  const write = (target: string, body: Buffer | null) => {
-    if (!body) return rmSync(target)
-    writeFileSync(`${target}.neu`, body)
-    renameSync(`${target}.neu`, target)
-  }
+  const write = (target: string, body: Buffer | null) => (body ? writeInSync(root, target, body) : removeInSync(root, target))
   const smaller = keep.length > 0 ? rebuild(file, keep) : null
   result.after = smaller?.length ?? 0
   if (really) write(path, smaller)
-  for (const neighbour of neighbours) {
-    const other = readFileSync(neighbour)
+  for (const folder of ['entities', 'poi']) {
+    const neighbour = join(dirname(dirname(path)), folder, basename(path))
+    const other = readOwn(root, neighbour)
+    if (!other) continue
     const rest = slotsOf(other).filter(({ index }) => kept.has(index))
     const body = rest.length > 0 ? rebuild(other, rest) : null
     result.before += other.length

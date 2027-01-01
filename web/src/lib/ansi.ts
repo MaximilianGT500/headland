@@ -117,3 +117,17 @@ export function readLog({ seq, text }: { seq: number; text: string }, before: We
     spans: cutHead(spans, head),
   }
 }
+
+export function addLines(before: LogLine[], items: { seq: number; text: string }[], most: number): LogLine[] {
+  const cleared = items.findLastIndex(({ seq }) => seq === 0)
+  const next = cleared >= 0 ? [] : before.slice(-most)
+  let { seq: last, weight } = next.at(-1) ?? { seq: 0, weight: 'info' as Weight }
+  for (const item of items.slice(cleared + 1).slice(-most)) {
+    if (item.seq <= last) continue
+    const line = readLog(item, weight)
+    weight = line.weight
+    last = line.seq
+    next.push(line)
+  }
+  return next.slice(-most)
+}

@@ -111,7 +111,7 @@ export function Picture({ src, name, size = 24, className }: { src: string | nul
 
 export function Face({ uuid, name, size = 24 }: { uuid: string; name: string; size?: number }) {
   const [state, setState] = useState<'wait' | 'good' | 'none'>('wait')
-  const known = /^[\da-f]{8}-[\da-f]{4}-4/i.test(uuid)
+  const known = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[\da-f]{4}-[\da-f]{12}$/i.test(uuid)
   const src = pictureOf(`skins/${uuid}`)
   if (!known || state === 'none') return <Picture src={null} name={name} size={size} />
   const layer = (offset: number) => ({

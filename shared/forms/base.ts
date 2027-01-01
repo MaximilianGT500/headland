@@ -35,8 +35,11 @@ const VALUES = /^\s*(?:(?:allowed|valid|possible|available|accepted)\s+)?(?:valu
 const VALUES_BELOW = /^\s*(?:(?:allowed|valid|possible|available|accepted)\s+)?(?:values|options|choices)(?:\s+are)?\s*:\s*$/i
 const ONE_BELOW = /^\s*[-*]\s*["'`]?([\w.-]{1,40})["'`]?\s*(?:[:=–]|\s-\s|$)/
 const STANDARD = /^\s*(?:the\s+)?default(?:\s+value)?\s*(?::|=|is)\s*(.+)$/i
-const TAIL = /\s*[[(]\s*((?:range|default|valid values|possible values|allowed values)\s*:.*)[\])]\s*$/i
+const TAIL = /[[(]\s*((?:range|default|valid values|possible values|allowed values)\s*:.*)[\])]$/i
 const LONG_LINE = 60
+const LONGEST = 1000
+const DRAWN = /[\s|+*#=-]/
+const DEEPEST = 100
 
 interface Told {
   note: string
@@ -44,6 +47,20 @@ interface Told {
   max: number | null
   options: string[]
   standard: string | null
+}
+
+export const deeper = (path: string[]) => {
+  if (path.length > DEEPEST) throw new Unreadable()
+  return path
+}
+
+function undrawn(line: string): string {
+  let from = 0
+  let to = line.length
+  while (from < to && DRAWN.test(line[from]!)) from++
+  while (to > from && DRAWN.test(line[to - 1]!)) to--
+  const isFrame = (part: string) => /[|+*#=]/.test(part)
+  return line.slice(isFrame(line.slice(0, from)) ? from : 0, isFrame(line.slice(to)) ? to : line.length)
 }
 
 const bare = (text: string) => text.trim().replace(/^(["'`])(.*)\1$/, '$2')
@@ -120,13 +137,17 @@ export function tell(raw: string[], kind: FieldKind | null = null): Told {
   }
   for (const entry of raw) {
     if (NO_WORD.test(entry)) continue
+    if (entry.length > LONGEST) {
+      lines.push(entry.trim())
+      continue
+    }
     const item = listing ? ONE_BELOW.exec(entry)?.[1] : undefined
     if (item) below.push(item)
     if (VALUES_BELOW.test(entry)) listing = true
-    const line = entry.replace(/^[\s|+*#=-]*[|+*#=][\s|+*#=-]*|[\s|+*#=-]*[|+*#=][\s|+*#=-]*$/g, '')
-    const tail = TAIL.exec(line)
+    const line = undrawn(entry)
+    const tail = /[\])]\s*$/.test(line.slice(-LONGEST)) ? TAIL.exec(line.trimEnd()) : null
     const parts = tail ? tail[1]!.split(/,\s*(?=(?:default|range|valid values|possible values|allowed values)\s*:)/i) : []
-    const rest = tail && parts.map(learn).some(Boolean) ? line.slice(0, tail.index) : line
+    const rest = tail && parts.map(learn).some(Boolean) ? line.slice(0, tail.index).trimEnd() : line
     if (rest.trim() !== '' && !learn(rest)) lines.push(rest)
   }
   if (told.options.length === 0 && below.length > 1) told.options = below

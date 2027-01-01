@@ -85,7 +85,7 @@ export function createReports({ db, notify, servers }: { db: Database; notify: N
     if (now < monday + MORNING || now > monday + LATEST || db.readSetting<number>('weekly') === monday) return
     db.writeSetting('weekly', monday)
     for (const unit of servers.units.values()) {
-      const week = weekOf(unit.stored.id, monday - 7 * DAY, monday)
+      const week = weekOf(unit.stored.id, mondayOf(monday - DAY), monday)
       if (week) notify.weekly(unit, m`Die Woche auf ${unit.stored.name}`, tellWeek(week))
     }
   }

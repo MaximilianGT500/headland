@@ -13,11 +13,14 @@ export type Shown = Pick<Item, 'id'> & Partial<Item>
 
 export const usePictures = (on = true) => useApi<PicturesState>('pictures', {}, on).data
 
+const placed = (part: string) => part.split('/').map(encodeURIComponent).join('/')
+
 export function addressOf(server: string, stamp: string, { id, tint }: Pick<Shown, 'id' | 'tint'>): string {
   const [name = '', space = 'minecraft'] = id.split(':').reverse()
+  const [file, area] = [placed(name), placed(space)]
   const end = tint === undefined ? '' : `?tint=${tint.toString(16).padStart(6, '0')}`
   return pictureOf(
-    space === 'minecraft' ? `pictures/${stamp}/${name}.png${end}` : `servers/${server}/pictures/${stamp}/${space}/${name}.png${end}`,
+    space === 'minecraft' ? `pictures/${stamp}/${file}.png${end}` : `servers/${server}/pictures/${stamp}/${area}/${file}.png${end}`,
   )
 }
 

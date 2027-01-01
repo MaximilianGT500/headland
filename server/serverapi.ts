@@ -3,12 +3,12 @@ import { Readable } from 'node:stream'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { MANAGED } from '../shared/properties.ts'
 import { SOFTWARE_INFO } from '../shared/software.ts'
-import { may } from '../shared/rights.ts'
+import { type Area, may } from '../shared/rights.ts'
 import { inner, isLanguage, m } from '../shared/speech.ts'
-import { bedrockPortOf, type BackupsState, type Report } from '../shared/types.ts'
+import { bedrockPortOf, type BackupsState, type Report, type ServerSettings, type TaskInput } from '../shared/types.ts'
 import { missing, Refusal } from './errors.ts'
 import * as input from './input.ts'
-import type { Env, Kit } from './kit.ts'
+import type { Ctx, Env, Kit } from './kit.ts'
 import type { Panel } from './panel.ts'
 import { readProperties, writeProperties } from './properties.ts'
 import { isUp } from './servers.ts'
@@ -25,6 +25,20 @@ export const ACTS = {
   unbanIp: m`IP-Adresse entsperrt`,
 } as const
 
+const REMOTE = /^(?:enable-rcon$|rcon\.|management-server-)/
+const SECRET = /password|secret/
+
+const commandsIn = ({ buttons, macros, replies, rewards, flags }: ServerSettings) => [
+  ...buttons.map(({ command }) => `buttons ${command}`),
+  ...macros.map(({ commands }) => `macros ${commands}`),
+  ...replies.filter(({ command }) => command !== '').map(({ command }) => `replies ${command}`),
+  ...rewards.map(({ command }) => `rewards ${command}`),
+  ...(/-XX:On\w*Error=/.test(flags) ? [`flags ${flags}`] : []),
+]
+const orders = ({ steps }: Pick<TaskInput, 'steps'>) => steps.some(({ kind }) => kind === 'command')
+const sameWork = (one: TaskInput, other: TaskInput) =>
+  JSON.stringify([one.trigger, one.steps]) === JSON.stringify([other.trigger, other.steps])
+
 export function serverRoutes(panel: Panel, kit: Kit) {
   const { auth, servers, jobs, live } = panel
   const { beforeOf, body, download, drawing, idOf, need, needAdmin, needPerson, needRight, note, noted, picture, started, titleOf } = kit
@@ -34,6 +48,10 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     if (!access.owner && !(access.level === 'manage' && auth.mayPanel(c.get('who'), 'create')))
       throw new Refusal(403, m`Dafür fehlt dir das Recht`)
     await next()
+  }
+  const has = (c: Ctx, ...areas: Area[]) => may(auth.accessOf(c.get('who'), idOf(c))!, ...areas)
+  const needConsole = (c: Ctx, wanted: boolean) => {
+    if (wanted && !has(c, 'console')) throw new Refusal(403, m`Befehle ändert nur, wer auch die Konsole bedienen darf`)
   }
   one.put('/lock', need(), needRight('nodes'), async (c) => {
     const { on } = await body(c, input.switchInput)
@@ -48,7 +66,10 @@ export function serverRoutes(panel: Panel, kit: Kit) {
       address: panel.db.readSetting<string>('address') ?? '',
     }),
   )
-  one.get('/plan', need(), async (c) => c.json(await panel.templates.planOf(idOf(c))))
+  one.get('/plan', need(), async (c) => {
+    if (auth.accessOf(c.get('who'), idOf(c))!.level !== 'manage') throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    return c.json(await panel.templates.planOf(idOf(c)))
+  })
   one.put('/', need('settings'), async (c) => {
     const wish = await body(c, input.settingsInput)
     const unit = servers.need(idOf(c))
@@ -61,6 +82,11 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     if (stored.open && wish.port !== stored.settings.port)
       throw new Refusal(409, m`Der Proxy kennt diesen Port`, { port: m`Nimm den Server erst aus dem Netzwerk` })
     const before = stored.settings
+    const known = new Set(commandsIn(before))
+    needConsole(
+      c,
+      commandsIn(wish).some((command) => !known.has(command)),
+    )
     stored.settings = { ...wish, gate: before.gate }
     stored.name = wish.name
     servers.save(unit)
@@ -154,19 +180,28 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   one.get('/history', need(), async (c) =>
     c.json(await panel.stats.history(idOf(c), Math.min(60 * 24 * 30, Math.max(10, Number(c.req.query('minutes')) || 60)))),
   )
-  one.get('/events', need(), (c) =>
-    c.json(
-      panel.history.list(idOf(c), {
-        kind: c.req.query('kind') ?? '',
-        player: c.req.query('player') ?? '',
-        before: beforeOf(c),
-      }),
-    ),
-  )
-  one.get('/properties', need('settings'), async (c) => c.json(await readProperties(servers.folderOf(idOf(c)))))
+  one.get('/events', need(), (c) => {
+    const events = panel.history.list(idOf(c), {
+      kind: c.req.query('kind') ?? '',
+      player: c.req.query('player') ?? '',
+      before: beforeOf(c),
+    })
+    return c.json(
+      has(c, 'console', 'players') ? events : events.map((event) => (event.kind === 'command' ? { ...event, text: '' } : event)),
+    )
+  })
+  one.get('/properties', need('settings'), async (c) => {
+    const properties = await readProperties(servers.folderOf(idOf(c)))
+    return c.json(has(c, 'console') ? properties : Object.fromEntries(Object.entries(properties).filter(([key]) => !SECRET.test(key))))
+  })
   one.put('/properties', need('settings'), async (c) => {
     const wish = await body(c, input.propertiesInput)
     for (const key of MANAGED) delete wish[key]
+    const remote = Object.keys(wish).filter((key) => REMOTE.test(key))
+    if (remote.length > 0 && !has(c, 'console')) {
+      const before = await readProperties(servers.folderOf(idOf(c)))
+      if (remote.some((key) => wish[key] !== before[key])) throw new Refusal(403, m`Dafür fehlt dir das Recht`)
+    }
     await writeProperties(servers.folderOf(idOf(c)), wish)
     if (wish['max-players']) servers.need(idOf(c)).slots = Number(wish['max-players']) || 20
     noted(c, m`Spieleinstellungen geändert`, m`${Object.keys(wish).join(', ')}`)
@@ -194,6 +229,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
   })
   one.get('/advice', need('settings'), async (c) => c.json(await panel.advisor.list(idOf(c))))
   one.post('/advice/:advice', need('settings'), async (c) => {
+    if (c.req.param('advice').startsWith('mod:') && !has(c, 'content')) throw new Refusal(403, m`Dafür fehlt dir das Recht`)
     const result = await panel.advisor.apply(idOf(c), c.req.param('advice'))
     noted(c, m`Vorschlag übernommen`, m`${c.req.param('advice')}`)
     live.changed(`servers/${idOf(c)}`)
@@ -216,10 +252,15 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     return c.json({ ok: true })
   })
 
-  one.get('/players', need(), async (c) => c.json(await panel.players.state(idOf(c))))
-  one.get('/players/:uuid', need('players'), async (c) =>
-    c.json(await panel.players.profile(idOf(c), c.req.param('uuid'), c.req.query('backup') || null)),
-  )
+  one.get('/players', need(), async (c) => {
+    const state = await panel.players.state(idOf(c))
+    return c.json(has(c, 'players', 'console') ? state : { ...state, bannedIps: [] })
+  })
+  one.get('/players/:uuid', need('players'), async (c) => {
+    const backup = c.req.query('backup') || null
+    if (backup && !has(c, 'backups')) throw missing(m`Dieses Backup`)
+    return c.json(await panel.players.profile(idOf(c), c.req.param('uuid'), backup))
+  })
   one.get('/players/:uuid/versions', need('backups'), async (c) => c.json(await panel.players.versions(idOf(c), c.req.param('uuid'))))
   one.post('/players/:uuid/versions', need('backups'), async (c) => {
     const { backup } = await body(c, input.pastInput)
@@ -370,7 +411,7 @@ export function serverRoutes(panel: Panel, kit: Kit) {
     const { label, player } = await body(c, input.buttonInput)
     const button = servers.need(idOf(c)).stored.settings.buttons.find((entry) => entry.label === label)
     if (!button) throw missing(m`Diesen Knopf`)
-    servers.send(idOf(c), button.command.replaceAll('{player}', player).replace(/^\//, ''))
+    servers.send(idOf(c), button.command.replaceAll('{player}', () => player).replace(/^\//, ''))
     noted(c, m`Knopf „${label}“`, m`${player}`)
     return c.json({ ok: true })
   })
@@ -794,12 +835,17 @@ export function serverRoutes(panel: Panel, kit: Kit) {
 
   one.get('/tasks', need('tasks'), (c) => c.json(panel.tasks.list(idOf(c))))
   one.post('/tasks', need('tasks'), async (c) => {
-    const task = panel.tasks.add(idOf(c), await body(c, input.taskInput))
+    const wish = await body(c, input.taskInput)
+    needConsole(c, orders(wish))
+    const task = panel.tasks.add(idOf(c), wish)
     noted(c, m`Aufgabe angelegt`, m`${task.name}`)
     return c.json(task, 201)
   })
   one.put('/tasks/:task', need('tasks'), async (c) => {
-    const task = panel.tasks.change(idOf(c), c.req.param('task'), await body(c, input.taskInput))
+    const wish = await body(c, input.taskInput)
+    const before = panel.tasks.list(idOf(c)).find(({ id }) => id === c.req.param('task'))
+    needConsole(c, before !== undefined && (orders(before) || orders(wish)) && !sameWork(before, wish))
+    const task = panel.tasks.change(idOf(c), c.req.param('task'), wish)
     noted(c, m`Aufgabe geändert`, m`${task.name}`)
     return c.json(task)
   })

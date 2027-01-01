@@ -1,4 +1,5 @@
 import {
+  deeper,
   fieldOf,
   type Field,
   type Form,
@@ -174,7 +175,7 @@ export function readToml(text: string): Form {
     if (sign === '[') {
       const many = text[at + 1] === '['
       at += many ? 2 : 1
-      path = keyParts()
+      path = deeper(keyParts())
       if (!text.startsWith(many ? ']]' : ']', at)) throw new Unreadable()
       at += many ? 2 : 1
       const { note } = tell([...comments, endOfLine()])
@@ -184,7 +185,7 @@ export function readToml(text: string): Form {
       comments = []
       continue
     }
-    const whole = [...path, ...keyParts()]
+    const whole = deeper([...path, ...keyParts()])
     if (text[at] !== '=') throw new Unreadable()
     at++
     blanks()

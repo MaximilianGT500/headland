@@ -390,7 +390,7 @@ function PublicSettings({ server }: { server: ServerDetail }) {
                 { page },
                 {
                   onSuccess: () => {
-                    setDraft(null)
+                    setDraft((now) => (now === draft ? null : now))
                     notify(t`Gespeichert`)
                   },
                   onError: complainOutsideFields,

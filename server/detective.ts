@@ -1,14 +1,17 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
 import { m, packText } from '../shared/speech.ts'
 import type { Verdict } from '../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Content } from './content.ts'
 import { Refusal } from './errors.ts'
+import { removeIn, writeIn } from './fence.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
 import type { FullRelease } from './market.ts'
 import type { createProbes, Probe, Trial } from './probe.ts'
+import { readPaper, spoken as said } from './runtime.ts'
 import type { Servers } from './servers.ts'
 import type { Web } from './web.ts'
 
@@ -16,6 +19,24 @@ const LAST = 'suche.json'
 const FRESH = 'neu-'
 const MOST_RUNS = 45
 const ROUNDS = 6
+
+const verdictShape = z.object({
+  at: z.number(),
+  kind: z.enum(['culprits', 'clean', 'bare', 'updates']),
+  files: z.array(
+    z.object({
+      path: z.string(),
+      name: z.string(),
+      number: z.string().nullable(),
+      group: z.number(),
+      problem: z.object({ title: said, text: said, line: z.string().nullable() }),
+    }),
+  ),
+  rest: z.number(),
+  solved: z.boolean(),
+  runs: z.number(),
+  seconds: z.number(),
+}) satisfies z.ZodType<Verdict>
 
 export interface Swap {
   release: FullRelease
@@ -90,10 +111,11 @@ export function createDetective(tools: {
   web: Web
 }) {
   const { config, content, jobs, live, probes, servers, web } = tools
-  const placeOf = (server: string) => join(config.folders.run, server, LAST)
+  const placeOf = (server: string) => join(config.folders.run, server)
   const keep = async (server: string, verdict: Verdict) => {
-    await mkdir(join(config.folders.run, server), { recursive: true })
-    await writeFile(placeOf(server), JSON.stringify(verdict))
+    await mkdir(placeOf(server), { recursive: true })
+    await removeIn(placeOf(server), LAST)
+    await writeIn(placeOf(server), LAST, JSON.stringify(verdict))
     live.changed(`servers/${server}/content`)
   }
 
@@ -200,12 +222,9 @@ export function createDetective(tools: {
   })
 
   return {
-    async last(server: string): Promise<Verdict | null> {
-      const text = await readFile(placeOf(servers.need(server).stored.id), 'utf8').catch(() => '')
-      return text ? (JSON.parse(text) as Verdict) : null
-    },
+    last: async (server: string): Promise<Verdict | null> => readPaper(placeOf(servers.need(server).stored.id), LAST, verdictShape),
     async forget(server: string) {
-      await rm(placeOf(servers.need(server).stored.id), { force: true })
+      await removeIn(placeOf(servers.need(server).stored.id), LAST).catch(() => undefined)
       live.changed(`servers/${server}/content`)
     },
     search(server: string) {

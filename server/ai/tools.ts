@@ -1,7 +1,8 @@
+import { posix } from 'node:path'
 import type { AiChange } from '../../shared/ai.ts'
 import { MANAGED } from '../../shared/properties.ts'
 import { may, type Access, type Area } from '../../shared/rights.ts'
-import { atLeast, JAVA_VERSIONS, SOFTWARE_INFO } from '../../shared/software.ts'
+import { atLeast, JAVA_VERSIONS, SOFTWARE_INFO, type Software } from '../../shared/software.ts'
 import { createSpeech, m, type Text } from '../../shared/speech.ts'
 import type {
   Advice,
@@ -11,6 +12,7 @@ import type {
   FileContent,
   FileEntry,
   GameRules,
+  Hit,
   Hits,
   InstallPreview,
   LogHits,
@@ -20,13 +22,16 @@ import type {
   ServerDetail,
 } from '../../shared/types.ts'
 import { Refusal, textOf } from '../errors.ts'
-import { settingsInput } from '../input.ts'
+import { commandInput, propertiesInput, settingsInput } from '../input.ts'
 import { condense } from './condense.ts'
-import { SEALED, withoutChat, type Veil } from './veil.ts'
+import { namesIn, SEALED, withoutChat, withoutLoggedChat, type Knows, type Veil } from './veil.ts'
 import type { Input, Tool } from './wires.ts'
 
 const MOST_FILE = 60_000
+const MOST_FRESH = 60_000
+const LOGS = /(?:^|\/)logs?\/|\.log(?:\.|$)/i
 const AROUND = 4
+const COVERED = /\[removed\]|\*\*\.\*\*/
 const { say } = createSpeech('en')
 
 export interface Hands {
@@ -152,6 +157,7 @@ export const PLAN_TOOL = PLAN.name
 
 interface Look extends Tool {
   area: Area | null
+  outside?: true
   shows: (input: Input) => Text
   run: (hands: Hands, input: Input) => Promise<string>
 }
@@ -161,11 +167,14 @@ const numberOf = (input: Input, key: string, usual: number, most: number) => {
   const value = Number(input[key])
   return Number.isFinite(value) && value > 0 ? Math.min(most, Math.round(value)) : usual
 }
-const cleanPath = (path: string) => path.replace(/^\.?\/+|\/+$/g, '').replace(/\/{2,}/g, '/')
+const cleanPath = (path: string) => posix.normalize(`/${path}`).replace(/^\/+|\/+$/g, '')
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString()
+const fitting = (software: Software, version: string): Record<string, string> =>
+  SOFTWARE_INFO[software].proxy ? { software } : { software, version }
+const newestOf = (releases: Release[]) => releases.find(({ channel }) => channel === 'release') ?? releases[0]
 
-export const consoleText = ({ lines }: Report, small: boolean, most = small ? 120 : 320) =>
-  condense(withoutChat(lines), most, small ? 12_000 : 45_000)
+export const consoleText = ({ lines }: Report, small: boolean, knows: Knows, most = small ? 120 : 320) =>
+  condense(withoutChat(lines, knows), most, small ? 12_000 : 45_000)
 export const crashText = (crash: NonNullable<Report['crash']>, small: boolean) => crash.text.slice(0, small ? 8000 : 24_000)
 
 export function describeContent({ files, missing, doubles }: ContentState): string {
@@ -211,15 +220,16 @@ const LOOKS: Look[] = [
     },
     area: 'console',
     shows: () => m`Liest die Konsole`,
-    async run({ get, small }, input) {
+    async run({ get, small, veil }, input) {
       const report = await get<Report>('report')
+      veil.learn(namesIn(report.lines))
       const wanted = wordOf(input, 'search').toLowerCase()
       const most = numberOf(input, 'lines', small ? 120 : 320, small ? 200 : 1200)
-      if (!wanted) return consoleText(report, small, most) || 'The console is empty.'
+      if (!wanted) return consoleText(report, small, veil.knows, most) || 'The console is empty.'
       const lines = report.lines.filter((_, index) =>
         report.lines.slice(Math.max(0, index - 2), index + 3).some((line) => line.toLowerCase().includes(wanted)),
       )
-      return consoleText({ ...report, lines }, small, most) || 'No line contains this text.'
+      return consoleText({ ...report, lines }, small, veil.knows, most) || 'No line contains this text.'
     },
   },
   {
@@ -239,10 +249,11 @@ const LOOKS: Look[] = [
     schema: { type: 'object', properties: { text: text('Text to look for, at least two characters') }, required: ['text'] },
     area: 'console',
     shows: (input) => m`Durchsucht die Protokolle nach „${wordOf(input, 'text')}“`,
-    async run({ get, small }, input) {
+    async run({ get, small, veil }, input) {
       const { hits, more } = await get<LogHits>(`logs?${query({ q: wordOf(input, 'text') })}`)
+      veil.learn(namesIn(hits.map(({ text }) => text)))
       const lines = hits
-        .flatMap(({ file, line, text }) => withoutChat([text]).map((clean) => `${file}:${line}: ${clean}`))
+        .flatMap(({ file, line, text }) => withoutChat([text], veil.knows).map((clean) => `${file}:${line}: ${clean}`))
         .slice(0, small ? 40 : 150)
       return lines.length > 0 ? `${lines.join('\n')}${more ? '\n… and more' : ''}` : 'Nothing found.'
     },
@@ -278,14 +289,18 @@ const LOOKS: Look[] = [
     area: 'files',
     shows: (input) => m`Öffnet ${cleanPath(wordOf(input, 'path'))}`,
     async run({ get, small, veil }, input) {
-      const path = cleanPath(veil.show(wordOf(input, 'path')))
+      const path = cleanPath(wordOf(input, 'path'))
       if (SEALED.test(path)) throw new Hint('Headland does not hand out this file, because it only holds a secret.')
       const { text: content } = await get<FileContent>(`files/text?${query({ path })}`)
-      const lines = content.split('\n')
-      const from = numberOf(input, 'from', 1, lines.length) - 1
-      const part = lines.slice(from, from + numberOf(input, 'lines', small ? 150 : 800, 4000))
-      const shown = (/(?:^|\/)logs\//.test(path) ? withoutChat(part) : part).join('\n').slice(0, small ? 12_000 : MOST_FILE)
-      return `Lines ${from + 1} to ${from + part.length} of ${lines.length}\n${shown}`
+      const raw = content.split('\n')
+      veil.learn(namesIn(raw))
+      const quiet = LOGS.test(path) ? withoutChat(raw, veil.knows) : withoutLoggedChat(raw, veil.knows)
+      const from = numberOf(input, 'from', 1, quiet.length) - 1
+      const until = from + numberOf(input, 'lines', small ? 150 : 800, 4000)
+      const read = quiet.slice(0, until).map((line) => line.slice(0, MOST_FILE))
+      const part = veil.hide(read.join('\n')).split('\n').slice(from)
+      const shown = part.join('\n').slice(0, small ? 12_000 : MOST_FILE)
+      return `Lines ${from + 1} to ${from + part.length} of ${quiet.length}\n${shown}`
     },
   },
   {
@@ -301,12 +316,13 @@ const LOOKS: Look[] = [
     text: 'Searches Modrinth for mods or plugins that fit the software and version of this server.',
     schema: { type: 'object', properties: { query: text('Name or id of the mod or plugin') }, required: ['query'] },
     area: 'content',
+    outside: true,
     shows: (input) => m`Sucht bei Modrinth nach „${wordOf(input, 'query')}“`,
     async run({ get, look }, input) {
       const { software, version } = await get<ServerDetail>('')
       const kind = SOFTWARE_INFO[software].content
       if (!kind) throw new Hint('This server software does not load mods or plugins.')
-      const { hits } = await look<Hits>(`market?${query({ kind, software, version, q: wordOf(input, 'query') })}`)
+      const { hits } = await look<Hits>(`market?${query({ kind, ...fitting(software, version), q: wordOf(input, 'query').slice(0, 100) })}`)
       const rows = hits.slice(0, 12).map(({ id, slug, title, text, side }) => `${id} | ${title} (${slug}) | ${side} | ${text}`)
       return rows.join('\n') || 'Nothing on Modrinth fits this software and version.'
     },
@@ -316,11 +332,12 @@ const LOOKS: Look[] = [
     text: 'The releases of a Modrinth project that fit the software and version of this server, newest first.',
     schema: { type: 'object', properties: { project: text('Modrinth project id') }, required: ['project'] },
     area: 'content',
+    outside: true,
     shows: (input) => m`Vergleicht die Versionen von ${wordOf(input, 'project')}`,
     async run({ get, look }, input) {
       const { software, version } = await get<ServerDetail>('')
       const releases = await look<Release[]>(
-        `market/modrinth/${encodeURIComponent(wordOf(input, 'project'))}/releases?${query({ software, version })}`,
+        `market/modrinth/${encodeURIComponent(wordOf(input, 'project'))}/releases?${query(fitting(software, version))}`,
       )
       const rows = releases
         .slice(0, 20)
@@ -396,21 +413,29 @@ export const toolsFor = (access: Access): Tool[] => [
   ...LOOKS.filter(({ area }) => area === null || may(access, area)).map(({ name, text, schema }) => ({ name, text, schema })),
   PLAN,
 ]
+const withPath = (name: string, path: string) => (name === path.split('/').at(-1) ? name : `${name} (${path})`)
+const unixLines = (text: string) => text.replaceAll('\r\n', '\n')
 export const lookOf = (name: string) => LOOKS.find((entry) => entry.name === name) ?? null
 
-function part(content: string, start: number, length: number): string {
+function part(content: string, start: number, length: number, around = AROUND): string {
   const before = content.slice(0, start).split('\n')
   const lines = content.split('\n')
   const first = before.length - 1
   const last = first + content.slice(start, start + length).split('\n').length - 1
-  return lines.slice(Math.max(0, first - AROUND), last + AROUND + 1).join('\n')
+  return lines.slice(Math.max(0, first - around), last + around + 1).join('\n')
 }
 
-export function swap(content: string, find: string, replace: string): { text: string; before: string; after: string } | null {
+interface Swapped {
+  text: string
+  before: string
+  after: string
+}
+
+export function swap(content: string, find: string, replace: string, around = AROUND): Swapped | null {
   const at = content.indexOf(find)
   if (at < 0 || content.indexOf(find, at + 1) >= 0) return null
   const next = content.slice(0, at) + replace + content.slice(at + find.length)
-  return { text: next, before: part(content, at, find.length), after: part(next, at, replace.length) }
+  return { text: next, before: part(content, at, find.length, around), after: part(next, at, replace.length, around) }
 }
 
 export async function planFrom(hands: Hands, input: Input): Promise<PlanWish> {
@@ -420,6 +445,7 @@ export async function planFrom(hands: Hands, input: Input): Promise<PlanWish> {
   if (wishes.length > 25) throw new Hint('That are too many steps. Propose at most 25 at a time.')
   const detail = await get<ServerDetail>('')
   const drafts = new Map<string, string>()
+  let version = detail.version
   let content: ContentState | null = null
   const contentAt = async (path: string): Promise<ContentFile> => {
     content ??= await get<ContentState>('content')
@@ -441,6 +467,8 @@ export async function planFrom(hands: Hands, input: Input): Promise<PlanWish> {
   const read = async (wish: StepWish): Promise<Order> => {
     const word = (key: keyof StepWish) => veil.show(String(wish[key] ?? '')).trim()
     const only = (change: AiChange): Order => ({ change, find: '', replace: '' })
+    if (Object.values(wish).some((value) => typeof value === 'string' && COVERED.test(value)))
+      throw new Hint('This touches a hidden value. Choose a piece of text without it.')
     const path = cleanPath(word('path'))
     switch (wish.kind) {
       case 'set_memory': {
@@ -464,36 +492,41 @@ export async function planFrom(hands: Hands, input: Input): Promise<PlanWish> {
         if (!/^[\w.-]{1,80}$/.test(key)) throw new Hint('key must be the name of an entry in server.properties.')
         if ((MANAGED as readonly string[]).includes(key)) throw new Hint(`Headland manages ${key} itself.`)
         const properties = await get<Record<string, string>>('properties')
-        return only({ kind: 'property', key, value: veil.show(String(wish.value ?? '')), before: properties[key] ?? null })
+        const value = veil.show(String(wish.value ?? ''))
+        if (!propertiesInput.safeParse({ [key]: value }).success) throw new Hint('value is too long.')
+        return only({ kind: 'property', key, value, before: properties[key] ?? null })
       }
       case 'set_game_rule': {
         const { rules } = await get<GameRules>('rules')
         const plain = (name: string) => name.replace(/^minecraft:/, '')
         const rule = rules.find(({ name }) => plain(name) === plain(word('key')))
         if (!rule) throw new Hint(`This version has no game rule ${word('key')}.`)
-        return only({ kind: 'rule', key: rule.name, value: word('value'), before: rule.value })
+        const value = word('value')
+        if (!/^(?:true|false|-?\d+)$/.test(value)) throw new Hint('value must be true, false or a whole number.')
+        return only({ kind: 'rule', key: rule.name, value, before: rule.value })
       }
       case 'edit_file': {
         const before = await fileAt(path)
         if (before === null) throw new Hint(`${path} does not exist. Look with list_files, or use create_file.`)
-        const find = veil.show(String(wish.find ?? ''))
-        const replace = veil.show(String(wish.replace ?? ''))
-        if (/\[removed\]|\*\*\.\*\*/.test(find + replace)) throw new Hint('This touches a hidden value. Choose a piece of text without it.')
-        const done = find ? swap(before.replaceAll('\r\n', '\n'), find.replaceAll('\r\n', '\n'), replace) : null
+        const find = unixLines(veil.show(String(wish.find ?? '')))
+        const replace = unixLines(veil.show(String(wish.replace ?? '')))
+        const done = find ? swap(unixLines(before), find, replace) : null
         if (!done) throw new Hint(`find must occur exactly once in ${path}. Read the file again and copy the text literally.`)
         drafts.set(path, done.text)
         return { change: { kind: 'edit', path, before: done.before, after: done.after, fresh: false }, find, replace }
       }
       case 'create_file': {
         if ((await fileAt(path)) !== null) throw new Hint(`${path} exists already. Use edit_file.`)
-        const value = veil.show(String(wish.value ?? ''))
+        const value = unixLines(veil.show(String(wish.value ?? '')))
+        if (value.length > MOST_FRESH) throw new Hint(`This file is too long. At most ${MOST_FRESH} characters fit.`)
         drafts.set(path, value)
-        return { change: { kind: 'edit', path, before: '', after: value.slice(0, 20_000), fresh: true }, find: '', replace: value }
+        return { change: { kind: 'edit', path, before: '', after: value, fresh: true }, find: '', replace: value }
       }
       case 'rename_file': {
         const name = word('name')
         if (!path || !name || /[/\\]/.test(name)) throw new Hint('path and name are needed. name is only the file name.')
         const folder = path.split('/').slice(0, -1).join('/')
+        if (SEALED.test(path) || SEALED.test(name)) throw new Hint(`Headland does not change ${path}, because it only holds a secret.`)
         const entries = await get<FileEntry[]>(`files?${query({ path: folder })}`)
         if (!entries.some((entry) => entry.name === path.split('/').at(-1))) throw new Hint(`${path} does not exist.`)
         return only({ kind: 'rename', path, name })
@@ -503,30 +536,42 @@ export async function planFrom(hands: Hands, input: Input): Promise<PlanWish> {
         const file = await contentAt(path)
         const on = wish.kind === 'enable_content'
         if (file.enabled === on) throw new Hint(`${path} is already ${on ? 'enabled' : 'disabled'}.`)
-        return only({ kind: 'toggle', path, name: file.name, on })
+        return only({ kind: 'toggle', path, name: withPath(file.name, path), on })
       }
       case 'remove_content':
-        return only({ kind: 'remove', path, name: (await contentAt(path)).name })
+        return only({ kind: 'remove', path, name: withPath((await contentAt(path)).name, path) })
       case 'update_content': {
         const file = await contentAt(path)
         if (!file.update) throw new Hint(`Headland knows no update for ${path}. Try list_releases and install_content.`)
-        return only({ kind: 'update', path, name: file.name, from: file.version, to: file.update.number })
+        return only({ kind: 'update', path, name: withPath(file.name, path), from: file.version, to: file.update.number })
       }
       case 'install_content': {
         const project = word('project')
-        const release = word('release') || null
-        const hit = await look<{ title: string }>(`market/modrinth/${encodeURIComponent(project)}`).catch(() => {
+        const place = `market/modrinth/${encodeURIComponent(project)}`
+        const hit = await look<Hit>(place).catch(() => {
           throw new Hint(`Modrinth has no project ${project}. Use the id from search_modrinth.`)
         })
+        const release =
+          word('release') || newestOf(await look<Release[]>(`${place}/releases?${query(fitting(detail.software, version))}`))?.id
+        if (!release) throw new Hint(`Nothing of ${project} fits this server.`)
         const { files, unsolved } = await ask<InstallPreview>('content/preview', { source: 'modrinth', project, release })
-        if (files.length === 0) throw new Hint(`Nothing of ${project} fits this server.`)
+        const [main, ...needed] = files
+        if (!main) throw new Hint(`Nothing of ${project} fits this server.`)
+        if (main.page !== hit.page) throw new Hint(`Release ${release} does not belong to ${project}. Use an id from list_releases.`)
         if (unsolved.length > 0) throw new Hint(`These dependencies of ${project} cannot be solved: ${unsolved.join(', ')}.`)
-        return only({ kind: 'install', project, release, name: hit.title, number: files[0]!.number })
+        return only({
+          kind: 'install',
+          project,
+          release,
+          name: `${hit.title} (${hit.slug})`,
+          number: [main.number, ...needed.map(({ title, number }) => `${title} ${number}`)].join(' + '),
+        })
       }
       case 'change_version': {
-        const version = word('version') || detail.version
-        if (version !== detail.version && !atLeast(version, detail.version))
+        const wanted = word('version') || detail.version
+        if (wanted !== detail.version && !atLeast(wanted, detail.version))
           throw new Hint('Going back to an older Minecraft version destroys the world. Headland does not do this.')
+        version = wanted
         return only({
           kind: 'software',
           version,
@@ -535,8 +580,9 @@ export async function planFrom(hands: Hands, input: Input): Promise<PlanWish> {
         })
       }
       case 'run_command': {
-        const command = word('value').replace(/^\//, '')
-        if (!command || /[\r\n]/.test(command)) throw new Hint('value must be exactly one command.')
+        const command = word('value').replace(/^[/\s]+/, '')
+        if (/[\r\n]/.test(command) || !commandInput.safeParse({ text: command }).success)
+          throw new Hint('value must be exactly one command of at most 500 characters.')
         return only({ kind: 'command', text: command })
       }
       default:

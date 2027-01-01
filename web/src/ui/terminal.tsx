@@ -187,7 +187,7 @@ export function Prompt({
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Tab' && options.length > 0 && text) {
       event.preventDefault()
-      take(options[shown ? picked : 0]!)
+      take((shown ? options[picked] : undefined) ?? options[0]!)
       setOpen(true)
       return
     }

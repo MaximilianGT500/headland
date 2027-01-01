@@ -14,6 +14,17 @@ export interface JobControl {
 
 export type Jobs = ReturnType<typeof createJobs>
 
+export function createTurns() {
+  const turns = new Map<string, Promise<unknown>>()
+  return <T>(place: string, work: () => Promise<T>): Promise<T> => {
+    const turn = (turns.get(place) ?? Promise.resolve()).then(work, work)
+    const over = () => void (turns.get(place) === turn && turns.delete(place))
+    turns.set(place, turn)
+    turn.then(over, over)
+    return turn
+  }
+}
+
 export function createJobs(live: Live) {
   const jobs = new Map<string, Job>()
   const stops = new Map<string, AbortController>()

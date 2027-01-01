@@ -2,6 +2,45 @@
 
 Alle wichtigen Änderungen an Headland stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 0.6.1 (2027-01-01)
+
+Ein Sicherheitsupdate. Die schwerste Lücke betrifft alle bisherigen Fassungen: Wer an einem einzigen Server Plugins installieren oder einen Server aus einem Modpack anlegen durfte, kam darüber an die Daten von Headland. Spiel das Update deshalb bald ein, auch auf deinen Nodes.
+
+Haben bei dir Personen Rechte an Servern, denen du nicht ganz vertraust, erneuere nach dem Update zur Vorsicht die Schlüssel der Nodes, der API und der angebundenen Dienste.
+
+### Sicherheit
+
+- **Plugins bleiben in ihrem Ordner**: Ein bösartiges Plugin konnte mit einer Verknüpfung erreichen, dass Headland beim Hochladen, Starten, Sichern oder Installieren fremde Dateien las oder überschrieb, auch die eigene Datenbank. Jeder Zugriff auf den Ordner eines Servers ist jetzt dagegen gesichert
+- **Modpacks** mit gefälschten Prüfsummen lesen keine Dateien von Headland mehr aus. Archive, Welten und Regionen mit erfundenen Größen werden abgelehnt, statt Speicher oder Platte zu füllen
+- **Anmeldung**: Die Bremse gegen das Erraten von Passwörtern und Codes greift jetzt auch bei vielen gleichzeitigen Versuchen und wechselnden Adressen. Eine Einladung gilt wirklich nur einmal, und zu große Anfragen ohne Anmeldung weist Headland überall ab
+- **Rollen**: Mit den Rechten **Personen** und **Einstellungen** kam man an Server und Konten, für die man kein Recht hatte. Das geht nicht mehr
+- **Befehle** in Aufgaben, Knöpfen, Makros, Antworten und Belohnungen ändert nur noch, wer auch die Konsole bedienen darf. Dasselbe gilt für die Fernsteuerung des Spiels (RCON)
+- **Nur zuschauen** zeigt keine eingegebenen Befehle und keine gesperrten IP-Adressen mehr. Wer den Zugang zu einem Server verliert, sieht die Konsole auch in einem offenen Fenster nicht weiter
+- **Nodes**: Ein übernommener Node kann sich nicht mehr für Server auf anderen Rechnern ausgeben
+- **KI**: Mehr Passwörter, Schlüssel, Namen und Chatformate bleiben verdeckt, bevor etwas an den Anbieter geht. Ein Vorschlag zeigt jetzt alles, was er ändert, auch unsichtbare Zeichen, und gilt nur, solange sich nichts anderes daran geändert hat
+- **SFTP** begrenzt Anfragen, Dateien und Verbindungen, damit niemand Headland damit anhält
+- Mit `!einladen` verlängert niemand mehr den eigenen Zugang oder umgeht die Höchstzahl
+
+### Behoben
+
+- **Whitelist**: Ein Tippfehler in der Whitelist oder in den Sperren löscht beim nächsten Eintrag nicht mehr die ganze Liste
+- **Whitelist**: Wer seinen Namen geändert hat, fliegt nicht mehr wegen Abwesenheit raus, obwohl er spielt. Nach einem Urlaub mit `!weg` zählen Zeiten nicht mit, in denen der Server aus war
+- **Whitelist**: Einträge und Sperren greifen auch dann, wenn der Server dabei aus ist und hinter einem Proxy steht
+- Die **offene Tür** schließt sich zuverlässig, auch wenn der Server oder Headland gerade neu startet. Wer auf der Warteliste steht, behält seinen Platz
+- **Backups**: Ein beschädigtes Backup hält weder neue Backups noch das Aufräumen auf. Beim Wiederherstellen kommt alles zurück, was noch lesbar ist, und Headland nennt dir, was fehlt
+- Bricht Headland mitten in einem Backup ab, speichert der Server danach wieder von selbst
+- Scheitert ein **Umzug** auf einen anderen Rechner, läuft der Server am alten Ort weiter
+- Zwei gleichzeitige Uploads derselben Datei vermischen sich nicht mehr
+- Ein **Zeitplan** läuft in der Nacht der Zeitumstellung nur einmal, und eine Aufgabe beim Beitreten gilt für alle, die zugleich kommen
+- Was du in einem Formular oder im Editor tippst, geht beim Speichern oder bei einer Änderung von außen nicht mehr verloren
+- Beim Wechsel zwischen Servern stehen keine Entwürfe des vorigen Servers mehr im Formular
+- **Kopieren** geht auch ohne HTTPS, und das Abzeichen eines Servers erscheint auf deiner eigenen Website
+- `sudo headland restore` hebt den alten Stand vollständig auf
+
+### Geändert
+
+- Alle Bibliotheken sind auf dem neuesten Stand
+
 ## 0.6.0 (2026-12-30)
 
 Freunde kommen mit einem Link auf die Whitelist, und wer zu lange nicht da war, fliegt von selbst wieder raus. Headland sagt dir Bescheid, wenn etwas passiert, und im Inventar siehst du Bilder statt Namen.

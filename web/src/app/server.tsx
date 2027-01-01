@@ -1,5 +1,5 @@
 import { useParams } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { may, type Area } from '@shared/rights.ts'
 import type { Fix, Held, Server, ServerDetail } from '@shared/types.ts'
 import { send, useApi, useSend } from '../lib/api.ts'
@@ -63,19 +63,19 @@ export function ServerPage({
     <Page
       title={typeof title === 'string' ? title : title(known)}
       intro={intro}
-      actions={allowed && actions ? actions(server.data!) : undefined}
+      actions={allowed && actions ? <Fragment key={server.data!.id}>{actions(server.data!)}</Fragment> : undefined}
       {...(known ? { back: { to: `/server/${known.id}`, label: known.name } } : {})}
       mark={known && <StatusMark {...STATE[known.state]} />}
     >
       <Loaded query={server}>
         {(data) =>
           !area || may(data, area) ? (
-            <>
+            <Fragment key={data.id}>
               <RunningJob server={data.id} />
               <GeneratingBar server={data} />
               <HeldNotice server={data} />
               {children(data)}
-            </>
+            </Fragment>
           ) : (
             <Empty title={t`Dafür fehlt dir das Recht`}>{t`Bitte die Person, die diesen Server verwaltet, um mehr Rechte.`}</Empty>
           )

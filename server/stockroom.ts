@@ -1,9 +1,10 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { everyItem, type Item } from '../shared/items.ts'
 import type { Holder, StockFind, StockLine, StockPlace, StockState } from '../shared/stock.ts'
-import { openChunk, outsideOf, slotsOf } from './anvil.ts'
+import { MOST_REGION, openChunk, outsideIn, slotsOf } from './anvil.ts'
+import { listInSync, readInSync, statInSync } from './fence.ts'
 import { plainOf, readItem } from './items.ts'
 import { isCompound, numberIn, readNbt, Reader, textIn, type Compound, type Tag } from './nbt.ts'
 
@@ -12,6 +13,7 @@ const LIST = 9
 const DEEPEST = 6
 const SHOWN = 200
 const MOST_LINES = 3000
+const MOST_PLAYER = 64 * 1024 * 1024
 const CARRIERS = /(?:minecart|boat|raft)$|^(?:item|item_frame|glow_item_frame|armor_stand|donkey|mule|llama|trader_llama|allay)$/
 const NOT_HELD = new Set([
   'Offers',
@@ -113,13 +115,15 @@ const kept = (folder: string) => {
   }
 }
 
-export function countRegion(region: string, dimension: string, folder: string, label: string): string {
-  const { size, mtimeMs } = statSync(region)
+export function countRegion(root: string, region: string, dimension: string, folder: string, label: string): string | null {
+  const info = statInSync(root, region)
+  if (!info) return null
+  const { size, mtimeMs } = info
   const name = `${label}.${Math.round(mtimeMs)}-${size}${END}`
   mkdirSync(folder, { recursive: true })
   if (kept(folder).includes(name)) return name
-  const file = readFileSync(region)
-  const outside = outsideOf(region)
+  const file = readInSync(root, region, MOST_REGION)
+  const outside = outsideIn(root, region)
   const held = slotsOf(file).flatMap((slot) => {
     const data = openChunk(file, slot, outside)
     try {
@@ -132,15 +136,15 @@ export function countRegion(region: string, dimension: string, folder: string, l
   return name
 }
 
-export function countPlayers(players: string, names: [uuid: string, name: string][], folder: string): string {
+export function countPlayers(root: string, players: string, names: [uuid: string, name: string][], folder: string): string {
   const known = new Map(names)
   const held: Held[] = []
-  const files = readdirSync(players).filter((file) => /^[\da-f-]{36}\.dat$/i.test(file))
+  const files = listInSync(root, players).flatMap(({ name }) => (/^[\da-f-]{36}\.dat$/i.test(name) ? [name] : []))
   for (const file of files) {
     const uuid = file.slice(0, -4)
     let data: Compound
     try {
-      data = readNbt(readFileSync(join(players, file)))
+      data = readNbt(readInSync(root, join(players, file), MOST_PLAYER))
     } catch {
       continue
     }

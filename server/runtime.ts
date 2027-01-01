@@ -1,13 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { copyFile, mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { join, relative, resolve } from 'node:path'
+import { z } from 'zod'
 import type { JvmProfile } from '../shared/software.ts'
-import { inner, m, type Text } from '../shared/speech.ts'
+import { inner, m, type Text, type Value } from '../shared/speech.ts'
 import type { ExtraPort } from '../shared/types.ts'
 import type { Config } from './config.ts'
 import { demux, DockerError, type ContainerSpec, type Docker } from './docker.ts'
 import { Refusal, Spoken } from './errors.ts'
+import { readTextIn, removeIn, writeIn } from './fence.ts'
 import type { JobControl } from './jobs.ts'
 import type { Launch } from './software.ts'
 
@@ -72,6 +74,28 @@ export function javaCommand({ java, memory, profile, flags, launch, proxy }: Sta
     ...(launch.kind === 'args' ? [`@${launch.file}`] : ['-jar', launch.file]),
     ...(proxy ? [] : ['nogui']),
   ]
+}
+
+const value: z.ZodType<Value> = z.lazy(() => z.union([spoken, z.number(), z.null()]))
+export const spoken: z.ZodType<Text> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.object({ key: z.string(), values: z.array(value) }),
+    z.object({ n: z.number(), one: z.string(), many: z.string() }),
+    z.object({ share: z.number(), digits: z.number().int().min(0).max(20) }),
+    z.object({ ms: z.number(), form: z.enum(['ago', 'ahead']).optional() }),
+    z.object({ at: z.number(), form: z.enum(['date', 'time', 'moment']) }),
+    z.object({ bytes: z.number().nullable() }),
+    z.object({ list: z.array(value), by: z.string().optional(), and: z.boolean().optional() }),
+    z.object({ text: z.string() }),
+  ]),
+)
+export async function readPaper<T>(root: string, path: string, shape: z.ZodType<T>, most = 512 * 1024): Promise<T | null> {
+  try {
+    return shape.safeParse(JSON.parse(await readTextIn(root, path, most))).data ?? null
+  } catch {
+    return null
+  }
 }
 
 export const innerPath = (source: string) => {
@@ -145,7 +169,8 @@ export function createRuntime(config: Config, docker: Docker) {
   const instrument = async (id: string) => {
     const run = join(config.folders.run, id)
     await mkdir(run, { recursive: true })
-    await copyFile(AGENT, join(run, 'messen.jar'))
+    await removeIn(run, 'messen.jar')
+    await writeIn(run, 'messen.jar', await readFile(AGENT), { mode: 0o644 })
   }
 
   return {
@@ -188,7 +213,12 @@ export function createRuntime(config: Config, docker: Docker) {
         ExposedPorts: Object.fromEntries(ports.map(({ inside }) => [inside, {}])),
         HostConfig: {
           ...spec.HostConfig,
-          PortBindings: Object.fromEntries(ports.map(({ inside, outside }) => [inside, [{ HostPort: String(outside) }]])),
+          PortBindings: Object.fromEntries(
+            ports.map(({ inside }) => [
+              inside,
+              ports.filter((port) => port.inside === inside).map(({ outside }) => ({ HostPort: String(outside) })),
+            ]),
+          ),
           ...limits(input),
         },
       } satisfies ContainerSpec)

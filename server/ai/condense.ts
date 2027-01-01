@@ -43,14 +43,15 @@ export function condense(lines: string[], most: number, longest: number): string
   drop()
   settle()
 
+  const opening = Math.min(OPENING, Math.floor(most / 4))
   const tail = short.length - Math.floor(most / 2)
-  const alarms = short.flatMap((entry, index) => (entry.loud && index >= OPENING && index < tail ? [index] : []))
-  const room = Math.max(0, Math.ceil(most / 2) - OPENING)
-  const chosen = new Set(alarms.length > room ? [...alarms.slice(0, room / 2), ...alarms.slice(-room / 2)] : alarms)
+  const alarms = short.flatMap((entry, index) => (entry.loud && index >= opening && index < tail ? [index] : []))
+  const half = Math.floor((Math.ceil(most / 2) - opening) / 2)
+  const chosen = new Set(alarms.length > 2 * half ? [...alarms.slice(0, half), ...alarms.slice(alarms.length - half)] : alarms)
   const kept: string[] = []
   let missing = 0
   for (const [index, { text }] of short.entries()) {
-    if (short.length > most && index >= OPENING && index < tail && !chosen.has(index)) {
+    if (short.length > most && index >= opening && index < tail && !chosen.has(index)) {
       missing++
       continue
     }
@@ -59,5 +60,5 @@ export function condense(lines: string[], most: number, longest: number): string
     kept.push(text.length > 600 ? `${text.slice(0, 600)} …` : text)
   }
   const whole = kept.join('\n')
-  return whole.length > longest ? `… beginning left out …\n${whole.slice(-longest)}` : whole
+  return whole.length > longest ? `… beginning left out …\n${whole.slice(-longest).replace(/^[^\n]*\n/, '')}` : whole
 }

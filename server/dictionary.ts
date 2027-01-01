@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Language } from '../shared/speech.ts'
 import type { Words } from '../shared/types.ts'
@@ -103,12 +103,15 @@ export function createDictionary({ config, servers, web }: { config: Config; ser
     if (!work) {
       work = (async () => {
         const file = join(config.folders.cache, 'worte', `${key}-${SHAPE}.json`)
-        const saved = await readFile(file, 'utf8').catch(() => null)
-        if (saved) return JSON.parse(saved) as Words
+        const saved = await readFile(file, 'utf8')
+          .then((text) => JSON.parse(text) as Words)
+          .catch(() => null)
+        if (saved) return saved
         const words = await build(version, language)
         if (!words) return null
         await mkdir(join(config.folders.cache, 'worte'), { recursive: true })
-        await writeFile(file, JSON.stringify(words))
+        await writeFile(`${file}.neu`, JSON.stringify(words))
+        await rename(`${file}.neu`, file)
         return words
       })()
       busy.set(key, work)

@@ -1,8 +1,9 @@
-import { createContext, lazy, Suspense, use, useEffect, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, use, useEffect, useRef, type ReactNode } from 'react'
 import type { Right } from '@shared/rights.ts'
 import type { Me, Session } from '@shared/types.ts'
-import { useApi } from '../lib/api.ts'
+import { forgetAnswers, useApi } from '../lib/api.ts'
 import { t, wanted } from '../lib/i18n.ts'
+import { forgetJobs } from '../lib/live.ts'
 import { Empty, Loading, Page, Problem } from '../ui/layout.tsx'
 import { takeBrand, takeLook } from '../lib/theme.ts'
 import { InvitePage, ResetPage, SecondGate, SetUpPage, SignInPage } from './door.tsx'
@@ -18,6 +19,17 @@ export function useMe(): Me {
   return me
 }
 
+function useOwnAnswers(session: Session | undefined) {
+  const person = useRef<string | null | undefined>(undefined)
+  if (!session) return
+  const now = session.me?.id ?? null
+  if (person.current !== undefined && person.current !== now) {
+    forgetAnswers()
+    forgetJobs()
+  }
+  person.current = now
+}
+
 function Reload() {
   useEffect(() => location.reload(), [])
   return null
@@ -25,6 +37,7 @@ function Reload() {
 
 export function SignedIn({ children }: { children: ReactNode }) {
   const session = useApi<Session>('session')
+  useOwnAnswers(session.data)
   const look = session.data?.me?.look
   const brand = session.data?.brand
   useEffect(() => takeLook(look ?? null), [look])
@@ -55,7 +68,11 @@ export function SignedIn({ children }: { children: ReactNode }) {
         </Suspense>
       </SecondGate>
     )
-  return <MeContext value={session.data.me}>{children}</MeContext>
+  return (
+    <MeContext key={session.data.me.id} value={session.data.me}>
+      {children}
+    </MeContext>
+  )
 }
 
 function Closed({ title }: { title: string }) {

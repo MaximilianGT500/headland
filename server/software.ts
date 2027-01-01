@@ -1,10 +1,9 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { compareVersions, JAVA_VERSIONS, SOFTWARE_INFO, type Software } from '../shared/software.ts'
 import { inner, m } from '../shared/speech.ts'
 import type { GameVersion, LoaderVersion } from '../shared/types.ts'
 import { Refusal } from './errors.ts'
+import { listIn, makeIn, removeIn, renameIn, statIn } from './fence.ts'
 import type { JobControl } from './jobs.ts'
 import type { Download, Web } from './web.ts'
 
@@ -72,17 +71,18 @@ const ASIDE = '.headland-vorher'
 
 const isProgram = (name: string) => LEFTOVERS.has(name) || OLD_LOADER.test(name)
 
+const isFile = async (folder: string, path: string) => (await statIn(folder, path).catch(() => null))?.isFile() ?? false
+
 async function setAside(folder: string) {
-  const aside = join(folder, ASIDE)
-  await rm(aside, { recursive: true, force: true })
-  await mkdir(aside, { recursive: true })
-  for (const name of await readdir(folder)) if (isProgram(name)) await rename(join(folder, name), join(aside, name))
+  await removeIn(folder, ASIDE)
+  await makeIn(folder, ASIDE)
+  for (const { name } of await listIn(folder, '')) if (isProgram(name)) await renameIn(folder, name, `${ASIDE}/${name}`)
   return {
-    drop: () => rm(aside, { recursive: true, force: true }),
+    drop: () => removeIn(folder, ASIDE),
     async bringBack() {
-      for (const name of await readdir(folder)) if (isProgram(name)) await rm(join(folder, name), { recursive: true, force: true })
-      for (const name of await readdir(aside)) await rename(join(aside, name), join(folder, name))
-      await rm(aside, { recursive: true, force: true })
+      for (const { name } of await listIn(folder, '')) if (isProgram(name)) await removeIn(folder, name)
+      for (const { name } of await listIn(folder, ASIDE)) await renameIn(folder, `${ASIDE}/${name}`, name)
+      await removeIn(folder, ASIDE)
     },
   }
 }
@@ -212,8 +212,8 @@ export function createSoftware(web: Web) {
 
   const forgeLaunch = async (folder: string, group: string, artifact: string, full: string): Promise<Launch> => {
     const args = `libraries/${group}/${artifact}/${full}/unix_args.txt`
-    if (existsSync(join(folder, args))) return { kind: 'args', file: args }
-    const names = await readdir(folder)
+    if (await isFile(folder, args)) return { kind: 'args', file: args }
+    const names = (await listIn(folder, '')).map(({ name }) => name)
     const jar =
       names.find((name) => name === `${artifact}-${full}-shim.jar`) ??
       names.find((name) => name === `${artifact}-${full}.jar`) ??
@@ -228,7 +228,7 @@ export function createSoftware(web: Web) {
     const plain = { version, loader: null, build: null, launch: { kind: 'jar', file: 'server.jar' } as Launch }
 
     if (software === 'custom') {
-      if (!existsSync(jar)) throw new Refusal(400, m`Lad zuerst eine server.jar hoch`)
+      if (!(await isFile(folder, 'server.jar'))) throw new Refusal(400, m`Lad zuerst eine server.jar hoch`)
       return { ...plain, java: 0 }
     }
     if (software === 'vanilla') {
@@ -288,8 +288,8 @@ export function createSoftware(web: Web) {
       const group = software === 'forge' ? 'net/minecraftforge' : 'net/neoforged'
       return { ...plain, loader, java, launch: await forgeLaunch(folder, group, artifact, full) }
     } finally {
-      await rm(installer, { force: true })
-      await rm(join(folder, 'installer.jar.log'), { force: true })
+      await removeIn(folder, 'installer.jar')
+      await removeIn(folder, 'installer.jar.log')
     }
   }
 

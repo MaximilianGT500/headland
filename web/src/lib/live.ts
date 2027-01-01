@@ -1,8 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import type { Job, Server, ServerDetail } from '@shared/types.ts'
+import { STOPPED, type Job, type Server, type ServerDetail } from '../../../shared/types.ts'
 import { queries } from './api.ts'
 
 const SENT_AWAY = 4001
+const MOST_JOBS = 60
 
 type Handler = (items: unknown[], first: boolean) => void
 
@@ -89,15 +90,24 @@ const jobListeners = new Set<() => void>()
 const ended = new Set<(job: Job) => void>()
 
 export function takeJobs(items: Job[], first: boolean) {
-  const known = new Map(first ? [] : jobs.map((job) => [job.id, job]))
-  for (const job of items) {
-    const before = known.get(job.id)
+  const before = new Map(jobs.map((job) => [job.id, job]))
+  const known = new Map(first ? [] : before)
+  const fresh = new Map(items.map((job) => [job.id, job]))
+  const lost = first ? jobs.filter(({ id, state }) => state === 'running' && !fresh.has(id)) : []
+  const over: Job[] = []
+  for (const job of [...items, ...lost.map((job): Job => ({ ...job, state: 'failed', error: STOPPED }))]) {
+    const old = known.get(job.id) ?? before.get(job.id)
     known.set(job.id, job)
-    if (!first && job.state !== 'running' && before?.state !== job.state) for (const listener of ended) listener(job)
+    if (job.state !== 'running' && (first ? old?.state === 'running' : old?.state !== job.state)) over.push(job)
   }
-  jobs = [...known.values()].slice(-60)
+  jobs = [...known.values()].filter(
+    (job, index, { length }) => job.state === 'running' || over.includes(job) || index >= length - MOST_JOBS,
+  )
   for (const listener of jobListeners) listener()
+  for (const job of over) for (const listener of ended) listener(job)
 }
+
+export const forgetJobs = () => void (jobs = [])
 
 export const useJobs = () =>
   useSyncExternalStore(
@@ -114,14 +124,15 @@ export const onJobEnd = (listener: (job: Job) => void) => {
 }
 
 export function waitForJob(id: string): Promise<Job> {
-  const known = jobs.find((job) => job.id === id)
-  if (known && known.state !== 'running') return Promise.resolve(known)
   return new Promise((done) => {
-    const stop = onJobEnd((job) => {
-      if (job.id !== id) return
-      stop()
+    const look = () => {
+      const job = jobs.find((entry) => entry.id === id)
+      if (!job || job.state === 'running') return
+      jobListeners.delete(look)
       done(job)
-    })
+    }
+    jobListeners.add(look)
+    look()
   })
 }
 

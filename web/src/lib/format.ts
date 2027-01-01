@@ -17,8 +17,10 @@ export const few = (entries: string[], most: number) =>
   entries.length > most ? t`${entries.slice(0, most).join(', ')} und ${entries.length - most} weitere` : entries.join(', ')
 export const decimal = (value: number) => fine.format(value)
 export const percent = (value: number) => share.format(value)
-export const date = (value: number | string) => day.format(new Date(value))
-export const dateShort = (value: number | string) => shortDay.format(new Date(value))
+const momentOf = (value: number | string) =>
+  new Date(typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) ? `${value}T00:00` : value)
+export const date = (value: number | string) => day.format(momentOf(value))
+export const dateShort = (value: number | string) => shortDay.format(momentOf(value))
 export const dateTime = (value: number) => moment.format(new Date(value))
 export const gigabytes = (megabytes: number) => bytes(megabytes * 1024 * 1024)
 

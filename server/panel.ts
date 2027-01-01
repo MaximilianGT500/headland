@@ -148,6 +148,7 @@ export function createPanel(config: Config) {
   const nodes = createNodes({
     db,
     live,
+    taken: (server) => servers.units.has(server),
     orders: () => ({
       pictures: db.readSetting<boolean>('pictures') ?? true,
       news: db.readSetting<boolean>('news') ?? true,

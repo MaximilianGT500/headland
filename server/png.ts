@@ -8,7 +8,9 @@ export interface Picture {
 
 const MARK = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }
-const MOST = 8192
+const MOST = 16_384
+const MOST_PIXELS = 4096 * 4096
+const DEPTHS = new Set([1, 2, 4, 8, 16])
 
 export function encodePng(pixels: Uint8Array, width: number, height = width, level = 4): Buffer {
   const stride = width * 4
@@ -65,7 +67,17 @@ export function decodePng(file: Buffer): Picture {
   const height = file.readUInt32BE(20)
   const [depth, color, , , interlaced] = file.subarray(24, 29)
   const channels = CHANNELS[color!]
-  if (!channels || interlaced || width < 1 || height < 1 || width > MOST || height > MOST) throw new Error('PNG: nicht lesbar')
+  if (
+    !channels ||
+    !DEPTHS.has(depth!) ||
+    interlaced ||
+    width < 1 ||
+    height < 1 ||
+    width > MOST ||
+    height > MOST ||
+    width * height > MOST_PIXELS
+  )
+    throw new Error('PNG: nicht lesbar')
   const parts: Buffer[] = []
   let palette: Uint8Array = new Uint8Array(0)
   let clear: Uint8Array = new Uint8Array(0)

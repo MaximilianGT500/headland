@@ -92,11 +92,13 @@ export interface PublicView {
 
 export function nextOf({ at, minutes, weekly }: Pick<DateWish, 'at' | 'minutes' | 'weekly'>, now: number): number {
   if (!weekly || at + minutes * 60_000 > now) return at
-  const next = new Date(at)
-  const weeks = Math.max(0, Math.floor((now - at) / (7 * DAY)) - 1)
-  next.setDate(next.getDate() + weeks * 7)
-  while (next.getTime() + minutes * 60_000 <= now) next.setDate(next.getDate() + 7)
-  return next.getTime()
+  const after = (weeks: number) => {
+    const day = new Date(at)
+    return day.setDate(day.getDate() + weeks * 7)
+  }
+  let weeks = Math.max(0, Math.floor((now - at) / (7 * DAY)) - 1)
+  while (after(weeks) + minutes * 60_000 <= now) weeks++
+  return after(weeks)
 }
 
 export const slugOf = (name: string) =>
@@ -112,7 +114,11 @@ export const slugOf = (name: string) =>
     .slice(0, 40)
 
 const stamp = (at: number) => new Date(at).toISOString().replace(/[-:]|\.\d+/g, '')
-const plain = (text: string) => text.replace(/([\\;,])/g, '\\$1').replace(/\r?\n/g, '\\n')
+const plain = (text: string) =>
+  text
+    .replace(/([\\;,])/g, '\\$1')
+    .replace(/\r\n?|\n/g, '\\n')
+    .replace(/[^\P{Cc}\t]/gu, '')
 const WIDEST = 75
 const encoder = new TextEncoder()
 const fold = (line: string) => {

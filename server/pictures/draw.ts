@@ -5,6 +5,7 @@ import { moved, type Vec } from './shapes.ts'
 const FINE = 4
 const FAINT = 0.1
 const NEAR = 1e-5
+const MOST_SHEETS = 12_000
 
 const light = ([x, y, z]: Vec, front: boolean) =>
   front ? Math.min(1, 0.5 + 0.5 * z + 0.25 * Math.max(0, y)) : Math.max(0.5, Math.min(1, 0.699 - 0.141 * x + 0.259 * y + 0.15 * z))
@@ -107,7 +108,7 @@ const tall = ({ width, height }: Picture, size: number) => (height > width && he
 
 export function drawItem(source: Source, id: string, side: number, own: number | null = null): Uint8Array | null {
   const wide = side * FINE
-  const sheets = sheetsOf(source, partsOf(source, id, own), wide)
+  const sheets = sheetsOf(source, partsOf(source, id, own), wide).slice(0, MOST_SHEETS)
   if (sheets.length === 0) return null
   const colors = new Float32Array(wide * wide * 4)
   const depths = new Float32Array(wide * wide).fill(-1e9)

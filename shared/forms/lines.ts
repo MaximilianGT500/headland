@@ -8,11 +8,21 @@ interface Line {
 }
 const linesOf = (text: string): Line[] => {
   const lines: Line[] = []
-  for (const match of text.matchAll(/([^\r\n]*)(?:\r?\n|$)/g)) {
-    if (match[0] === '' && match.index === text.length) break
-    lines.push({ from: match.index, to: match.index + match[1]!.length, text: match[1]! })
+  let from = 0
+  for (const { index: to, 0: end } of text.matchAll(/\r\n|\n|\r|$/g)) {
+    if (from === text.length) break
+    lines.push({ from, to, text: text.slice(from, to) })
+    from = to + end.length
   }
   return lines
+}
+
+const withoutHashes = (line: string) => {
+  let from = 0
+  let to = line.length
+  while (line[from] === '#') from++
+  while (to > from && line[to - 1] === '#') to--
+  return line.slice(from, to)
 }
 
 const asProperty = (value: string) =>
@@ -70,7 +80,7 @@ export function readForge(text: string): Form {
     const body = line.trim()
     if (body === '') continue
     if (body.startsWith('#')) {
-      comments.push(body.replace(/^#+/, '').replace(/#+$/, ''))
+      comments.push(withoutHashes(body))
       continue
     }
     if (body === '}') {
@@ -88,7 +98,7 @@ export function readForge(text: string): Form {
       continue
     }
     if (/^~/.test(body)) continue
-    const match = /^(\s*)([BIDSCMZ]):(?:"([^"]*)"|([^=<"]+?))(=|\s*<\s*$)/.exec(line)
+    const match = /^(\s*)([BIDSCMZ]):(?:"([^"]*)"\s*|([^=<"]+))(=|<\s*$)/.exec(line)
     if (!match) throw new Unreadable()
     const [head, pad = '', kind, quoted, bare, sign] = match
     const base = { path: [...path, quoted ?? bare!.trim()], from: from + head.length, to, comments }

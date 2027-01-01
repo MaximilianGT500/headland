@@ -130,15 +130,16 @@ export const LOCALES: Record<Language, string> = {
   pt: 'pt-BR',
 }
 
-const LINK = /(https?:\/\/\S+)/
+const LINK = /(https?:\/\/[^\s[\]]+)/
 
 export const forDiscord = (text: string) =>
   text
     .replace(/§./g, '')
     .split(LINK)
-    .map((part, index) => (index % 2 === 1 ? part : part.replace(/([\\*_~`|])/g, '\\$1')))
+    .map((part, index) => (index % 2 === 1 ? part : part.replace(/([\\*_~`|])/g, '\\$1').replace(/\](?=\()/g, '\\]')))
     .join('')
-    .replace(/^(\s*)(-?#{1,3}\s|>|[-+]\s|\d+\.\s)/, '$1\\$2')
+    .replace(/^(\s*)(-?#{1,3}\s|>|[-+]\s)/, '$1\\$2')
+    .replace(/^(\s*\d+)(\.\s)/, '$1\\$2')
 
 export interface Said {
   content: string

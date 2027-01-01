@@ -47,6 +47,7 @@ type Definition = Record<string, unknown>
 
 const DEEPEST = 24
 const LAYERS = 8
+const MOST_ELEMENTS = 2000
 const DEGREE = Math.PI / 180
 const WHITE = 0xffffff
 
@@ -86,7 +87,7 @@ function modelOf(source: Source, id: string): Model | null {
       const name = typeof value === 'string' ? value : isObject(value) && typeof value.sprite === 'string' ? value.sprite : null
       if (name !== null) model.textures[key] ??= name
     }
-    model.elements ??= Array.isArray(raw.elements) ? raw.elements : null
+    model.elements ??= Array.isArray(raw.elements) ? raw.elements.slice(0, MOST_ELEMENTS) : null
     model.display ??= raw.display?.gui ?? null
     light ??= raw.gui_light ?? null
     next = raw.parent

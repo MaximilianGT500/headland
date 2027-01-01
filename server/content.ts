@@ -1,5 +1,3 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { SOFTWARE_INFO, type ContentKind } from '../shared/software.ts'
 import { inner, m } from '../shared/speech.ts'
@@ -8,17 +6,17 @@ import type { Backups } from './backups.ts'
 import type { Database } from './db.ts'
 import type { Swap } from './detective.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
+import { listIn, makeIn, removeIn, renameIn, statIn } from './fence.ts'
 import type { Files } from './files.ts'
 import { missingOf, readJar, type JarInfo } from './jars.ts'
 import type { JobControl, Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
 import type { FullRelease, Market, ProjectInfo } from './market.ts'
 import type { Pool } from './pool.ts'
-import { readProperties } from './properties.ts'
 import type { Servers, Unit } from './servers.ts'
 import { configsOf } from './tuning.ts'
 import { inParallel, type Web } from './web.ts'
-import type { Worlds } from './worlds.ts'
+import { activeWorld, type Worlds } from './worlds.ts'
 
 const OFF = '.disabled'
 const ASK_AGAIN = 10 * 60 * 1000
@@ -52,7 +50,7 @@ export function createContent(tools: {
   backups: Backups
   web: Web
 }) {
-  const { db, servers, files, worlds, market, pool, jobs, live, backups, web } = tools
+  const { db, servers, worlds, market, pool, jobs, live, backups, web } = tools
   const updates = new Map<string, { at: number; found: Map<string, FullRelease> }>()
   let sieve: ((server: string, swaps: Swap[], job: JobControl) => Promise<FullRelease[]>) | null = null
 
@@ -76,7 +74,7 @@ export function createContent(tools: {
 
   const scan = async (server: string) => {
     const { root, folder, kind } = placeOf(server)
-    const present = new Set(await readdir(join(root, folder)).catch(() => [] as string[]))
+    const present = new Set((await listIn(root, folder).catch(() => [])).map(({ name }) => name))
     const names = [...present].filter(
       (name) => /\.jar$/i.test(name) || (/\.jar\.disabled$/i.test(name) && !present.has(name.slice(0, -OFF.length))),
     )
@@ -88,7 +86,8 @@ export function createContent(tools: {
     const found: { path: string; name: string; size: number; stamp: string; known: Known }[] = []
     await inParallel(names, 8, async (name) => {
       const path = `${folder}/${name.replace(/\.disabled$/, '')}`
-      const info = await stat(join(root, folder, name)).catch(() => null)
+      const file = join(folder, name)
+      const info = await statIn(root, file).catch(() => null)
       if (!info?.isFile()) return
       const stamp = `${info.size}:${Math.round(info.mtimeMs)}`
       const row = rows.get(path)
@@ -96,8 +95,9 @@ export function createContent(tools: {
         found.push({ path, name, size: info.size, stamp, known: JSON.parse(row.record) as Known })
         return
       }
-      const file = join(root, folder, name)
-      const [jar, sha1] = await Promise.all([readJar(file, kind), pool.run('hashFile', file, 'sha1')])
+      const sha1 = await pool.run('hashFile', file, 'sha1', root).catch(() => null)
+      if (!sha1) return
+      const jar = await readJar(root, file, kind)
       const known: Known = {
         jar,
         sha1,
@@ -140,11 +140,10 @@ export function createContent(tools: {
       const prints = new Map<number, FullRelease>()
       const printOf = new Map<string, number>()
       if (rest.length > 0 && market.hasCurse()) {
-        await inParallel(
-          rest,
-          pool.width,
-          async (file) => void printOf.set(file.path, await pool.run('fingerprint', join(root, folder, file.name))),
-        )
+        await inParallel(rest, pool.width, async (file) => {
+          const print = await pool.run('fingerprint', root, join(folder, file.name)).catch(() => null)
+          if (print !== null) printOf.set(file.path, print)
+        })
         for (const [print, release] of await market.byPrints([...printOf.values()]).catch(() => new Map<number, FullRelease>()))
           prints.set(print, release)
       }
@@ -263,13 +262,14 @@ export function createContent(tools: {
     return { releases: [...chosen.values()], unsolved }
   }
 
-  const learn = async (server: string, path: string, target: string, release: FullRelease, project: ProjectInfo | undefined) => {
-    const { kind } = placeOf(server)
+  const learn = async (server: string, path: string, file: string, release: FullRelease, project: ProjectInfo | undefined) => {
+    const { root, kind } = placeOf(server)
     const [info, jar, sha1] = await Promise.all([
-      stat(target),
-      readJar(target, kind),
-      release.file.sha1 ?? pool.run('hashFile', target, 'sha1'),
+      statIn(root, file),
+      readJar(root, file, kind),
+      release.file.sha1 ?? pool.run('hashFile', file, 'sha1', root),
     ])
+    if (!info) throw missing(m`Diese Datei`)
     remember(server, path, `${info.size}:${Math.round(info.mtimeMs)}`, {
       jar,
       sha1,
@@ -287,7 +287,7 @@ export function createContent(tools: {
 
   const put = async (server: string, releases: FullRelease[], job: JobControl) => {
     const { root, folder } = placeOf(server)
-    await mkdir(join(root, folder), { recursive: true })
+    await makeIn(root, folder)
     const before = await scan(server)
     await identify(server, before)
     const projects = await titlesOf(releases)
@@ -302,18 +302,18 @@ export function createContent(tools: {
     await inParallel(releases, 6, async (release) => {
       const old = before.find(({ known }) => known.source === release.source && known.project === release.project)
       const off = old?.name.endsWith(OFF) ?? false
-      const target = join(root, folder, nameFor(release) + (off ? OFF : ''))
+      const file = join(folder, nameFor(release) + (off ? OFF : ''))
       await web.download(
         release.file,
-        target,
+        join(root, file),
         (count) => {
           done += count
           job.step(release.name, total > 0 ? done / total : null)
         },
         job.signal,
       )
-      if (old && join(root, folder, old.name) !== target) await rm(join(root, folder, old.name), { force: true })
-      await learn(server, `${folder}/${nameFor(release)}`, target, release, projects.get(`${release.source}:${release.project}`))
+      if (old && join(folder, old.name) !== file) await removeIn(root, join(folder, old.name))
+      await learn(server, `${folder}/${nameFor(release)}`, file, release, projects.get(`${release.source}:${release.project}`))
     })
     updates.delete(server)
     changed(server)
@@ -322,9 +322,16 @@ export function createContent(tools: {
   const located = async (server: string, path: string) => {
     const { root, folder } = placeOf(server)
     const name = basename(path).replace(/\.disabled$/, '')
-    const on = join(root, folder, name)
-    if (existsSync(on)) return { on, off: on + OFF, enabled: true }
-    if (existsSync(on + OFF)) return { on, off: on + OFF, enabled: false }
+    const on = join(folder, name)
+    const isThere = (file: string) =>
+      statIn(root, file).then(
+        (info) => info?.isFile() ?? false,
+        () => false,
+      )
+    if (/\.jar$/i.test(name)) {
+      if (await isThere(on)) return { root, on, off: on + OFF, enabled: true }
+      if (await isThere(on + OFF)) return { root, on, off: on + OFF, enabled: false }
+    }
     throw missing(m`Diese Datei`)
   }
 
@@ -480,7 +487,7 @@ export function createContent(tools: {
     async toggle(server: string, paths: string[], on: boolean) {
       for (const path of paths) {
         const place = await located(server, path)
-        if (place.enabled !== on) await rename(on ? place.off : place.on, on ? place.on : place.off)
+        if (place.enabled !== on) await renameIn(place.root, on ? place.off : place.on, on ? place.on : place.off)
       }
       changed(server)
     },
@@ -488,7 +495,7 @@ export function createContent(tools: {
     async remove(server: string, paths: string[]) {
       for (const path of paths) {
         const place = await located(server, path)
-        await rm(place.enabled ? place.on : place.off, { force: true })
+        await removeIn(place.root, place.enabled ? place.on : place.off)
       }
       changed(server)
     },
@@ -501,11 +508,16 @@ export function createContent(tools: {
           : await market.releases(source, project, { software: null, version: unit.stored.version })
         const chosen = list.find((entry) => source === 'curseforge' || entry.loaders.includes('datapack') || release) ?? null
         if (!chosen) throw new Refusal(404, m`Davon gibt es kein Datenpaket für diese Version`)
-        const world = (await readProperties(servers.folderOf(server)))['level-name'] || 'world'
+        const root = servers.folderOf(server)
+        const world = await activeWorld(root)
         const info = (await titlesOf([chosen])).get(`${chosen.source}:${chosen.project}`)
         const name = info ? `${info.slug}.zip` : chosen.file.name
-        const target = await files.place(server, join(world, 'datapacks', name.replace(/[/\\\0]/g, '_')))
-        await web.download(chosen.file, target, () => job.step(chosen.name), job.signal)
+        await web.download(
+          chosen.file,
+          join(root, world, 'datapacks', name.replace(/[/\\\0]/g, '_')),
+          () => job.step(chosen.name),
+          job.signal,
+        )
         if (unit.state === 'running') servers.send(server, 'reload')
         live.changed(`servers/${server}/worlds`)
       })
@@ -528,7 +540,7 @@ export function createContent(tools: {
           if (!file) throw new Refusal(404, m`Für ${inner(SOFTWARE_INFO[software].title)} gibt es gerade keine Datei von ${project}`)
           await web.download(
             { url: `${GEYSER}/${project}/versions/latest/builds/latest/downloads/${platform}`, sha256: file.sha256 },
-            join(root, folder, file.name),
+            join(root, folder, file.name.replace(/[/\\\0]/g, '_')),
             () => undefined,
             job.signal,
           )

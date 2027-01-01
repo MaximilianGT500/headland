@@ -14,11 +14,14 @@ import type { Stage } from './stage.ts'
 
 const WARNINGS = [1800, 900, 600, 300, 180, 120, 60, 30, 10, 5, 3, 2, 1]
 const SLOW_TICK = 50
+const MINUTE = 60_000
+const MOST_AT_ONCE = 20
+const LIGHT = new Set<Step['kind']>(['command', 'say', 'announce', 'notify', 'wait'])
 
 interface Loaded extends Task {
   server: string
   firedFor: number | null
-  running: boolean
+  running: Set<string>
 }
 
 export type Tasks = ReturnType<typeof createTasks>
@@ -45,6 +48,7 @@ export function createTasks(tools: {
   const { db, servers, backups, notify, live, content, stage } = tools
   const tasks = new Map<string, Loaded>()
   const laggy = new Map<string, number>()
+  let closed = false
 
   const plan = (task: Loaded, from = Date.now()) => {
     const { trigger } = task
@@ -53,7 +57,12 @@ export function createTasks(tools: {
         ? null
         : trigger.kind === 'cron'
           ? nextRun(parseCron(trigger.cron), from)
-          : Math.max(from, task.ranAt ?? from) + trigger.minutes * 60_000
+          : from + trigger.minutes * MINUTE
+  }
+  const resume = (task: Loaded, now = Date.now()) => {
+    plan(task, now)
+    if (task.nextAt === null || task.trigger.kind !== 'every' || task.ranAt === null) return
+    task.nextAt = Math.min(task.nextAt, Math.max(now + MINUTE, task.ranAt + task.trigger.minutes * MINUTE))
   }
   const show = ({ server: _server, firedFor: _firedFor, running: _running, ...task }: Loaded): Task => task
   const changed = (server: string) => live.changed(`servers/${server}/tasks`)
@@ -75,9 +84,9 @@ export function createTasks(tools: {
       result: unpackText(row.result),
       nextAt: null,
       firedFor: null,
-      running: false,
+      running: new Set(),
     }
-    plan(task)
+    resume(task)
     tasks.set(task.id, task)
   }
   db.all<Row>('SELECT * FROM tasks').forEach(take)
@@ -117,35 +126,47 @@ export function createTasks(tools: {
       case 'stop':
         if (unit.state !== 'running') return
         await countdown(unit, step.warn, m`Der Server stoppt`)
+        if (unit.state !== 'running') return
         await servers.power(id, 'stop')
         await servers.settled(id, 180_000)
         return
       case 'restart':
         if (unit.state !== 'running') return
         await countdown(unit, step.warn, m`Neustart`)
+        if (unit.state !== 'running') return
         await servers.power(id, 'restart')
         for (let waited = 0; waited < 600 && onItsWay(unit); waited++) await pause(1)
     }
   }
 
   const run = async (task: Loaded, player = '') => {
-    if (task.running) return
+    const { running } = task
+    if (running.has(player) || running.size >= MOST_AT_ONCE) return
+    if (running.size > 0 && !(player && task.steps.every(({ kind }) => LIGHT.has(kind)))) return
     const unit = servers.units.get(task.server)
     if (!unit) return
-    task.running = true
-    const fill = (text: string) =>
-      text.replaceAll('{player}', player).replaceAll('{players}', String(unit.online.size)).replaceAll('{server}', unit.stored.name)
+    running.add(player)
+    const known: Record<string, () => string> = {
+      '{player}': () => player,
+      '{players}': () => String(unit.online.size),
+      '{server}': () => unit.stored.name,
+    }
+    const fill = (text: string) => text.replace(/\{(?:players?|server)\}/g, (found) => known[found]!())
+    const gone = () => closed || tasks.get(task.id) !== task
     const before = task.result
     try {
-      for (const step of task.steps) await act(unit, step, fill)
+      for (const step of task.steps) {
+        if (gone()) return
+        await act(unit, step, fill)
+      }
       task.result = null
     } catch (error) {
       task.result = textOf(error)
       if (packText(task.result) !== packText(before)) notify.task(unit, m`Aufgabe „${task.name}“ ist gescheitert`, task.result)
     } finally {
-      task.running = false
+      running.delete(player)
       task.ranAt = Date.now()
-      if (tasks.has(task.id)) {
+      if (!gone()) {
         db.run('UPDATE tasks SET ran_at = ?, result = ? WHERE id = ?', task.ranAt, packText(task.result), task.id)
         if (task.trigger.kind === 'every') plan(task)
         changed(task.server)
@@ -183,7 +204,7 @@ export function createTasks(tools: {
       if (task.trigger.kind !== 'event' || (task.trigger.event !== 'empty' && task.trigger.event !== 'lag')) continue
       const unit = servers.units.get(task.server)
       const since = task.trigger.event === 'empty' ? (unit?.state === 'running' ? unit.emptySince : null) : (laggy.get(task.server) ?? null)
-      if (since !== null && task.firedFor !== since && now - since >= task.trigger.minutes * 60_000) {
+      if (since !== null && task.firedFor !== since && now - since >= task.trigger.minutes * MINUTE) {
         task.firedFor = since
         void run(task)
       }
@@ -207,7 +228,16 @@ export function createTasks(tools: {
         .sort((a, b) => a.name.localeCompare(b.name, 'de')),
     add(server: string, input: TaskInput): Task {
       servers.need(server)
-      const task: Loaded = { ...input, id: randomUUID(), server, ranAt: null, result: null, nextAt: null, firedFor: null, running: false }
+      const task: Loaded = {
+        ...input,
+        id: randomUUID(),
+        server,
+        ranAt: null,
+        result: null,
+        nextAt: null,
+        firedFor: null,
+        running: new Set(),
+      }
       plan(task)
       db.run('INSERT INTO tasks (id, server_id, record) VALUES (?, ?, ?)', task.id, server, JSON.stringify(input))
       tasks.set(task.id, task)
@@ -239,6 +269,9 @@ export function createTasks(tools: {
     forget(server: string) {
       for (const [id, task] of tasks) if (task.server === server) tasks.delete(id)
     },
-    close: () => clearInterval(timer),
+    close() {
+      closed = true
+      clearInterval(timer)
+    },
   }
 }

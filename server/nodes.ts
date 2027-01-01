@@ -5,8 +5,12 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { WebSocketLike } from '@hono/node-server'
 import { WebSocket, type RawData } from 'ws'
+import { z } from 'zod'
 import { m, type Text } from '../shared/speech.ts'
+import { SOFTWARE } from '../shared/software.ts'
 import {
+  NOTIFY_EVENT,
+  SERVER_STATE,
   STOPPED,
   type ErrorBody,
   type Host,
@@ -14,7 +18,9 @@ import {
   type NodeHello,
   type NodeInfo,
   type NodeOrders,
+  type NotifyEvent,
   type Server,
+  type ServerState,
 } from '../shared/types.ts'
 import type { Access } from '../shared/rights.ts'
 import type { Who } from './auth.ts'
@@ -24,7 +30,8 @@ import { missing, Refusal, textOf } from './errors.ts'
 import type { Live } from './live.ts'
 import { sameTicket, ticketOf } from './parcel.ts'
 import type { Told } from './push.ts'
-import { clientWire, newSecret, SYSTEM, WHO, wrap } from './wire.ts'
+import { spoken } from './runtime.ts'
+import { clientWire, newSecret, NOTES, SYSTEM, WHO, wrap } from './wire.ts'
 
 const FIRST_DELAY = 1000
 const LAST_DELAY = 15_000
@@ -34,6 +41,95 @@ const FRESH = 1500
 const PATIENCE = 4000
 const FULL = 4 * 1024 * 1024
 const KEEP_JOBS = 60
+const LONGEST_HEAD = 256 * 1024
+const LONGEST_ANSWER = 64 * 1024 * 1024
+const MOST_NOTES = 50
+const HARMLESS = /^(?:application\/(?:json|octet-stream)|image\/(?:png|jpeg|gif|webp)|text\/(?:plain|calendar))(?:\s*;|$)/i
+const ABOUT_ITSELF = new Set<NotifyEvent>(['resources', 'update', 'backup'])
+
+const ID = /^[a-z0-9]{8}$/
+const words = z.string().max(4000)
+const number = z.number()
+const maybe = number.nullable().catch(null)
+const choice = <T extends string>(names: readonly T[]) => z.custom<T>((value) => names.includes(value as T))
+const serverShape = z.looseObject({
+  id: z.string().regex(ID),
+  name: words,
+  software: z.enum(SOFTWARE),
+  version: words,
+  loader: words.nullable().catch(null),
+  state: choice(Object.keys(SERVER_STATE) as ServerState[]),
+  port: number.int().min(1).max(65535),
+  memory: number.min(0),
+  group: words.nullable().catch(null),
+  held: z.enum(['locked', 'paused']).nullable().catch(null),
+  online: z.array(words).max(10_000),
+  slots: number.catch(0),
+  cpu: maybe,
+  used: maybe,
+  tick: maybe,
+  startedAt: maybe,
+  proxy: words.nullable().catch(null),
+  pack: words.nullable().catch(null),
+  task: spoken.nullable().catch(null),
+  listed: z.enum(['no', 'count', 'names']).catch('no'),
+  page: words.nullable().catch(null),
+})
+const hostShape = z.looseObject({
+  cpus: number,
+  cpu: maybe,
+  uptime: number,
+  system: words,
+  memory: number,
+  used: number,
+  reserved: number,
+  disk: number,
+  diskUsed: number,
+  docker: words.nullable().catch(null),
+  problem: spoken.nullable().catch(null),
+  address: words.nullable().catch(null),
+})
+const helloShape = z.object({
+  version: z.string().max(40),
+  host: hostShape,
+  hooks: z.record(z.string(), spoken.nullable()).catch({}),
+})
+const jobShape = z.looseObject({
+  id: z.string().min(1).max(60),
+  server: z.string().regex(ID).nullable(),
+  title: spoken,
+  state: z.enum(['running', 'done', 'failed']),
+  quiet: z.boolean().catch(false),
+  step: spoken,
+  progress: maybe,
+  startedAt: number,
+  endedAt: maybe,
+  error: spoken.nullable().catch(null),
+})
+const toldShape = z.object({
+  event: choice(Object.keys(NOTIFY_EVENT) as NotifyEvent[]),
+  server: z.object({ id: z.string().regex(ID), name: words }).nullable(),
+  title: words,
+  text: words,
+  player: words.nullish(),
+  face: words.nullish(),
+  ref: words.nullish(),
+})
+const noteShape = z.object({ action: spoken, detail: spoken, server: z.string().regex(ID).nullable() })
+const refusalShape = z.object({
+  text: spoken.optional().catch(undefined),
+  fields: z.record(z.string(), spoken).optional().catch(undefined),
+})
+const frameShape = z.looseObject({ ch: z.string(), d: z.array(z.unknown()).optional(), first: z.unknown().optional() })
+
+const parsed = <T>(shape: z.ZodType<T>, text: string): T | null => {
+  try {
+    return shape.safeParse(JSON.parse(text)).data ?? null
+  } catch {
+    return null
+  }
+}
+const sound = <T>(shape: z.ZodType<T>, list: readonly unknown[]): T[] => list.flatMap((item) => shape.safeParse(item).data ?? [])
 
 interface Row {
   id: string
@@ -108,7 +204,17 @@ function explain(error: unknown): Text {
   return textOf(error)
 }
 
-export function createNodes({ db, live, orders }: { db: Database; live: Live; orders: () => Omit<NodeOrders, 'name' | 'address'> }) {
+export function createNodes({
+  db,
+  live,
+  orders,
+  taken,
+}: {
+  db: Database
+  live: Live
+  orders: () => Omit<NodeOrders, 'name' | 'address'>
+  taken: (server: string) => boolean
+}) {
   const links = new Map<string, Link>()
   const risen = new Set<(id: string) => void>()
   const hearers = new Set<(told: Told) => void>()
@@ -142,9 +248,20 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     if (!link) throw missing(m`Diesen Node`)
     return link
   }
-  const holder = (server: string) => [...links.values()].find(({ servers }) => servers.has(server)) ?? null
+  const keeperOf = (server: string) => [...links.values()].find(({ servers }) => servers.has(server)) ?? null
+  const holder = (server: string) => (taken(server) ? null : keeperOf(server))
+  const mayClaim = (link: Link, server: string) => !taken(server) && (keeperOf(server) ?? link) === link
   const away = ({ row }: Link) => new Refusal(503, m`${row.name} ist gerade nicht erreichbar`)
 
+  const receive = (link: Link, answer: IncomingMessage) => {
+    const { headers } = answer
+    const notes = headers[NOTES]
+    if (headers['content-type'] && !HARMLESS.test(headers['content-type'])) headers['content-type'] = 'application/octet-stream'
+    if (notes === undefined) return answer
+    const list = parsed(z.array(z.unknown()).max(MOST_NOTES), Buffer.from(String(notes), 'base64url').toString('utf8')) ?? []
+    headers[NOTES] = wrap(sound(noteShape, list).filter(({ server }) => server === null || mayClaim(link, server)))
+    return answer
+  }
   const call = (link: Link, method: string, path: string, { who = SYSTEM, body, headers, signal }: Call = {}) =>
     new Promise<IncomingMessage>((done, fail) => {
       const asked = request(
@@ -154,10 +271,11 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
           agent: link.agent,
           method,
           path: `/api/${path}`,
+          maxHeaderSize: LONGEST_HEAD,
           headers: { ...headers, [WHO]: wrap(who), ...(typeof body === 'string' ? { 'content-type': 'application/json' } : {}) },
           ...(signal ? { signal } : {}),
         },
-        done,
+        (answer) => done(receive(link, answer)),
       )
       asked.on('error', () => fail(signal?.aborted ? signal.reason : away(link)))
       if (body && typeof body !== 'string') pipeline(body, asked).catch(() => asked.destroy())
@@ -167,12 +285,16 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
   const bytes = async (link: Link, method: string, path: string, sent: Call = {}): Promise<Buffer> => {
     const answer = await call(link, method, path, sent)
     const parts: Buffer[] = []
-    for await (const part of answer) parts.push(part as Buffer)
+    let size = 0
+    for await (const part of answer) {
+      size += (part as Buffer).length
+      if (size > LONGEST_ANSWER) throw new Refusal(413, m`Das ist zu viel auf einmal`)
+      parts.push(part as Buffer)
+    }
     const all = Buffer.concat(parts)
     const status = answer.statusCode ?? 502
     if (status < 400) return all
-    const text = all.toString('utf8')
-    const { text: reason, fields } = (text.startsWith('{') ? JSON.parse(text) : {}) as Partial<ErrorBody>
+    const { text: reason, fields } = (parsed(refusalShape, all.toString('utf8')) ?? {}) as Partial<ErrorBody>
     throw new Refusal(status as Refusal['status'], reason ?? m`${link.row.name} antwortet mit ${status}`, fields)
   }
   const json = async <T>(
@@ -209,8 +331,9 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     }
   }
 
-  const keep = (link: Link, list: Server[]) => {
+  const keep = (link: Link, given: Server[]) => {
     const before = link.servers
+    const list = (Array.isArray(given) ? sound(serverShape, given) : []).filter(({ id }) => mayClaim(link, id)) as unknown as Server[]
     link.servers = new Map(list.map((server) => [server.id, server]))
     link.freshAt = Date.now()
     const { id } = link.row
@@ -249,16 +372,21 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
   }
 
   const take = (link: Link, data: RawData) => {
-    const { ch, d, first } = JSON.parse(String(data)) as { ch: string; d?: unknown[]; first?: unknown[] }
+    const frame = parsed(frameShape, String(data))
+    if (!frame) return
+    const { ch, d = [], first } = frame
     if (ch === 'jobs') {
-      for (const job of (first ?? d ?? []) as Job[]) tellJob(link, job)
+      for (const job of sound(jobShape, Array.isArray(first) ? first : d))
+        if (job.server === null || mayClaim(link, job.server)) tellJob(link, job as unknown as Job)
       return
     }
     if (ch === 'told') {
-      for (const told of (d ?? []) as Told[]) for (const listener of hearers) listener(told)
+      for (const told of sound(toldShape, d) as Told[])
+        if (told.server ? mayClaim(link, told.server.id) : ABOUT_ITSELF.has(told.event)) for (const listener of hearers) listener(told)
       return
     }
-    for (const area of (d ?? []) as string[]) {
+    for (const area of d) {
+      if (typeof area !== 'string' || area.length > 200) continue
       if (area === 'servers' || /^servers\/\w+$/.test(area)) link.freshAt = 0
       live.changed(area)
     }
@@ -292,11 +420,18 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     else clearTimeout(timer)
   }
 
-  const greet = async (link: Link) => {
-    const { version, host, hooks } = await json<NodeHello>(link, 'GET', 'node')
-    Object.assign(link, { version, host, hooks })
+  const meet = async (link: Link, signal?: AbortSignal) => {
+    const { data } = helloShape.safeParse(await json<NodeHello>(link, 'GET', 'node', undefined, signal ? { signal } : {}))
+    if (!data) throw new Refusal(502, m`Dort läuft kein Node von Headland`)
+    Object.assign(link, data)
+  }
+
+  const greet = async (link: Link, socket: WebSocket) => {
+    await meet(link)
+    if (link.closed) return
     await push(link)
     await refresh(link)
+    if (link.closed || link.socket !== socket) return
     link.up = true
     link.problem = null
     link.delay = FIRST_DELAY
@@ -309,6 +444,10 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     if (link.closed) return
     link.timer = null
     const { row } = link
+    if (!URL.canParse(`wss://${hostOf(row)}:${row.port}`)) {
+      link.problem = m`Diese Adresse gibt es nicht`
+      return live.changed('nodes')
+    }
     const socket = new WebSocket(`wss://${hostOf(row)}:${row.port}/api/live`, {
       ...clientWire(row.secret),
       headers: { [WHO]: wrap(SYSTEM) },
@@ -327,7 +466,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
     socket.on('error', (error) => (link.problem = explain(error)))
     socket.on('open', () => {
       for (const channel of ['jobs', 'changed', 'told']) socket.send(JSON.stringify({ sub: channel }))
-      greet(link).catch((error: unknown) => {
+      greet(link, socket).catch((error: unknown) => {
         link.problem = textOf(error)
         socket.terminate()
       })
@@ -349,12 +488,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
   }
 
   const watcher = setInterval(() => {
-    for (const link of links.values())
-      if (link.up)
-        json<NodeHello>(link, 'GET', 'node', undefined, { signal: AbortSignal.timeout(PATIENCE) }).then(
-          ({ version, host, hooks }) => Object.assign(link, { version, host, hooks }),
-          () => undefined,
-        )
+    for (const link of links.values()) if (link.up) meet(link, AbortSignal.timeout(PATIENCE)).catch(() => undefined)
   }, 30_000)
   watcher.unref()
 
@@ -495,7 +629,7 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
       live.changed('servers', `servers/${server.id}`)
     },
     release(server: string) {
-      const link = holder(server)
+      const link = keeperOf(server)
       if (link)
         keep(
           link,
@@ -528,7 +662,8 @@ export function createNodes({ db, live, orders }: { db: Database; live: Live; or
           for (const channel of line.channels) socket.send(JSON.stringify({ sub: channel }))
         })
         socket.on('message', (data) => {
-          if (browser.readyState !== 1) return
+          const channel = /^\{"ch":"([\w:]{1,80})"/.exec(String(data).slice(0, 100))?.[1]
+          if (browser.readyState !== 1 || !channel || !line.channels.has(channel)) return
           if ((browser.bufferedAmount ?? 0) > FULL) return browser.close(1013, 'zu langsam')
           browser.send(String(data))
         })

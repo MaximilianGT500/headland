@@ -1,8 +1,9 @@
-import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { m, type Text } from '../shared/speech.ts'
 import type { Review, Rhythm } from '../shared/types.ts'
 import type { Database } from './db.ts'
+import { listIn, readIn } from './fence.ts'
+import { MOST_STATS, readStats } from './players.ts'
 import type { Servers } from './servers.ts'
 import { inParallel } from './web.ts'
 import type { Worlds } from './worlds.ts'
@@ -172,21 +173,21 @@ export function createReviews({ db, servers, worlds }: { db: Database; servers: 
     )
 
   const everOf = async (server: string): Promise<Review['ever']> => {
+    const root = servers.folderOf(server)
     const folder = await worlds.placesOf(server).then(
-      ({ stats }) => stats,
+      ({ stats }) => relative(root, stats),
       () => '',
     )
     const files = folder
-      ? (await readdir(folder).catch(() => [] as string[])).filter((file) => file.endsWith('.json')).slice(0, MOST_FILES)
+      ? (await listIn(root, folder).catch(() => []))
+          .map(({ name }) => name)
+          .filter((file) => file.endsWith('.json'))
+          .slice(0, MOST_FILES)
       : []
     const totals = EVER.map(() => 0)
     await inParallel(files, 16, async (file) => {
-      try {
-        const { stats } = JSON.parse(await readFile(join(folder, file), 'utf8')) as { stats: Counted }
-        EVER.forEach(({ count }, index) => (totals[index]! += count(stats)))
-      } catch {
-        return
-      }
+      const counted = readStats(await readIn(root, join(folder, file), MOST_STATS).catch(() => Buffer.alloc(0)))
+      if (counted) EVER.forEach(({ count }, index) => (totals[index]! += count(counted)))
     })
     return EVER.flatMap(({ label, show }, index) => (totals[index]! > 0 ? [{ label, value: show(totals[index]!) }] : []))
   }

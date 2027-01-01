@@ -177,6 +177,7 @@ const SHINING: [pattern: RegExp, strength: number][] = [
     15,
   ],
 ]
+const MOST_KNOWN = 20_000
 const strengths = new Map<string, number>()
 
 export function shineOf(name: string): number {
@@ -184,6 +185,7 @@ export function shineOf(name: string): number {
   if (strength === undefined) {
     const block = name.slice(name.indexOf(':') + 1)
     strength = SHINING.find(([pattern]) => pattern.test(block))?.[1] ?? 0
+    if (strengths.size >= MOST_KNOWN) strengths.clear()
     strengths.set(name, strength)
   }
   return strength
@@ -195,13 +197,14 @@ export function colorOf(name: string): Rgb {
   const found = known.get(name)
   if (found !== undefined) return found
   const color = pick(name.slice(name.indexOf(':') + 1))
+  if (known.size >= MOST_KNOWN) known.clear()
   known.set(name, color)
   return color
 }
 
 function pick(block: string): Rgb {
   if (INVISIBLE.test(block)) return -1
-  if (FLOWERS[block]) return FLOWERS[block]
+  if (Object.hasOwn(FLOWERS, block)) return FLOWERS[block]!
   if (/_leaves$/.test(block)) {
     const kind = Object.keys(LEAVES).find((wood) => block.replace(/^flowering_/, '').startsWith(wood))
     return kind ? LEAVES[kind]! : 0x4a7a2a

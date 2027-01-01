@@ -1,16 +1,20 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
 import type { FarMember, Network } from '../shared/types.ts'
 import { Refusal } from './errors.ts'
+import { readTextIn, statIn, writeIn } from './fence.ts'
 import type { Live } from './live.ts'
 import { writeProperties } from './properties.ts'
 import { containerOf, INNER_PORT } from './runtime.ts'
 import { isUp, type Servers, type Unit } from './servers.ts'
 import { inOwn } from './speech.ts'
+
+const CONFIG = 'velocity.toml'
+const SECRET = 'forwarding.secret'
+const PAPER = 'config/paper-global.yml'
+const LONGEST = 1024 * 1024
+const LONGEST_SECRET = 1000
 
 const firstConfig = () => `config-version = "2.8"
 bind = "0.0.0.0:${INNER_PORT}"
@@ -60,7 +64,7 @@ export function setTomlSection(text: string, section: string, body: string[]): s
 }
 
 export function setTomlValue(text: string, key: string, value: string): string {
-  const pattern = new RegExp(`^(\\s*${key}\\s*=).*$`, 'm')
+  const pattern = new RegExp(`^([ \\t]*${key}[ \\t]*=).*$`, 'm')
   return pattern.test(text) ? text.replace(pattern, (_all, head: string) => `${head} ${value}`) : `${key} = ${value}\n${text}`
 }
 
@@ -103,26 +107,23 @@ export function createNetworks({ servers, live }: { servers: Servers; live: Live
     if (!SOFTWARE_INFO[unit.stored.software].proxy) throw new Refusal(400, m`Das ist kein Proxy`)
     return unit
   }
-  const configOf = (id: string) => join(servers.folderOf(id), 'velocity.toml')
-  const readConfig = (id: string) => readFile(configOf(id), 'utf8').catch(() => firstConfig())
+  const readConfig = (id: string) => readTextIn(servers.folderOf(id), CONFIG, LONGEST).catch(() => firstConfig())
   const nearAt = ({ stored }: Unit) => `${containerOf(stored.id)}:${INNER_PORT}`
   const farAt = ({ address, port }: FarMember) => `${address.includes(':') ? `[${address}]` : address}:${port}`
   const behind = (id: string) => [...servers.units.values()].filter(({ stored }) => stored.proxy === id && !stored.open)
 
   const secretOf = async (id: string) => {
-    const file = join(servers.folderOf(id), 'forwarding.secret')
-    const known = (await readFile(file, 'utf8').catch(() => '')).trim()
+    const root = servers.folderOf(id)
+    const known = (await readTextIn(root, SECRET, LONGEST_SECRET).catch(() => '')).replace(/\p{Cc}/gu, '').trim()
     if (known) return known
     const secret = randomBytes(18).toString('base64url')
-    await writeFile(file, secret)
+    await writeIn(root, SECRET, secret)
     return secret
   }
 
-  const change = async (file: string, work: (text: string) => string) => {
-    await mkdir(dirname(file), { recursive: true })
-    const before = await readFile(file, 'utf8').catch(() => '')
-    await writeFile(file, work(before))
-  }
+  const has = async (root: string, path: string) => (await statIn(root, path).catch(() => null))?.isFile() ?? false
+  const change = async (root: string, path: string, work: (text: string) => string) =>
+    writeIn(root, path, work((await has(root, path)) ? await readTextIn(root, path, LONGEST) : ''))
 
   const hintFor = ({ stored }: Unit): string | null => {
     const { content } = SOFTWARE_INFO[stored.software]
@@ -139,9 +140,9 @@ export function createNetworks({ servers, live }: { servers: Servers; live: Live
     const root = servers.folderOf(stored.id)
     await writeProperties(root, { 'online-mode': 'false', 'network-compression-threshold': '-1' })
     if (SOFTWARE_INFO[stored.software].content !== 'plugin') return
-    const quoted = `'${secret}'`
+    const quoted = `'${secret.replaceAll("'", "''")}'`
     if (atLeast(stored.version, '1.19'))
-      await change(join(root, 'config', 'paper-global.yml'), (text) =>
+      await change(root, PAPER, (text) =>
         [
           ['enabled', 'true'],
           ['online-mode', 'true'],
@@ -149,7 +150,7 @@ export function createNetworks({ servers, live }: { servers: Servers; live: Live
         ].reduce((yaml, [key, value]) => setYaml(yaml, ['proxies', 'velocity', key!], value!), text),
       )
     else
-      await change(join(root, 'paper.yml'), (text) =>
+      await change(root, 'paper.yml', (text) =>
         [
           ['enabled', 'true'],
           ['online-mode', 'true'],
@@ -161,18 +162,22 @@ export function createNetworks({ servers, live }: { servers: Servers; live: Live
   const disconnect = async (unit: Unit) => {
     const root = servers.folderOf(unit.stored.id)
     await writeProperties(root, { 'online-mode': 'true', 'network-compression-threshold': '256' })
-    const file = join(root, 'config', 'paper-global.yml')
-    if (existsSync(file)) await change(file, (text) => setYaml(text, ['proxies', 'velocity', 'enabled'], 'false'))
+    if (await has(root, PAPER)) await change(root, PAPER, (text) => setYaml(text, ['proxies', 'velocity', 'enabled'], 'false'))
   }
 
-  const firstOf = (text: string) => /^\s*try\s*=\s*\[\s*"([^"]+)"/m.exec(text)?.[1] ?? null
+  const firstOf = (text: string) => /^[ \t]*try[ \t]*=\s*\[\s*"([^"]+)"/m.exec(text)?.[1] ?? null
   const namesIn = (text: string) =>
-    new Map([...text.matchAll(/^\s*"?([\w-]+)"?\s*=\s*"([^"]+:\d+)"\s*$/gm)].map(([, name, address]) => [address!, name!] as const))
+    new Map(
+      [...text.matchAll(/^[ \t]*"?([\w-]+)"?[ \t]*=[ \t]*"([^"\n]+:\d+)"[ \t\r]*$/gm)].map(
+        ([, name, address]) => [address!, name!] as const,
+      ),
+    )
 
   return {
     async prepare(id: string) {
       proxyOf(id)
-      if (!existsSync(configOf(id))) await writeFile(configOf(id), firstConfig())
+      const root = servers.folderOf(id)
+      if (!(await has(root, CONFIG))) await writeIn(root, CONFIG, firstConfig())
       await secretOf(id)
     },
 
@@ -219,6 +224,7 @@ export function createNetworks({ servers, live }: { servers: Servers; live: Live
 
     async write(id: string, members: string[], first: string | null, far: FarMember[] = []) {
       const proxy = proxyOf(id)
+      if (far.some(({ port }) => !Number.isInteger(port) || port < 1 || port > 65535)) throw new Refusal(400, m`Die Eingabe stimmt nicht`)
       const secret = await secretOf(id)
       const wanted = members.map((member) => servers.need(member))
       for (const unit of wanted) {
@@ -260,7 +266,7 @@ export function createNetworks({ servers, live }: { servers: Servers; live: Live
         `try = [${start ? `"${start}"` : ''}]`,
       ])
       config = setTomlSection(config, 'forced-hosts', [])
-      await writeFile(configOf(id), config)
+      await writeIn(servers.folderOf(id), CONFIG, config)
       proxy.stored.far = far
       servers.save(proxy)
       if (proxy.state === 'running') servers.send(id, 'velocity reload')

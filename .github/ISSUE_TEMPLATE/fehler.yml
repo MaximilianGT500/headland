@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version von Headland
       description: Zeigt `sudo headland status` oder `docker compose exec headland headland version`.
-      placeholder: 0.6.0
+      placeholder: 0.6.1
     validations:
       required: true
   - type: dropdown

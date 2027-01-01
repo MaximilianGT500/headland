@@ -435,7 +435,7 @@ function People() {
       </Loaded>
       <Invites roles={roles} />
       <Drawer open={open !== undefined} onClose={close} title={t`Person`}>
-        {open && <Person user={open} onGone={close} />}
+        {open && <Person key={open.id} user={open} onGone={close} />}
       </Drawer>
       <Dialog open={inviting} onClose={() => setInviting(false)} title={t`Einladen`} width="max-w-xl">
         {inviting && <InviteForm onDone={() => setInviting(false)} />}

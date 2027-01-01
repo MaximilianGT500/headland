@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { constants, readFileSync } from 'node:fs'
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants, existsSync } from 'node:fs'
+import { copyFile, mkdir, readlink, rm, symlink, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { NO_SCORES } from '../shared/gifts.ts'
@@ -30,6 +30,7 @@ import { diagnose } from './diagnose.ts'
 import { demux, DockerError, type Docker } from './docker.ts'
 import { KNOCK, openDoor, type DoorPlan } from './door.ts'
 import { missing, reasonOf, Refusal, textOf } from './errors.ts'
+import { listIn, openIn, readIn, readInSync, readTextIn, within, writeIn } from './fence.ts'
 import { emptyUuid, type History } from './history.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
@@ -37,14 +38,22 @@ import { readProperties, writeProperties } from './properties.ts'
 import { containerOf, heapFor, INNER_PORT, javaCommand, LABEL, type Runtime, type Start } from './runtime.ts'
 import type { Launch } from './software.ts'
 import { inOwn } from './speech.ts'
+import { inParallel } from './web.ts'
 
 export const DRAWN = 'karten-4'
 
 const LETTERS = 'abcdefghijkmnpqrstuvwxyz23456789'
 const HOUR = 60 * 60 * 1000
 const STOP_AFTER = 90 * 1000
+const BUSY_WAIT = 1000
 const CRASHES_PER_HOUR = 5
 const ROLL_EVERY = 5 * 60 * 1000
+const LONGEST_TEXT = 4 * 1024 * 1024
+const LARGEST_ICON = 1024 * 1024
+const SENT_ICON = 23_000
+const PNG = 0x89504e47
+const HELD = '/proc/self/fd'
+const HOLDS = process.platform === 'linux' && existsSync(HELD)
 
 export interface Stored {
   id: string
@@ -152,8 +161,38 @@ export const defaults = (name: string, port: number, memory: number): ServerSett
 
 const NO_DOOR = { close: () => Promise.resolve() }
 const GUEST_NAME = /^\w{1,16}$/
+const CALLER_NAME = /^[.*]?\w{1,16}$/
 
 export const isUp = (state: ServerState) => state === 'running' || state === 'starting' || state === 'stopping'
+
+const isPicture = (image: Buffer) => image.length > 8 && image.readUInt32BE(0) === PNG
+const slotsIn = (text: string | undefined, usual: number) => {
+  const count = text === undefined || text.trim() === '' ? NaN : Number(text)
+  return Number.isSafeInteger(count) ? count : usual
+}
+
+export async function copyFileIn(root: string, path: string, target: string) {
+  const handle = await openIn(root, path)
+  try {
+    const { atime, mtime } = await handle.stat()
+    await copyFile(HOLDS ? `${HELD}/${handle.fd}` : join(root, path), target, constants.COPYFILE_FICLONE)
+    await utimes(target, atime, mtime)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function copyTree(root: string, path: string, target: string, wanted: (path: string) => boolean): Promise<void> {
+  await mkdir(target, { recursive: true })
+  const insideOf = (name: string) => (path ? `${path}/${name}` : name)
+  const entries = (await listIn(root, path)).filter(({ name }) => wanted(insideOf(name)))
+  await inParallel(entries, 8, async (entry) => {
+    const [inside, place] = [insideOf(entry.name), join(target, entry.name)]
+    if (entry.isFile()) return copyFileIn(root, inside, place)
+    if (entry.isSymbolicLink()) await symlink(await within(root, inside, (link) => readlink(link), { link: true }), place)
+  })
+  for (const entry of entries) if (entry.isDirectory()) await copyTree(root, insideOf(entry.name), join(target, entry.name), wanted)
+}
 
 export function createServers(tools: {
   config: Config
@@ -381,8 +420,8 @@ export function createServers(tools: {
   const contentFiles = async (stored: Stored) => {
     const { folder } = SOFTWARE_INFO[stored.software]
     if (!folder) return []
-    const names = await readdir(join(folderOf(stored.id), folder)).catch(() => [] as string[])
-    return names.filter((name) => name.endsWith('.jar')).map((name) => `${folder}/${name}`)
+    const entries = await listIn(folderOf(stored.id), folder).catch(() => [])
+    return entries.filter(({ name }) => name.endsWith('.jar')).map(({ name }) => `${folder}/${name}`)
   }
 
   const finish = async (unit: Unit, code: number | null, outOfMemory: boolean) => {
@@ -435,9 +474,17 @@ export function createServers(tools: {
     const again = stored.settings.crash === 'always' ? CRASHES_PER_HOUR : stored.settings.crash === 'once' ? 1 : 0
     if (unit.crashes.length > again) return
     unit.console.note(m`In fünf Sekunden startet er neu.`)
-    unit.timer = setTimeout(() => {
-      if (unit.state === 'crashed') start(stored.id).catch((error: unknown) => refuse(unit, error))
-    }, 5000)
+    unit.timer = setTimeout(() => startWhenFree(unit, 'crashed'), 5000)
+  }
+
+  const startWhenFree = (unit: Unit, from: 'crashed' | 'sleeping') => {
+    const { id } = unit.stored
+    if (closing || units.get(id) !== unit || unit.state !== from) return
+    if (unit.timer) clearTimeout(unit.timer)
+    unit.timer = null
+    const busy = jobs.of(id)
+    if (busy && !busy.quiet) unit.timer = setTimeout(() => startWhenFree(unit, from), BUSY_WAIT)
+    else start(id).catch((error: unknown) => refuse(unit, error))
   }
 
   const refuse = (unit: Unit, error: unknown) => {
@@ -483,14 +530,14 @@ export function createServers(tools: {
     const folder = folderOf(stored.id)
     await mkdir(folder, { recursive: true })
     if (SOFTWARE_INFO[stored.software].proxy) {
-      const file = join(folder, 'velocity.toml')
-      const before = await readFile(file, 'utf8').catch(() => null)
-      if (before !== null) await writeFile(file, before.replace(/^\s*bind\s*=.*$/m, `bind = "0.0.0.0:${INNER_PORT}"`))
-      unit.slots = Number(/^\s*show-max-players\s*=\s*(\d+)/m.exec(before ?? '')?.[1] ?? 500)
+      const before = await readTextIn(folder, 'velocity.toml', LONGEST_TEXT).catch(() => null)
+      const after = before?.replace(/^[ \t]*bind[ \t]*=.*$/m, `bind = "0.0.0.0:${INNER_PORT}"`)
+      if (after !== undefined && after !== before) await writeIn(folder, 'velocity.toml', after)
+      unit.slots = slotsIn(/^[ \t]*show-max-players[ \t]*=[ \t]*(\d+)/m.exec(before ?? '')?.[1], 500)
       return
     }
     await writeProperties(folder, { 'server-port': String(INNER_PORT), 'server-ip': '', 'enable-jmx-monitoring': 'true' })
-    unit.slots = Number((await readProperties(folder))['max-players'] ?? 20)
+    unit.slots = slotsIn((await readProperties(folder))['max-players'], 20)
   }
 
   const portTaken = (port: number, protocol: 'tcp' | 'udp', except: string | null) =>
@@ -503,7 +550,7 @@ export function createServers(tools: {
 
   const freePort = () => {
     for (let port = config.firstPort; port <= config.lastPort; port++)
-      if (port !== config.port && !portTaken(port, 'tcp', null)) return port
+      if (port !== config.port && port !== config.sftpPort && !portTaken(port, 'tcp', null)) return port
     throw new Refusal(409, m`Zwischen ${String(config.firstPort)} und ${String(config.lastPort)} ist kein Port mehr frei`)
   }
 
@@ -515,11 +562,16 @@ export function createServers(tools: {
     }
   }
 
+  const checkStart = (unit: Unit) => {
+    if (units.get(unit.stored.id) !== unit) throw missing(m`Den Server`)
+    if (unit.stored.locked) throw new Refusal(409, m`Der Server ist gesperrt`)
+  }
+
   const start = async (id: string) => {
     const unit = need(id)
     const { stored } = unit
-    if (!stored.ready) throw new Refusal(409, m`Der Server ist noch nicht eingerichtet`)
-    if (stored.locked) throw new Refusal(409, m`Der Server ist gesperrt`)
+    if (!stored.ready || unit.state === 'installing') throw new Refusal(409, m`Der Server ist noch nicht eingerichtet`)
+    checkStart(unit)
     if (unit.state === 'moving') throw new Refusal(409, m`Der Server zieht gerade um`)
     if (isUp(unit.state)) throw new Refusal(409, unit.state === 'stopping' ? m`Der Server stoppt gerade noch` : m`Der Server läuft schon`)
     if (unit.timer) clearTimeout(unit.timer)
@@ -538,6 +590,7 @@ export function createServers(tools: {
       const image = runtime.imageFor(stored.settings.java ?? stored.java)
       if (!(await docker.image(image)))
         await jobs.start(id, m`Java laden`, (job) => runtime.ensureImage(image, job), true).done.finally(() => tell(unit))
+      checkStart(unit)
       await prepareFolder(unit)
       await docker.remove(containerOf(id))
       const container = await runtime.create({
@@ -548,6 +601,7 @@ export function createServers(tools: {
         cpus: stored.settings.cpus,
         cores: stored.settings.cores,
       })
+      checkStart(unit)
       unit.container = container
       stored.wanted = 'up'
       save(unit)
@@ -559,13 +613,15 @@ export function createServers(tools: {
       const message = textOf(error)
       unit.container = null
       await docker.remove(containerOf(id)).catch(() => undefined)
+      if (units.get(id) !== unit) throw error
+      const free = nextPort()
       const taken = /port is already allocated|address already in use|ports are not available/i.test(inOwn(message))
       unit.problem = taken
         ? {
             title: m`Port ${String(stored.settings.port)} ist schon belegt`,
             text: m`Ein anderes Programm auf dem Rechner benutzt ihn.`,
             line: inOwn(message),
-            fix: { kind: 'port', port: freePort(), label: m`Port ${String(freePort())} nehmen` },
+            fix: free === null ? null : { kind: 'port', port: free, label: m`Port ${String(free)} nehmen` },
             at: Date.now(),
           }
         : { title: m`Der Start ist gescheitert`, text: message, line: null, fix: null, at: Date.now() }
@@ -668,15 +724,16 @@ export function createServers(tools: {
     const whole: DoorPlan = {
       ...plan,
       port: stored.settings.port,
-      slots: Number((await readProperties(folder))['max-players'] ?? 20),
-      icon: await readFile(join(folder, 'server-icon.png'))
-        .then((image) => `data:image/png;base64,${image.toString('base64')}`)
-        .catch(() => null),
+      slots: slotsIn((await readProperties(folder))['max-players'], 20),
+      icon: await readIn(folder, 'server-icon.png', SENT_ICON).then(
+        (image) => (isPicture(image) ? `data:image/png;base64,${image.toString('base64')}` : null),
+        () => null,
+      ),
     }
     const wake = (name: string) => {
       if (unit.state !== 'sleeping') return
-      unit.console.note(name ? m`${name} hat den Server geweckt.` : m`Jemand hat den Server geweckt.`)
-      start(stored.id).catch((error: unknown) => refuse(unit, error))
+      unit.console.note(CALLER_NAME.test(name) ? m`${name} hat den Server geweckt.` : m`Jemand hat den Server geweckt.`)
+      startWhenFree(unit, 'sleeping')
     }
     const turnedAway = (name: string) => {
       if (unit.state === 'sleeping' && GUEST_NAME.test(name)) bus.emit('refused', unit, name, null)
@@ -699,8 +756,9 @@ export function createServers(tools: {
     const folder = folderOf(id)
     const names =
       (await readProperties(folder))['white-list'] === 'true'
-        ? await readFile(join(folder, 'whitelist.json'), 'utf8')
-            .then((text) => (JSON.parse(text) as { name: string }[]).map((entry) => entry.name))
+        ? await readTextIn(folder, 'whitelist.json', LONGEST_TEXT)
+            .then((text) => (JSON.parse(text) as ({ name?: unknown } | null)[]).map((entry) => entry?.name))
+            .then((list) => list.filter((entry) => typeof entry === 'string'))
             .catch(() => [])
         : null
     await answerFor(unit, 'sleeping', {
@@ -806,7 +864,7 @@ export function createServers(tools: {
       earlier.fill(log)
       if (ready) unit.state = 'running'
       for (const line of earlier.tail()) unit.console.recall(line.text)
-      unit.slots = Number((await readProperties(folderOf(stored.id)))['max-players'] ?? 20)
+      unit.slots = slotsIn((await readProperties(folderOf(stored.id)))['max-players'], 20)
       await attach(unit, info.Id)
       if (ready) void rollCall(unit).catch(() => undefined)
       return
@@ -932,20 +990,27 @@ export function createServers(tools: {
       const source = need(id).stored
       const unit = this.add({ name, software: source.software, version: source.version, memory: source.settings.memory, port: freePort() })
       const { stored } = unit
-      Object.assign(stored, { loader: source.loader, build: source.build, java: source.java, launch: source.launch, pack: source.pack })
-      stored.settings = { ...source.settings, name, port: stored.settings.port, extraPorts: [] }
+      const { loader, build, java, launch, pack, settings } = structuredClone(source)
+      Object.assign(stored, { loader, build, java, launch, pack })
+      stored.settings = { ...settings, name, port: stored.settings.port, extraPorts: [] }
       move(unit, 'installing')
       jobs.start(stored.id, m`Server kopieren`, async () => {
-        const from = folderOf(id)
-        await cp(from, folderOf(stored.id), {
-          recursive: true,
-          mode: constants.COPYFILE_FICLONE,
-          preserveTimestamps: true,
-          filter: (path) => withWorlds || !skip(path.slice(from.length + 1)),
-        })
-        stored.ready = true
-        save(unit)
-        move(unit, 'stopped')
+        const original = need(id)
+        const still = () => {
+          if (isUp(original.state)) throw new Refusal(409, m`Stopp den Server, bevor du ihn kopierst`)
+          return true
+        }
+        try {
+          await copyTree(folderOf(id), '', folderOf(stored.id), (path) => still() && (withWorlds || !skip(path)))
+          still()
+          stored.ready = true
+          save(unit)
+          move(unit, 'stopped')
+        } catch (error) {
+          unit.problem = { title: m`Die Einrichtung ist gescheitert`, text: textOf(error), line: null, fix: null, at: Date.now() }
+          move(unit, 'broken')
+          throw error
+        }
       })
       return unit
     },
@@ -969,6 +1034,7 @@ export function createServers(tools: {
       for (const folder of [
         folderOf(id),
         join(config.folders.run, id),
+        join(config.folders.run, `${id}-probe`),
         join(config.folders.backups, id),
         join(config.folders.cache, DRAWN, id),
       ])
@@ -978,7 +1044,8 @@ export function createServers(tools: {
 
     icon(id: string): Buffer | null {
       try {
-        return readFileSync(join(folderOf(need(id).stored.id), 'server-icon.png'))
+        const image = readInSync(folderOf(need(id).stored.id), 'server-icon.png', LARGEST_ICON)
+        return isPicture(image) ? image : null
       } catch {
         return null
       }

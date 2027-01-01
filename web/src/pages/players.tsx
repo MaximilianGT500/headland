@@ -121,16 +121,19 @@ function ReasonDialog({
   const [everywhere, setEverywhere] = useState(false)
   const several = useSeveral()
   const kick = wish?.action === 'kick'
-  const submit = (event: SubmitEvent) => {
-    event.preventDefault()
-    onDone(reason, everywhere && !kick, span && !kick ? Date.now() + Number(span) * HOURS : null)
+  const close = () => {
     setReason('')
     setSpan('')
     setEverywhere(false)
     onClose()
   }
+  const submit = (event: SubmitEvent) => {
+    event.preventDefault()
+    onDone(reason, everywhere && !kick, span && !kick ? Date.now() + Number(span) * HOURS : null)
+    close()
+  }
   return (
-    <Dialog open={wish !== null} onClose={onClose} title={kick ? t`${wish.name} rauswerfen` : t`${wish?.name ?? ''} sperren`}>
+    <Dialog open={wish !== null} onClose={close} title={kick ? t`${wish.name} rauswerfen` : t`${wish?.name ?? ''} sperren`}>
       <form onSubmit={submit} className="grid grid-cols-1 gap-5">
         <Field
           label={t`Grund`}

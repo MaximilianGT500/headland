@@ -5,6 +5,7 @@ const BROKEN = m`Der gepackte Inhalt ist beschädigt`
 const MAGIC = Buffer.from('LZ4Block')
 const HEAD = MAGIC.length + 13
 const RAW = 0x10
+const LARGEST = 32 * 1024 * 1024
 
 function block(data: Buffer, from: number, length: number, size: number): Buffer {
   const result = Buffer.allocUnsafe(size)
@@ -38,8 +39,9 @@ function block(data: Buffer, from: number, length: number, size: number): Buffer
   return result
 }
 
-export function unpackLz4(data: Buffer): Buffer {
+export function unpackLz4(data: Buffer, most = Infinity): Buffer {
   const parts: Buffer[] = []
+  let total = 0
   let at = 0
   while (at + HEAD <= data.length) {
     if (!data.subarray(at, at + MAGIC.length).equals(MAGIC)) throw new Spoken(BROKEN)
@@ -48,6 +50,8 @@ export function unpackLz4(data: Buffer): Buffer {
     const size = data.readUInt32LE(at + 13)
     at += HEAD
     if (size === 0) break
+    total += size
+    if (size > LARGEST || total > most || at + packed > data.length || (method === RAW && packed !== size)) throw new Spoken(BROKEN)
     parts.push(method === RAW ? data.subarray(at, at + packed) : block(data, at, packed, size))
     at += packed
   }

@@ -1,4 +1,5 @@
 import {
+  deeper,
   fieldOf,
   type Field,
   type Form,
@@ -63,11 +64,7 @@ export function readBraces(text: string, loose: boolean): Form {
         fresh = true
         at++
       } else if (at < text.length && isComment(at)) {
-        comments.push(
-          ...comment()
-            .split('\n')
-            .map((line) => line.replace(/^\s*\*+\s?/, '')),
-        )
+        for (const line of comment().split('\n')) comments.push(line.replace(/^\s*\*+\s?/, ''))
         fresh = false
       } else return
     }
@@ -240,7 +237,7 @@ export function readBraces(text: string, loose: boolean): Form {
         comments = []
         continue
       }
-      const whole = [...path, ...keyAt()]
+      const whole = deeper([...path, ...keyAt()])
       blanks()
       if (loose && text.startsWith('+=', at)) throw new Unreadable()
       if (text[at] === ':' || (loose && text[at] === '=')) {

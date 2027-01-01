@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { forDiscord } from '../shared/discord.ts'
 import { m, type Text } from '../shared/speech.ts'
 import type { Hook, NotifyEvent } from '../shared/types.ts'
 import { Refusal, Spoken } from './errors.ts'
@@ -49,6 +50,7 @@ const COLORS: Record<NotifyEvent, number> = {
   weekly: 0xd6d6d6,
 }
 const TRIES = 3
+const MOST_EMBEDDED = 5400
 
 export const TOGETHER: Record<Hook['kind'], number> = { discord: 10, telegram: 10, slack: 10, ntfy: 10, json: 1 }
 
@@ -65,8 +67,10 @@ const PACKERS: Record<Hook['kind'], (to: Target, messages: Message[]) => Parcel>
       username: 'Headland',
       allowed_mentions: { parse: [] },
       embeds: messages.map((message) => ({
-        title: clip(clean(message.title), 256),
-        ...(message.text ? { description: clip(clean(message.text), 2000) } : {}),
+        title: clip(forDiscord(clean(message.title)), 256),
+        ...(message.text
+          ? { description: clip(forDiscord(clean(message.text)), Math.min(2000, Math.floor(MOST_EMBEDDED / messages.length) - 256)) }
+          : {}),
         color: COLORS[message.event],
         timestamp: new Date().toISOString(),
         ...(message.server ? { footer: { text: clip(message.server.name, 200) } } : {}),
@@ -90,7 +94,7 @@ const PACKERS: Record<Hook['kind'], (to: Target, messages: Message[]) => Parcel>
   slack: ({ target }, messages) => ({
     url: target,
     body: JSON.stringify({
-      text: clip(headOf(messages[0]!), 300),
+      text: clip(escapeHtml(headOf(messages[0]!)), 300),
       blocks: messages.map((message) => ({ type: 'section', text: { type: 'plain_text', text: clip(plain(message), 2900) } })),
     }),
   }),
@@ -160,6 +164,7 @@ export async function deliver(to: Target, messages: Message[]): Promise<void> {
       await new Promise((done) => setTimeout(done, wait))
       continue
     }
+    await response.body?.cancel()
     if (!response.ok) throw new Spoken(m`Der Empfänger antwortet mit ${response.status}`)
     return
   }

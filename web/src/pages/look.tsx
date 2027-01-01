@@ -31,6 +31,7 @@ import { Only } from '../app/session.tsx'
 import { paletteIn, ThemeCards, ThemeSample } from '../app/theme.tsx'
 import { ACCENTS } from '../charts/tones.ts'
 import { fieldsOf, send, upload, useApi, useSend } from '../lib/api.ts'
+import { leftOf } from '../lib/drafts.ts'
 import { brandFile } from '../lib/brand.ts'
 import { percent } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
@@ -699,7 +700,8 @@ function LookForm({ look }: { look: Look }) {
         onSave={() =>
           save.mutate(undefined, {
             onSuccess: () => {
-              reset()
+              setDraft((now) => leftOf(now, draft))
+              setCss((now) => (now === css ? null : now))
               notify(t`Aussehen gespeichert`, t`Wer angemeldet ist, sieht es sofort.`)
               if (styled) setTimeout(() => location.reload(), 600)
             },

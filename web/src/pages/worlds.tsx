@@ -1,5 +1,5 @@
 import { Download, MoreHorizontal, Plus, Upload } from 'lucide-react'
-import { useState, type SubmitEvent } from 'react'
+import { useRef, useState, type SubmitEvent } from 'react'
 import type { GameRule, GameRules, Hit, Job, NewWorld, ResourcePack, ServerDetail, TrimResult, World } from '@shared/types.ts'
 import { has } from '../app/nav.ts'
 import { useMe } from '../app/session.tsx'
@@ -155,7 +155,9 @@ function TrimDialog({ server, world, onClose }: { server: ServerDetail; world: W
   const [minutes, setMinutes] = useState('2')
   const [result, setResult] = useState<TrimResult | null>(null)
   const [busy, setBusy] = useState(false)
+  const round = useRef(0)
   const run = async (really: boolean) => {
+    const own = ++round.current
     setBusy(true)
     try {
       const { job } = await send<{ job: Job }>('POST', `servers/${server.id}/worlds/${encodeURIComponent(world!.name)}/trim`, {
@@ -167,15 +169,17 @@ function TrimDialog({ server, world, onClose }: { server: ServerDetail; world: W
       if (really) {
         const saved = done.result as TrimResult
         notify(t`Welt verkleinert`, t`${bytes(saved.before - saved.after)} sind frei geworden.`)
-        close()
-      } else setResult(done.result as TrimResult)
+        if (own === round.current) close()
+      } else if (own === round.current) setResult(done.result as TrimResult)
     } catch (error) {
       complain(error as Error)
     } finally {
-      setBusy(false)
+      if (own === round.current) setBusy(false)
     }
   }
   const close = () => {
+    round.current++
+    setBusy(false)
     setResult(null)
     onClose()
   }

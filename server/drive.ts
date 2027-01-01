@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { mkdir, open, rename, rmdir, stat, unlink, utimes, type FileHandle } from 'node:fs/promises'
-import { basename } from 'node:path'
-import type { Stats } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
+import { mkdir, open, rename, rmdir, unlink, type FileHandle } from 'node:fs/promises'
+import { basename, resolve } from 'node:path'
 import { m } from '../shared/speech.ts'
 import { Refusal } from './errors.ts'
-import type { Files } from './files.ts'
+import { lexical, openIn, statIn, within } from './fence.ts'
+import { existsIn, type Files, refused } from './files.ts'
 
+const { O_APPEND, O_CREAT, O_EXCL, O_NOFOLLOW = 0, O_NONBLOCK = 0, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY } = constants
 const IDLE = 15 * 60 * 1000
 const MOST = 2000
+const MOST_EACH = 500
+const LARGEST = 1024 * 1024
 
 export interface DriveEntry {
   name: string
@@ -50,20 +53,16 @@ const entryOf = (name: string, info: Stats): DriveEntry => ({
   changedAt: Math.round(info.mtimeMs),
 })
 
-function refused(error: unknown): unknown {
-  const { code } = error as NodeJS.ErrnoException
-  if (code === 'ENOENT' || code === 'ENOTDIR') return new Refusal(404, m`Diese Datei gibt es nicht mehr`)
-  if (code === 'EEXIST') return new Refusal(409, m`Das gibt es schon`)
-  if (code === 'ENOTEMPTY') return new Refusal(409, m`Der Ordner ist nicht leer`)
-  if (code === 'EACCES' || code === 'EPERM') return new Refusal(403, m`Dafür fehlt Headland das Recht im Dateisystem`)
-  if (code === 'ENOSPC') return new Refusal(409, m`Der Speicherplatz ist voll`)
-  return error
-}
-
 export type Drives = ReturnType<typeof createDrives>
 
 export function createDrives(files: Files) {
   const opened = new Map<string, { file: FileHandle; server: string; name: string; wrote: boolean; usedAt: number }>()
+  const held = new Map<string, number>()
+  const count = (server: string, by: number) => {
+    const next = (held.get(server) ?? 0) + by
+    if (next > 0) held.set(server, next)
+    else held.delete(server)
+  }
   const take = (id: string, server: string) => {
     const entry = opened.get(id)
     if (!entry || entry.server !== server) throw new Refusal(404, m`Diese Datei ist nicht mehr geöffnet`)
@@ -74,6 +73,7 @@ export function createDrives(files: Files) {
     const entry = opened.get(id)
     if (!entry) return
     opened.delete(id)
+    count(entry.server, -1)
     await entry.file.close()
     if (entry.wrote) files.changed(entry.server)
   }
@@ -83,42 +83,47 @@ export function createDrives(files: Files) {
   sweeper.unref()
 
   const on = (server: string): Drive => {
-    const place = (path: string) => files.place(server, path)
-    const inner = async (path: string) => {
-      const target = await place(path)
-      if (target === (await place(''))) throw new Refusal(403, m`Der Hauptordner bleibt, wo er ist`)
-      return target
+    const inner = (path: string) => {
+      const root = files.rootOf(server)
+      if (lexical(root, path) === resolve(root)) throw new Refusal(403, m`Der Hauptordner bleibt, wo er ist`)
+      return root
     }
     const drive: Drive = {
       list: async (path) => (await files.list(server, path)).map(({ text: _text, ...entry }) => entry),
       async look(path) {
-        const target = await place(path)
-        return entryOf(basename(target), await stat(target))
+        const root = files.rootOf(server)
+        const info = await statIn(root, path)
+        if (!info) throw new Refusal(404, m`Diese Datei gibt es nicht mehr`)
+        return entryOf(basename(lexical(root, path)), info)
       },
       async open(path, { read, write, append, create, empty, sole }) {
-        if (opened.size >= MOST) throw new Refusal(429, m`Es sind zu viele Dateien gleichzeitig geöffnet`)
-        const target = write ? await inner(path) : await place(path)
+        const root = write ? inner(path) : files.rootOf(server)
+        const all = [...held.values()].reduce((sum, each) => sum + each, 0)
+        if (all >= MOST || (held.get(server) ?? 0) >= MOST_EACH) throw new Refusal(429, m`Es sind zu viele Dateien gleichzeitig geöffnet`)
         const flags =
-          (write ? (read ? constants.O_RDWR : constants.O_WRONLY) : constants.O_RDONLY) |
-          (append ? constants.O_APPEND : 0) |
-          (create ? constants.O_CREAT : 0) |
-          (empty && write ? constants.O_TRUNC : 0) |
-          (sole ? constants.O_EXCL : 0)
-        const file = await open(target, flags, 0o644)
-        if (!(await file.stat()).isFile()) {
-          await file.close()
-          throw new Refusal(400, m`Das ist keine Datei`)
+          (write ? (read ? O_RDWR : O_WRONLY) : O_RDONLY) |
+          (append ? O_APPEND : 0) |
+          (create && write ? O_CREAT : 0) |
+          (empty && write ? O_TRUNC : 0) |
+          (sole && create && write ? O_EXCL : 0)
+        count(server, 1)
+        try {
+          const file = await openIn(root, path, flags)
+          const id = randomUUID()
+          opened.set(id, { file, server, name: basename(lexical(root, path)), wrote: write && (create || empty), usedAt: Date.now() })
+          return id
+        } catch (error) {
+          count(server, -1)
+          throw error
         }
-        const id = randomUUID()
-        opened.set(id, { file, server, name: basename(target), wrote: write && (create || empty), usedAt: Date.now() })
-        return id
       },
       async inspect(handle) {
         const { file, name } = take(handle, server)
         return entryOf(name, await file.stat())
       },
       async read(handle, at, length) {
-        const { bytesRead, buffer } = await take(handle, server).file.read(Buffer.allocUnsafe(length), 0, length, at)
+        const most = Math.min(Math.max(0, length), LARGEST)
+        const { bytesRead, buffer } = await take(handle, server).file.read(Buffer.allocUnsafe(most), 0, most, at)
         return buffer.subarray(0, bytesRead)
       },
       async write(handle, at, data) {
@@ -128,26 +133,31 @@ export function createDrives(files: Files) {
       },
       close: shut,
       async stamp(path, changedAt, size) {
-        const target = await inner(path)
+        const root = inner(path)
         if (size !== null) {
-          const file = await open(target, 'r+')
+          const file = await openIn(root, path, O_RDWR)
           await file.truncate(size).finally(() => file.close())
         }
-        if (changedAt !== null) await utimes(target, new Date(), new Date(changedAt))
+        if (changedAt !== null)
+          await within(root, path, async (place) => {
+            const file = await open(place, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            await file.utimes(new Date(), new Date(changedAt)).finally(() => file.close())
+          })
         files.changed(server)
       },
       async folder(path) {
-        await mkdir(await inner(path))
+        await within(inner(path), path, (place) => mkdir(place), { link: true })
         files.changed(server)
       },
       async remove(path, folder) {
-        await (folder ? rmdir : unlink)(await inner(path))
+        await within(inner(path), path, (place) => (folder ? rmdir(place) : unlink(place)), { link: true })
         files.changed(server)
       },
       async move(path, to, over) {
-        const [from, target] = [await inner(path), await inner(to)]
-        if (!over && (await stat(target).catch(() => null))) throw new Refusal(409, m`Das gibt es schon`)
-        await rename(from, target)
+        const root = inner(path)
+        inner(to)
+        if (!over && (await existsIn(root, to))) throw new Refusal(409, m`Das gibt es schon`)
+        await within(root, path, (from) => within(root, to, (target) => rename(from, target), { link: true }), { link: true })
         files.changed(server)
       },
     }

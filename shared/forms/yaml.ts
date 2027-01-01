@@ -111,7 +111,16 @@ export function readYaml(text: string): Form {
   let comments: string[] = []
   let at = 0
 
-  const lineAt = (position: number) => lines.findIndex(({ from, to }) => position >= from && position <= to)
+  const lineAt = (position: number) => {
+    let low = 0
+    let high = lines.length - 1
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (position > lines[middle]!.to) low = middle + 1
+      else high = middle
+    }
+    return position >= lines[low]!.from ? low : low - 1
+  }
   const rest = (position: number, row: number): string => {
     const tail = text.slice(position, lines[row]!.to)
     if (!/^\s*(?:#.*)?$/.test(tail) || (tail.trim() !== '' && !/^\s/.test(tail))) throw new Unreadable()
@@ -141,7 +150,10 @@ export function readYaml(text: string): Form {
   }
   const plain = (from: number, row: number, indent: number): Scalar => {
     const { to } = lines[row]!
-    const [bare = '', comment = ''] = text.slice(from, to).split(/\s+#(.*)/)
+    const whole = text.slice(from, to)
+    const mark = whole.search(/\s#/)
+    const bare = mark < 0 ? whole : whole.slice(0, mark).trimEnd()
+    const comment = mark < 0 ? '' : whole.slice(mark + 2)
     const parts = [bare.trimEnd()]
     let end = from + parts[0]!.length
     let next = row + 1

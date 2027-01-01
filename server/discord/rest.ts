@@ -36,6 +36,14 @@ const explain = (status: number, code: number, message: string): Text => {
   return m`Discord antwortet mit ${status}: ${message}`
 }
 
+const readJson = (text: string): unknown => {
+  try {
+    return text ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+
 export type Rest = ReturnType<typeof createRest>
 
 export function createRest({ token, home, version }: { token: string; home: string; version: string }) {
@@ -70,9 +78,9 @@ export function createRest({ token, home, version }: { token: string; home: stri
         if (left > 0 && left < LONGEST_WAIT) await pause(left)
       }
       const text = await answer.text()
-      const given = (text ? JSON.parse(text) : null) as T & { code?: number; message?: string }
+      const given = readJson(text) as T & { code?: number; message?: string }
       if (answer.ok) return given
-      throw new DiscordError(answer.status, given?.code ?? 0, explain(answer.status, given?.code ?? 0, given?.message ?? ''))
+      throw new DiscordError(answer.status, given?.code ?? 0, explain(answer.status, given?.code ?? 0, given?.message ?? answer.statusText))
     }
     throw new Refusal(502, m`Discord bremst uns gerade`)
   }

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer, type AddressInfo, type Server as NetServer, type Socket } from 'node:net'
 import { join, posix } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import ssh, { type Attributes, type AuthContext, type AuthenticationType, type Connection, type SFTPWrapper } from 'ssh2'
 import { m, type Text } from '../shared/speech.ts'
 import { may } from '../shared/rights.ts'
@@ -23,6 +24,13 @@ const PATIENCE = 60_000
 const IDLE = 30 * 60 * 1000
 const MOST_WAITING = 40
 const MOST_OPEN = 200
+const MOST_FROM_ONE = 20
+const MOST_SEATS = 10
+const MOST_HANDLES = 256
+const MOST_AT_ONCE = 64
+const MOST_PENDING = 10_000
+const MOST_LOAD = 256 * 1024 * 1024
+const FULL = 8 * 1024 * 1024
 const PAGE = 100
 const LARGEST = 256 * 1024
 const QUIET = 30_000
@@ -162,7 +170,7 @@ export function createSftp({
     })
   }
 
-  const serve = (sftp: SFTPWrapper, who: Who, ip: string) => {
+  const serve = (sftp: SFTPWrapper, who: Who, { ip, socket }: Guest) => {
     const handles = new Map<number, Folder | File>()
     const changes = new Map<string, Set<string>>()
     let count = 0
@@ -220,6 +228,9 @@ export function createSftp({
       const found = await resolve(path)
       return found ? found.drive.look(found.path) : top
     }
+    const needRoom = () => {
+      if (handles.size >= MOST_HANDLES) throw new Refusal(429, m`Es sind zu viele Dateien gleichzeitig geöffnet`)
+    }
     const keep = (id: number, entry: Folder | File) => {
       const handle = Buffer.alloc(4)
       handle.writeUInt32BE(count)
@@ -230,10 +241,37 @@ export function createSftp({
     const fileOf = (handle: Buffer) => {
       const entry = entryOf(handle)
       if (!entry || !('drive' in entry)) throw new Refusal(404, m`Diese Datei ist nicht mehr geöffnet`)
+      const access = auth.accessOf(who, entry.server)
+      if (!access || !may(access, 'files')) throw new Refusal(403, m`Dafür fehlt dir das Recht`)
       return entry
     }
-    const answer = (id: number, work: () => Promise<unknown>) => {
-      work().catch((error: unknown) => sftp.status(id, status(error), inOwn(textOf(error))))
+
+    const pending: (() => void)[] = []
+    let busy = 0
+    let load = 0
+    const isFull = () => {
+      const unsent = (sftp as unknown as { _buffer?: Buffer[] })._buffer
+      return !socket.destroyed && (socket.writableLength > FULL || (unsent?.length ?? 0) > MOST_AT_ONCE)
+    }
+    const answer = (id: number, work: () => Promise<unknown>, weight = 0) => {
+      load += weight
+      if (pending.length >= MOST_PENDING || load > MOST_LOAD) return void socket.destroy()
+      const begin = async () => {
+        busy++
+        try {
+          while (isFull()) await sleep(20)
+          await work()
+        } catch (error) {
+          sftp.status(id, status(error), inOwn(textOf(error)))
+        } finally {
+          busy--
+          load -= weight
+          pending.shift()?.()
+        }
+      }
+      const start = () => void begin().catch(() => undefined)
+      if (busy < MOST_AT_ONCE) start()
+      else pending.push(start)
     }
     const done = (id: number) => sftp.status(id, STATUS_CODE.OK)
     const stamp = async (path: string, sent: Partial<Attributes>) => {
@@ -257,6 +295,7 @@ export function createSftp({
     )
     sftp.on('OPENDIR', (id: number, path: string) =>
       answer(id, async () => {
+        needRoom()
         const found = await resolve(path)
         const entries = found
           ? await found.drive.list(found.path)
@@ -279,6 +318,7 @@ export function createSftp({
     )
     sftp.on('OPEN', (id: number, path: string, flags: number) =>
       answer(id, async () => {
+        needRoom()
         const write = (flags & OPEN_MODE.WRITE) !== 0
         const { drive, path: inside, server } = await within(path)
         const handle = await drive.open(inside, {
@@ -301,12 +341,16 @@ export function createSftp({
       }),
     )
     sftp.on('WRITE', (id: number, handle: Buffer, at: number, data: Buffer) =>
-      answer(id, async () => {
-        const file = fileOf(handle)
-        file.wrote = true
-        await file.drive.write(file.handle, at, data)
-        done(id)
-      }),
+      answer(
+        id,
+        async () => {
+          const file = fileOf(handle)
+          file.wrote = true
+          await file.drive.write(file.handle, at, data)
+          done(id)
+        },
+        data.length,
+      ),
     )
     sftp.on('CLOSE', (id: number, handle: Buffer) =>
       answer(id, async () => {
@@ -366,6 +410,7 @@ export function createSftp({
       sftp.on(event, (id: number) => sftp.status(id, STATUS_CODE.OP_UNSUPPORTED, inOwn(m`Verknüpfungen gehen hier nicht`)))
 
     const leave = () => {
+      pending.length = 0
       report()
       for (const entry of handles.values()) if ('drive' in entry) entry.drive.close(entry.handle).catch(() => undefined)
       handles.clear()
@@ -384,9 +429,11 @@ export function createSftp({
     client.on('ready', () => {
       const { who, ip } = guest
       if (!who) return client.end()
+      let seats = 0
       audit.write({ user: who.name, ip, server: null, action: m`Mit SFTP angemeldet`, detail: '' })
-      client.on('session', (accept) => {
-        accept().on('sftp', (open) => leaving.push(serve(open(), who, ip)))
+      client.on('session', (accept, refuse) => {
+        if (++seats > MOST_SEATS) return void refuse()
+        accept().once('sftp', (open) => leaving.push(serve(open(), who, guest)))
       })
     })
     client.on('close', () => {
@@ -404,8 +451,11 @@ export function createSftp({
     })
     const net = createServer({ noDelay: true, keepAlive: true }, (socket) => {
       const seat = seatOf(socket.remoteAddress, socket.remotePort)
-      if (guests.size >= MOST_OPEN || [...guests.values()].filter(({ who }) => !who).length >= MOST_WAITING) return socket.destroy()
-      const guest: Guest = { socket, ip: (socket.remoteAddress ?? '').replace(/^::ffff:/, ''), who: null }
+      const ip = (socket.remoteAddress ?? '').replace(/^::ffff:/, '')
+      const waitingHere = [...guests.values()].filter(({ who }) => !who)
+      const fromOne = waitingHere.filter((guest) => guest.ip === ip).length
+      if (guests.size >= MOST_OPEN || waitingHere.length >= MOST_WAITING || fromOne >= MOST_FROM_ONE) return socket.destroy()
+      const guest: Guest = { socket, ip, who: null }
       guests.set(seat, guest)
       const waiting = setTimeout(() => guest.who ?? socket.destroy(), PATIENCE)
       socket.setTimeout(IDLE, () => socket.destroy())

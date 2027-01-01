@@ -1,11 +1,10 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import { readForm, writeField } from '../shared/forms/index.ts'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
 import type { VoiceState } from '../shared/types.ts'
 import type { Content } from './content.ts'
 import { Refusal } from './errors.ts'
+import { readTextIn, writeIn } from './fence.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
 import { isUp, type Servers } from './servers.ts'
@@ -16,6 +15,7 @@ const MOD = 'voicechat'
 const FIRST_PORT = 24_454
 const LAST_PORT = 24_653
 const NOTE = 'Voice Chat'
+const LONGEST = 1024 * 1024
 
 export type Voice = ReturnType<typeof createVoice>
 
@@ -32,7 +32,7 @@ export function createVoice({ content, jobs, live, servers }: { content: Content
     const port = fieldsIn(file, text).find(({ path }) => path[0] === 'port')
     return port ? Number(port.value) : FIRST_PORT
   }
-  const read = (server: string, file: string) => readFile(join(servers.folderOf(server), file), 'utf8').catch(() => '')
+  const read = (server: string, file: string) => readTextIn(servers.folderOf(server), file, LONGEST).catch(() => '')
 
   const show = async (server: string): Promise<VoiceState> => {
     const { unit, file } = placeOf(server)
@@ -62,9 +62,7 @@ export function createVoice({ content, jobs, live, servers }: { content: Content
     if (port !== old || text === '') {
       const index = fieldsIn(file, text).findIndex(({ path }) => path[0] === 'port')
       const line = `${text === '' || text.endsWith('\n') ? '' : '\n'}port=${port}\n`
-      const target = join(servers.folderOf(server), file)
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, (index < 0 ? null : writeField(file, text, index, String(port))) ?? text + line)
+      await writeIn(servers.folderOf(server), file, (index < 0 ? null : writeField(file, text, index, String(port))) ?? text + line)
     }
     const { settings } = unit.stored
     if (!settings.extraPorts.some((entry) => entry.port === port && entry.protocol === 'udp'))

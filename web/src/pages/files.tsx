@@ -20,7 +20,7 @@ import { isUp } from '../app/power.tsx'
 import { ServerPage } from '../app/server.tsx'
 import { SftpDialog } from '../app/sftp.tsx'
 import { useUploads } from '../app/uploads.ts'
-import { fieldsOf, saveFile, send, useApi, useSend } from '../lib/api.ts'
+import { fieldsOf, queries, saveFile, send, useApi, useSend } from '../lib/api.ts'
 import { ago, bytes, dateTime, plural } from '../lib/format.ts'
 import { useFilters } from '../lib/search.ts'
 import { t } from '../lib/i18n.ts'
@@ -94,11 +94,15 @@ function NameForm({
 }) {
   const [name, setName] = useState(start)
   const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const { action, label, hint } = WISHES[wish]
   const submit = (event: SubmitEvent) => {
     event.preventDefault()
     if (!name.trim() && wish !== 'move') return setProblem(t`Trag einen Namen ein`)
-    onDone(name.trim()).then(onClose, (error: Error) => setProblem(fieldsOf(error).name ?? error.message))
+    setBusy(true)
+    onDone(name.trim())
+      .then(onClose, (error: Error) => setProblem(fieldsOf(error).name ?? error.message))
+      .finally(() => setBusy(false))
   }
   return (
     <form onSubmit={submit} noValidate className="grid grid-cols-1 gap-5">
@@ -115,7 +119,7 @@ function NameForm({
         )}
       </Field>
       <div className="flex justify-end">
-        <Button type="submit" look="solid">
+        <Button type="submit" look="solid" busy={busy}>
           {action}
         </Button>
       </div>
@@ -126,11 +130,7 @@ function NameForm({
 function FileEditor({ server, path, onClose }: { server: ServerDetail; path: string; onClose: () => void }) {
   const area = `servers/${server.id}/files`
   const content = useApi<FileContent>(`${area}/text`, { path })
-  return (
-    <Loaded query={content}>
-      {(file) => <FileForm key={file.changedAt} server={server} file={file} onClose={onClose} onSaved={() => void content.refetch()} />}
-    </Loaded>
-  )
+  return <Loaded query={content}>{(file) => <FileForm key={file.path} server={server} found={file} onClose={onClose} />}</Loaded>
 }
 
 function FileHistory({ server, path, text, onTake }: { server: string; path: string; text: string; onTake: (text: string) => void }) {
@@ -171,18 +171,15 @@ function FileHistory({ server, path, text, onTake }: { server: string; path: str
   )
 }
 
-function FileForm({
-  server,
-  file,
-  onClose,
-  onSaved,
-}: {
-  server: ServerDetail
-  file: FileContent
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const [text, setText] = useState(file.text)
+function FileForm({ server, found, onClose }: { server: ServerDetail; found: FileContent; onClose: () => void }) {
+  const [seen, setSeen] = useState(found)
+  const [file, setFile] = useState(found)
+  const [text, setText] = useState(found.text)
+  if (found !== seen && (text === file.text || text === found.text)) {
+    setSeen(found)
+    setFile(found)
+    setText(found.text)
+  }
   const [past, setPast] = useState(false)
   const [search, setFilters] = useFilters()
   const shaped = useMemo(() => readForm(file.path, file.text) !== null, [file.path, file.text])
@@ -195,9 +192,10 @@ function FileForm({
   const store = () =>
     changed &&
     save.mutate(undefined, {
-      onSuccess: () => {
+      onSuccess: (saved) => {
+        setFile(saved)
+        queries.setQueryData([`servers/${server.id}/files/text`, { path: saved.path }], saved)
         notify(t`Gespeichert`, isUp(server) && shaped ? t`Das meiste gilt erst ab dem nächsten Start.` : file.path)
-        onSaved()
       },
       onError: complain,
     })
@@ -292,7 +290,8 @@ function FolderView({ server, path }: { server: ServerDetail; path: string }) {
     (entry) => `${area}/upload?path=${encodeURIComponent(join(path, entry.name))}`,
     () => void entries.refetch(),
   )
-  const picked = [...chosen].map((name) => join(path, name))
+  const there = new Set(entries.data?.map(({ name }) => name))
+  const picked = [...chosen].filter((name) => there.has(name)).map((name) => join(path, name))
   const download = (paths: string[]) => saveFile(`${area}/download?${new URLSearchParams(paths.map((entry) => ['path', entry]))}`)
 
   const items = (entry: FileEntry): (MenuItem | null)[] => {

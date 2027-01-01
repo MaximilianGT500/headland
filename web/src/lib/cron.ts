@@ -31,7 +31,8 @@ export function readPlan(cron: string): Plan {
 }
 
 export function writePlan(plan: Plan): string {
-  const [hour = '4', minute = '0'] = plan.time.split(':')
+  const [hour = '', minute = ''] = plan.time.split(':')
+  if ((plan.rhythm === 'daily' || plan.rhythm === 'weekly') && (hour === '' || minute === '')) return ''
   if (plan.rhythm === 'daily') return `${Number(minute)} ${Number(hour)} * * *`
   if (plan.rhythm === 'weekly') return `${Number(minute)} ${Number(hour)} * * ${plan.day}`
   if (plan.rhythm === 'hourly') return `0 */${plan.hours} * * *`

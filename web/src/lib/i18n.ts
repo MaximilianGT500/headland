@@ -1,4 +1,4 @@
-import { Fragment, cloneElement, createElement, type ReactElement, type ReactNode } from 'react'
+import { Fragment, cloneElement, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { createSpeech, isLanguage, keyOf, type Language, type Speech, type Text, type Value } from '../../../shared/speech.ts'
 import { catalogOf } from './catalogs.ts'
 
@@ -46,11 +46,11 @@ export function rich(text: string, nodes: ReactNode[]): ReactNode {
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) result.push(text.slice(last, match.index))
     const node = nodes[Number(match[1])]
-    result.push(
-      match[2] === undefined
-        ? createElement(Fragment, { key: match.index }, node)
-        : cloneElement(node as ReactElement<{ children?: ReactNode }>, { key: match.index }, match[2]),
-    )
+    if (match[2] === undefined) result.push(node === undefined ? match[0] : createElement(Fragment, { key: match.index }, node))
+    else
+      result.push(
+        isValidElement(node) ? cloneElement(node as ReactElement<{ children?: ReactNode }>, { key: match.index }, match[2]) : match[0],
+      )
     last = match.index + match[0].length
   }
   if (last < text.length) result.push(text.slice(last))

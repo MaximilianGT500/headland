@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { existsSync, type Stats } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { inner, m, type Text } from '../shared/speech.ts'
@@ -11,6 +11,7 @@ import type { Backups } from './backups.ts'
 import { filesBelow } from './backups.ts'
 import type { Config } from './config.ts'
 import { missing, Refusal } from './errors.ts'
+import { lexical, listIn, readIn, readTextIn, removeIn, renameIn, statIn, statInSync, within, writeIn } from './fence.ts'
 import type { Files } from './files.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
@@ -20,7 +21,7 @@ import { readProperties, writeProperties } from './properties.ts'
 import { DRAWN, isUp, type Servers, type Unit } from './servers.ts'
 import { inParallel } from './web.ts'
 import { unpack } from './archive.ts'
-import { openZip, unzip, zipParts, type Packing } from './zip.ts'
+import { openZip, openZipIn, safeName, unzipInto, zipParts, type Packing } from './zip.ts'
 
 const TITLES: Record<string, string> = { overworld: m`Oberwelt`, the_nether: m`Nether`, the_end: m`Ende` }
 const PARTS = ['', '_nether', '_the_end']
@@ -33,6 +34,8 @@ const TYPES: Record<NewWorld['type'], string> = {
 }
 
 const LEVEL = 'level.dat'
+const MOST_NBT = 64 * 1024 * 1024
+const MOST_TEXT = 1024 * 1024
 const findLevel = (paths: string[]) =>
   paths.filter((path) => path === LEVEL || path.endsWith(`/${LEVEL}`)).sort((a, b) => a.length - b.length)[0]
 
@@ -94,22 +97,41 @@ export function readSpots(lines: string[], names: string[]): Map<string, Spot> {
 
 export type Worlds = ReturnType<typeof createWorlds>
 
+const infoOf = (root: string, path: string): Promise<Stats | null> => statIn(root, path).catch(() => null)
+const isThere = (root: string, path: string): boolean => {
+  try {
+    return statInSync(root, path) !== null
+  } catch {
+    return false
+  }
+}
+const entriesOf = (root: string, path: string) => listIn(root, path).catch(() => [])
+
+export async function activeWorld(root: string): Promise<string> {
+  const name = (await readProperties(root))['level-name'] || 'world'
+  try {
+    return relative(resolve(root), lexical(root, name)) || 'world'
+  } catch {
+    return 'world'
+  }
+}
+
 export async function dimensionsOf(root: string, world: string): Promise<DimensionPlace[]> {
   const base = join(root, world)
   const found: DimensionPlace[] = []
   const add = (id: string, folder: string) => {
-    if (existsSync(join(folder, 'region')) && !found.some((entry) => entry.id === id)) found.push({ id, folder })
+    if (isThere(root, relative(root, join(folder, 'region'))) && !found.some((entry) => entry.id === id)) found.push({ id, folder })
   }
   const look = async (space: string, path: string[]) => {
     const folder = join(base, 'dimensions', space, ...path)
-    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+    for (const entry of await entriesOf(root, relative(root, folder))) {
       if (!entry.isDirectory() || NO_DIMENSION.has(entry.name)) continue
       const inside = [...path, entry.name]
       add(`${space}:${inside.join('/')}`, join(folder, entry.name))
       if (inside.length < DEEPEST) await look(space, inside)
     }
   }
-  for (const space of await readdir(join(base, 'dimensions')).catch(() => [] as string[])) await look(space, [])
+  for (const { name } of await entriesOf(root, join(world, 'dimensions'))) await look(name, [])
   add('minecraft:overworld', base)
   add('minecraft:the_nether', join(base, 'DIM-1'))
   add('minecraft:the_end', join(base, 'DIM1'))
@@ -141,8 +163,8 @@ const TILE = { whole: '.png', small: '.klein.png', heights: '.hoch.png', layers:
 export function placesOf(root: string, world: string): WorldPlaces {
   const base = join(root, world)
   const modern =
-    existsSync(join(base, 'players')) ||
-    (existsSync(join(base, 'dimensions', 'minecraft', 'overworld')) && !existsSync(join(base, 'playerdata')))
+    isThere(root, join(world, 'players')) ||
+    (isThere(root, join(world, 'dimensions', 'minecraft', 'overworld')) && !isThere(root, join(world, 'playerdata')))
   return modern
     ? {
         playerData: join(base, 'players', 'data'),
@@ -157,8 +179,8 @@ export const titleOf = (dimension: string): Text => {
   return dimension.startsWith('minecraft:') ? (TITLES[name] ?? m`${name}`) : m`${dimension}`
 }
 
-export const readFileNbt = (path: string): Promise<Compound | null> =>
-  readFile(path).then(
+export const readFileNbt = (root: string, path: string): Promise<Compound | null> =>
+  readIn(root, path, MOST_NBT).then(
     (data) => {
       try {
         return readNbt(data)
@@ -208,7 +230,6 @@ export function createWorlds(tools: {
     if (SOFTWARE_INFO[unit.stored.software].proxy) throw new Refusal(400, m`Ein Proxy hat keine Welten`)
     return { unit, root: servers.folderOf(server) }
   }
-  const activeName = async (root: string) => (await readProperties(root))['level-name'] || 'world'
   const check = (name: string) => {
     if (!NAME.test(name))
       throw new Refusal(400, m`Nimm Buchstaben, Ziffern, Leerzeichen und Bindestriche`, {
@@ -217,7 +238,8 @@ export function createWorlds(tools: {
     return name
   }
   const known = async (root: string, name: string) => {
-    if (!NAME.test(name) || !existsSync(join(root, name))) throw missing(m`Diese Welt`)
+    const isWorld = NAME.test(name) && (isThere(root, join(name, LEVEL)) || (isThere(root, name) && name === (await activeWorld(root))))
+    if (!isWorld) throw missing(m`Diese Welt`)
     return name
   }
   const resting = (unit: Unit, why: string) => {
@@ -225,20 +247,20 @@ export function createWorlds(tools: {
   }
   const changed = (server: string) => live.changed(`servers/${server}/worlds`, `servers/${server}/map`)
 
-  const seedOf = async (folder: string, level: Compound | null) => {
+  const seedOf = async (root: string, world: string, level: Compound | null) => {
     const old = dig(level ?? undefined, 'Data', 'WorldGenSettings', 'seed') ?? dig(level ?? undefined, 'Data', 'RandomSeed')
     if (old !== undefined) return String(old)
-    for (const place of settingsPlaces(folder, 'world_gen_settings.dat')) {
-      const file = await readFileNbt(place)
+    for (const place of settingsPlaces(world, 'world_gen_settings.dat')) {
+      const file = await readFileNbt(root, place)
       const seed = dig(file ?? undefined, 'data', 'seed') ?? dig(file ?? undefined, 'seed')
       if (seed !== undefined) return String(seed)
     }
     return null
   }
 
-  const borderOf = async (dimension: string, folder: string, data: Tag | undefined): Promise<Border | null> => {
+  const borderOf = async (root: string, dimension: string, folder: string, data: Tag | undefined): Promise<Border | null> => {
     for (const place of [join(folder, 'data', 'minecraft', 'world_border.dat'), join(folder, 'data', 'world_border.dat')]) {
-      const file = await readFileNbt(place)
+      const file = await readFileNbt(root, relative(root, place))
       const border = file && borderIn(dig(file, 'data') ?? file)
       if (border) return bounded(border)
     }
@@ -246,31 +268,31 @@ export function createWorlds(tools: {
     return border && bounded(border)
   }
   const slimeOf = async (root: string, world: string, level: Compound | null): Promise<MapInfo['slime']> => {
-    const seed = await seedOf(join(root, world), level)
+    const seed = await seedOf(root, world, level)
     if (!seed || !/^-?\d+$/.test(seed)) return null
-    const settings = await readFile(join(root, 'spigot.yml'), 'utf8').catch(() => '')
-    return { seed, salt: /^\s+seed-slime:\s*(-?\d+)\s*$/m.exec(settings)?.[1] ?? SALT }
+    const settings = await readTextIn(root, 'spigot.yml', MOST_TEXT).catch(() => '')
+    return { seed, salt: /^[ \t]+seed-slime:[ \t]*(-?\d+)[ \t]*\r?$/m.exec(settings)?.[1] ?? SALT }
   }
 
-  const datapacksOf = async (folder: string, level: Compound | null): Promise<Datapack[]> => {
-    const place = join(folder, 'datapacks')
+  const aboutPack = async (root: string, path: string, folder: boolean): Promise<string> => {
+    if (folder) return readTextIn(root, join(path, 'pack.mcmeta'), MOST_TEXT)
+    const zip = await openZipIn(root, path)
+    try {
+      const entry = zip.find('pack.mcmeta')
+      return entry ? (await zip.read(entry, MOST_TEXT)).toString('utf8') : ''
+    } finally {
+      await zip.close()
+    }
+  }
+  const datapacksOf = async (root: string, world: string, level: Compound | null): Promise<Datapack[]> => {
+    const place = join(world, 'datapacks')
     const off = dig(level ?? undefined, 'Data', 'DataPacks', 'Disabled')
     const disabled = new Set(Array.isArray(off) ? off.map(String) : [])
     const packs = await Promise.all(
-      (await readdir(place).catch(() => [] as string[])).map(async (file): Promise<Datapack | null> => {
-        const info = await stat(join(place, file)).catch(() => null)
+      (await entriesOf(root, place)).map(async ({ name: file }): Promise<Datapack | null> => {
+        const info = await infoOf(root, join(place, file))
         if (!info || (!info.isDirectory() && !file.endsWith('.zip'))) return null
-        const text = info.isDirectory()
-          ? await readFile(join(place, file, 'pack.mcmeta'), 'utf8').catch(() => '')
-          : await openZip(join(place, file)).then(
-              async (zip) => {
-                const entry = zip.find('pack.mcmeta')
-                const found = entry ? (await zip.read(entry)).toString('utf8') : ''
-                await zip.close()
-                return found
-              },
-              () => '',
-            )
+        const text = await aboutPack(root, join(place, file), info.isDirectory()).catch(() => '')
         let description: string | null = null
         try {
           const raw = (JSON.parse(text) as { pack?: { description?: unknown } }).pack?.description
@@ -286,12 +308,14 @@ export function createWorlds(tools: {
 
   const describe = async (root: string, name: string, active: string): Promise<World> => {
     const folder = join(root, name)
-    const level = await readFileNbt(join(folder, 'level.dat'))
+    const level = await readFileNbt(root, join(name, LEVEL))
     const data = dig(level ?? undefined, 'Data')
     const places = await dimensionsOf(root, name)
     const dimensions = await Promise.all(
       places.map(async ({ id, folder: place }): Promise<Dimension> => {
-        const parts = await Promise.all(['region', 'entities', 'poi'].map((part) => filesBelow(join(place, part))))
+        const parts = await Promise.all(
+          ['region', 'entities', 'poi'].map((part) => filesBelow(root, undefined, relative(root, join(place, part)))),
+        )
         return {
           id,
           title: titleOf(id),
@@ -300,8 +324,9 @@ export function createWorlds(tools: {
         }
       }),
     )
-    const whole = await filesBelow(folder)
-    const extra = dimensions.filter((_, index) => !places[index]!.folder.startsWith(folder)).reduce((sum, { size }) => sum + size, 0)
+    const whole = await filesBelow(root, undefined, name)
+    const isOwn = (place: string) => place === folder || place.startsWith(folder + sep)
+    const extra = dimensions.filter((_, index) => !isOwn(places[index]!.folder)).reduce((sum, { size }) => sum + size, 0)
     const time = numberIn(dig(data, 'DayTime')) ?? numberIn(dig(data, 'Time'))
     return {
       name,
@@ -309,27 +334,27 @@ export function createWorlds(tools: {
       size: whole.files.reduce((sum, { size }) => sum + size, 0) + extra,
       playedAt: numberIn(dig(data, 'LastPlayed')),
       version: textIn(dig(data, 'Version', 'Name')),
-      seed: await seedOf(folder, level),
+      seed: await seedOf(root, name, level),
       days: time === null ? null : Math.floor(time / 24000),
       hardcore: numberIn(dig(data, 'hardcore') ?? dig(data, 'difficulty_settings', 'hardcore')) === 1,
       dimensions,
-      datapacks: await datapacksOf(folder, level),
+      datapacks: await datapacksOf(root, name, level),
     }
   }
 
-  const partsOf = (root: string, name: string) => PARTS.map((part) => name + part).filter((folder) => existsSync(join(root, folder)))
+  const partsOf = (root: string, name: string) => PARTS.map((part) => name + part).filter((folder) => isThere(root, folder))
 
   return {
     placesOf: async (server: string) => {
       const { root } = need(server)
-      const world = await activeName(root)
-      return { ...placesOf(root, world), world }
+      const world = await activeWorld(root)
+      return { ...placesOf(root, world), world, root }
     },
     async list(server: string): Promise<World[]> {
       const { root } = need(server)
-      const active = await activeName(root)
-      const names = (await readdir(root, { withFileTypes: true }).catch(() => []))
-        .filter((entry) => entry.isDirectory() && existsSync(join(root, entry.name, 'level.dat')))
+      const active = await activeWorld(root)
+      const names = (await entriesOf(root, ''))
+        .filter((entry) => entry.isDirectory() && isThere(root, join(entry.name, LEVEL)))
         .map(({ name }) => name)
       const own = names.filter((name) => !/_(?:nether|the_end)$/.test(name) || !names.includes(name.replace(/_(?:nether|the_end)$/, '')))
       const worlds = await Promise.all(own.map((name) => describe(root, name, active)))
@@ -344,7 +369,7 @@ export function createWorlds(tools: {
           days: null,
           hardcore: false,
           dimensions: [],
-          datapacks: await datapacksOf(join(root, active), null),
+          datapacks: await datapacksOf(root, active, null),
         })
       return worlds.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'de'))
     },
@@ -352,7 +377,8 @@ export function createWorlds(tools: {
     async create(server: string, input: NewWorld) {
       const { unit, root } = need(server)
       check(input.name)
-      if (existsSync(join(root, input.name))) throw new Refusal(409, m`Eine Welt mit dem Namen gibt es schon`, { name: m`Schon vergeben` })
+      if (partsOf(root, input.name).length > 0)
+        throw new Refusal(409, m`Eine Welt mit dem Namen gibt es schon`, { name: m`Schon vergeben` })
       resting(unit, m`Stopp den Server, bevor du eine neue Welt anlegst`)
       await writeProperties(root, {
         'level-name': input.name,
@@ -377,18 +403,18 @@ export function createWorlds(tools: {
       await known(root, name)
       check(next)
       resting(unit, m`Stopp den Server, bevor du eine Welt umbenennst`)
-      if (existsSync(join(root, next))) throw new Refusal(409, m`Den Namen gibt es schon`, { name: m`Schon vergeben` })
-      for (const part of partsOf(root, name)) await rename(join(root, part), join(root, next + part.slice(name.length)))
-      if ((await activeName(root)) === name) await writeProperties(root, { 'level-name': next })
+      if (partsOf(root, next).length > 0) throw new Refusal(409, m`Den Namen gibt es schon`, { name: m`Schon vergeben` })
+      for (const part of partsOf(root, name)) await renameIn(root, part, next + part.slice(name.length))
+      if ((await activeWorld(root)) === name) await writeProperties(root, { 'level-name': next })
       changed(server)
     },
 
     async remove(server: string, name: string) {
       const { unit, root } = need(server)
       await known(root, name)
-      if ((await activeName(root)) === name) resting(unit, m`Diese Welt wird gerade gespielt. Stopp erst den Server.`)
+      if ((await activeWorld(root)) === name) resting(unit, m`Diese Welt wird gerade gespielt. Stopp erst den Server.`)
       return jobs.start(server, m`Welt löschen`, async () => {
-        for (const part of partsOf(root, name)) await rm(join(root, part), { recursive: true, force: true })
+        for (const part of partsOf(root, name)) await removeIn(root, part)
         await rm(join(config.folders.cache, DRAWN, server, name), { recursive: true, force: true })
         changed(server)
       })
@@ -402,8 +428,10 @@ export function createWorlds(tools: {
       if (!place) throw missing(m`Diese Dimension`)
       return jobs.start(server, m`${inner(titleOf(dimension))} zurücksetzen`, async (job) => {
         await backups.make(unit, 'trim', m`Vor dem Zurücksetzen: ${inner(titleOf(dimension))}`, job)
-        for (const part of ['region', 'entities', 'poi']) await rm(join(place.folder, part), { recursive: true, force: true })
-        if (dimension === 'minecraft:the_end') await rm(join(place.folder, 'data', 'minecraft', 'ender_dragon_fight.dat'), { force: true })
+        resting(unit, m`Stopp den Server, bevor du eine Dimension zurücksetzt`)
+        const folder = relative(root, place.folder)
+        for (const part of ['region', 'entities', 'poi']) await removeIn(root, join(folder, part))
+        if (dimension === 'minecraft:the_end') await removeIn(root, join(folder, 'data', 'minecraft', 'ender_dragon_fight.dat'))
         changed(server)
       })
     },
@@ -411,34 +439,47 @@ export function createWorlds(tools: {
     import(server: string, upload: string, name: string) {
       const { root } = need(server)
       check(name)
-      if (partsOf(root, name).length > 0) throw new Refusal(409, m`Eine Welt mit dem Namen gibt es schon`, { name: m`Schon vergeben` })
+      const taken = () => new Refusal(409, m`Eine Welt mit dem Namen gibt es schon`, { name: m`Schon vergeben` })
+      if (partsOf(root, name).length > 0) throw taken()
       return jobs.start(server, m`Welt importieren`, async (job) => {
         const file = files.upload(upload)
         const step = (done: number, total: number) => job.step(m`Dateien werden entpackt`, total > 0 ? done / total : null)
         const temp = join(config.folders.temp, `welt-${upload}`)
         const none = () => new Refusal(400, m`In dem Archiv ist keine Welt. Es fehlt die Datei level.dat.`)
-        try {
+        const bring = async () => {
           if (file.endsWith('.zip')) {
             const zip = await openZip(file)
-            const level = findLevel(zip.entries.map((entry) => entry.name.replaceAll('\\', '/')))
-            await zip.close()
-            if (level === undefined) throw none()
-            const moves = movesFor(level, name)
-            await unzip(file, root, {
-              rename: (path) => {
-                const move = moves.find(([from]) => path.startsWith(from))
-                return move ? move[1] + path.slice(move[0].length) : null
-              },
-              onBytes: step,
-            })
-          } else {
-            await mkdir(temp, { recursive: true })
-            await unpack(file, temp, step)
-            const level = findLevel((await filesBelow(temp)).files.map(({ path }) => path))
-            if (level === undefined) throw none()
-            for (const [from, to] of movesFor(level, name)) if (existsSync(join(temp, from))) await rename(join(temp, from), join(root, to))
+            try {
+              const level = findLevel(zip.entries.flatMap((entry) => safeName(entry.name) ?? []))
+              if (level === undefined) throw none()
+              const moves = movesFor(level, name)
+              await unzipInto(zip, root, '', {
+                rename: (path) => {
+                  const move = moves.find(([from]) => path.startsWith(from))
+                  return move ? move[1] + path.slice(move[0].length) : null
+                },
+                onBytes: step,
+              })
+            } finally {
+              await zip.close()
+            }
+            return
           }
-          for (const part of partsOf(root, name)) await rm(join(root, part, 'session.lock'), { force: true })
+          await mkdir(temp, { recursive: true })
+          await unpack(file, temp, step)
+          const level = findLevel((await filesBelow(temp)).files.map(({ path }) => path))
+          if (level === undefined) throw none()
+          for (const [from, to] of movesFor(level, name))
+            if (existsSync(join(temp, from)))
+              await within(root, to.slice(0, -1), (place) => rename(join(temp, from), place), { link: true, make: true })
+        }
+        try {
+          if (partsOf(root, name).length > 0) throw taken()
+          await bring().catch(async (error: unknown) => {
+            for (const part of partsOf(root, name)) await removeIn(root, part)
+            throw error
+          })
+          for (const part of partsOf(root, name)) await removeIn(root, join(part, 'session.lock'))
         } finally {
           await rm(file, { force: true })
           await rm(temp, { recursive: true, force: true })
@@ -455,8 +496,8 @@ export function createWorlds(tools: {
         await servers.ask(server, 'save-all flush', /^Saving the game|^Saved the game/, /^Saved the game/, 60_000)
       const packings = async function* (): AsyncGenerator<Packing> {
         for (const part of parts)
-          for (const file of (await filesBelow(join(root, part), (path) => path === 'session.lock')).files)
-            yield { name: `${part}/${file.path}`, from: join(root, part, file.path), at: file.at }
+          for (const file of (await filesBelow(root, (path) => path === 'session.lock', part)).files)
+            yield { name: `${part}/${file.path}`, from: join(part, file.path), root, at: file.at }
       }
       return { name: `${name}.zip`, body: Readable.from(zipParts(packings())) }
     },
@@ -487,24 +528,26 @@ export function createWorlds(tools: {
         job.step(m`Der jetzige Stand wird gesichert`)
         const middle = m`Vor dem Ausschnitt bei X ${((left + right + 1) * 8).toString()}, Z ${((top + bottom + 1) * 8).toString()}`
         await backups.make(unit, 'restore', middle, { ...job, step: () => undefined }, backup)
+        resting(unit, m`Stopp den Server, bevor du einen Ausschnitt zurückholst`)
+        const folder = relative(root, place.folder)
         let found = 0
         let done = 0
         for (const [file, indexes] of regions) {
           for (const part of ['region', 'entities', 'poi']) {
-            const path = join(place.folder, part, file)
-            const old = backup ? await backups.file(server, backup, relative(root, path)) : null
-            const back = await pool.run('spliceRegion', path, old?.data ?? null, indexes)
+            const path = join(folder, part, file)
+            const old = backup ? await backups.file(server, backup, path) : null
+            const back = await pool.run('spliceRegion', root, path, old?.data ?? null, indexes)
             if (part === 'region') found += back
           }
           job.step(m`Chunks werden getauscht`, ++done / regions.size)
         }
         for (const file of loose)
           for (const part of ['region', 'entities']) {
-            const path = join(place.folder, part, file)
-            if (!backup && !existsSync(path)) continue
-            const old = backup ? await backups.file(server, backup, relative(root, path)) : null
-            if (old) await writeFile(path, old.data)
-            else await rm(path, { force: true })
+            const path = join(folder, part, file)
+            if (!backup && !isThere(root, path)) continue
+            const old = backup ? await backups.file(server, backup, path) : null
+            if (old) await writeIn(root, path, old.data)
+            else await removeIn(root, path)
           }
         changed(server)
         if (backup && found === 0) throw new Refusal(404, m`In diesem Backup gab es dort noch keine Chunks. Minecraft erzeugt sie neu.`)
@@ -521,17 +564,20 @@ export function createWorlds(tools: {
         really ? m`Welt verkleinern` : m`Welt untersuchen`,
         async (job): Promise<TrimResult> => {
           if (really) await backups.make(unit, 'trim', m`Vor dem Verkleinern: ${name}`, job)
+          if (really) resting(unit, m`Stopp den Server, bevor du die Welt verkleinerst`)
           const regions = (
             await Promise.all(
               (await dimensionsOf(root, name)).map(async ({ folder }) =>
-                (await readdir(join(folder, 'region'))).filter((file) => file.endsWith('.mca')).map((file) => join(folder, 'region', file)),
+                (await entriesOf(root, relative(root, join(folder, 'region'))))
+                  .filter((entry) => entry.isFile() && entry.name.endsWith('.mca'))
+                  .map((entry) => join(folder, 'region', entry.name)),
               ),
             )
           ).flat()
           let done = 0
           await inParallel(regions, pool.width, async (region) => {
             job.signal.throwIfAborted()
-            const part = await pool.run('trimRegion', region, minutes * 60 * 20, really)
+            const part = await pool.run('trimRegion', region, minutes * 60 * 20, really, root)
             total.chunks += part.chunks
             total.dropped += part.dropped
             total.before += part.before
@@ -560,14 +606,15 @@ export function createWorlds(tools: {
     async removeDatapack(server: string, world: string, file: string) {
       const { root } = need(server)
       await known(root, world)
-      await rm(await files.place(server, join(world, 'datapacks', file)), { recursive: true, force: true })
+      if (!file || file === '.' || file === '..' || /[/\\\0]/.test(file)) throw new Refusal(400, m`Dieser Name geht nicht`)
+      await removeIn(root, join(world, 'datapacks', file))
       changed(server)
     },
 
     async map(server: string, wanted: string | null, open: boolean): Promise<MapInfo> {
       const { unit, root } = need(server)
-      const world = wanted ? await known(root, wanted) : await activeName(root)
-      const level = await readFileNbt(join(root, world, 'level.dat'))
+      const world = wanted ? await known(root, wanted) : await activeWorld(root)
+      const level = await readFileNbt(root, join(world, LEVEL))
       const data = dig(level ?? undefined, 'Data')
       const pos = dig(data, 'spawn', 'pos')
       const spawn: [number, number] =
@@ -577,26 +624,23 @@ export function createWorlds(tools: {
         (await dimensionsOf(root, world)).map(async ({ id, folder }) => ({
           id,
           title: titleOf(id),
-          regions: (
-            await Promise.all(
-              (await readdir(join(folder, 'region'))).map(async (file): Promise<[number, number, number] | null> => {
-                const match = /^r\.(-?\d+)\.(-?\d+)\.mca$/.exec(file)
-                const info = match && (await stat(join(folder, 'region', file)).catch(() => null))
-                return info && info.size > 8192 ? [Number(match[1]), Number(match[2]), Math.round(info.mtimeMs)] : null
-              }),
-            )
-          ).filter((entry) => entry !== null),
-          border: await borderOf(id, folder, data),
+          regions: (await filesBelow(root, undefined, relative(root, join(folder, 'region')))).files.flatMap(
+            ({ path, size, at }): [number, number, number][] => {
+              const match = /^r\.(-?\d+)\.(-?\d+)\.mca$/.exec(path)
+              return match && size > 8192 ? [[Number(match[1]), Number(match[2]), at]] : []
+            },
+          ),
+          border: await borderOf(root, id, folder, data),
         })),
       )
       const { playerData } = placesOf(root, world)
-      const played = world === (await activeName(root))
+      const played = world === (await activeWorld(root))
       const spots = played ? await spotsOf(unit) : new Map<string, Spot>()
       const players = await Promise.all(
         (played ? [...unit.online] : []).map(async ([name, { uuid }]) => {
           const spot = spots.get(name)
           if (spot) return { name, uuid, ...spot, online: true }
-          const file = await readFileNbt(join(playerData, `${uuid}.dat`))
+          const file = await readFileNbt(root, relative(root, join(playerData, `${uuid}.dat`)))
           const place = dig(file ?? undefined, 'Pos')
           if (!Array.isArray(place)) return null
           const [x, y, z] = place.map(Number) as [number, number, number]
@@ -626,7 +670,7 @@ export function createWorlds(tools: {
 
     async past(server: string, world: string | null, dimension: string): Promise<PastMoment[]> {
       const { root } = need(server)
-      const name = world ? await known(root, world) : await activeName(root)
+      const name = world ? await known(root, world) : await activeWorld(root)
       const place = (await dimensionsOf(root, name)).find(({ id }) => id === dimension)
       if (!place) throw missing(m`Diese Dimension`)
       const folder = `${relative(root, join(place.folder, 'region')).replaceAll('\\', '/')}/`
@@ -681,8 +725,8 @@ export function createWorlds(tools: {
       await known(root, world)
       const place = (await dimensionsOf(root, world)).find(({ id }) => id === dimension)
       if (!place) return null
-      const region = join(place.folder, 'region', `r.${x}.${z}.mca`)
-      const info = await stat(region).catch(() => null)
+      const region = relative(root, join(place.folder, 'region', `r.${x}.${z}.mca`))
+      const info = await infoOf(root, region)
       if (!info || info.size <= 8192) return null
       const target = join(config.folders.cache, DRAWN, server, world, dimension.replace(':', '~'), `${x}.${z}`)
       const file = `${target}${TILE[kind]}`
@@ -690,7 +734,9 @@ export function createWorlds(tools: {
       if (drawn && drawn.mtimeMs >= info.mtimeMs) return file
       let work = painting.get(target)
       if (!work) {
-        work = pool.run('paintTile', region, dimension === 'minecraft:the_nether', target).finally(() => painting.delete(target))
+        work = within(root, region, (held) => pool.run('paintTile', held, dimension === 'minecraft:the_nether', target)).finally(() =>
+          painting.delete(target),
+        )
         painting.set(target, work)
       }
       await work

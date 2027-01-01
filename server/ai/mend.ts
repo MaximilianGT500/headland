@@ -1,11 +1,20 @@
 import type { AiChange, AiPlan } from '../../shared/ai.ts'
 import { createSpeech, m } from '../../shared/speech.ts'
-import { SERVER_STATE, type FileContent, type Job, type Report, type ServerDetail, type ServerState } from '../../shared/types.ts'
+import {
+  SERVER_STATE,
+  STOPPED,
+  type ContentState,
+  type FileContent,
+  type Job,
+  type Report,
+  type ServerDetail,
+  type ServerState,
+} from '../../shared/types.ts'
 import { Refusal, textOf } from '../errors.ts'
 import { inOwn } from '../speech.ts'
 import { condense } from './condense.ts'
 import { swap, type Order } from './tools.ts'
-import { withoutChat } from './veil.ts'
+import { namesIn, withoutChat, type Veil } from './veil.ts'
 
 const LOOK = 250
 const JOB_UNKNOWN = 15_000
@@ -21,6 +30,7 @@ export interface MendCall {
   plan: AiPlan
   orders: Order[]
   signal: AbortSignal
+  veil: Pick<Veil, 'learn' | 'knows'>
   tell: () => void
   call: <T>(method: string, path: string, body?: unknown) => Promise<T>
   save: (body: unknown) => Promise<{ job: Job }>
@@ -28,14 +38,31 @@ export interface MendCall {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
+const among = (shown: string, lines: string) => `\n${shown}\n`.includes(`\n${lines}\n`)
+
+export function linesSince(before: string[], now: string[]): string[] {
+  for (let gone = 0; gone < before.length; gone++) {
+    const left = before.length - gone
+    if (left <= now.length && before[gone] === now[0] && before.slice(gone).every((line, index) => line === now[index]))
+      return now.slice(left)
+  }
+  return now
+}
+
 export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
   const finished = async ({ job }: { job: Job | null }) => {
     if (!job) return
-    const begun = Date.now()
+    let seenAt = Date.now()
+    let seen = false
     for (;;) {
       const found = jobOf(job.id)
+      if (found) [seen, seenAt] = [true, Date.now()]
       if (found?.state === 'failed') throw new Refusal(409, found.error ?? m`Der Schritt ist gescheitert`)
-      if (found?.state === 'done' || (!found && Date.now() - begun > JOB_UNKNOWN)) return
+      if (found?.state === 'done') return
+      if (Date.now() - seenAt > JOB_UNKNOWN) {
+        if (seen) throw new Refusal(409, m`Der Schritt ist gescheitert`)
+        return
+      }
       await sleep(LOOK)
     }
   }
@@ -58,8 +85,9 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
         if (fresh) return call('PUT', 'files/text', { path, text: replace, changedAt: null })
         const now = await call<FileContent>('GET', `files/text?${new URLSearchParams({ path })}`)
         const windows = now.text.includes('\r\n')
-        const next = swap(now.text.replaceAll('\r\n', '\n'), find.replaceAll('\r\n', '\n'), replace.replaceAll('\r\n', '\n'))
-        if (!next) throw new Refusal(409, m`${path} hat sich inzwischen geändert`)
+        const next = swap(now.text.replaceAll('\r\n', '\n'), find, replace, 0)
+        if (!next || !among(change.before, next.before) || !among(change.after, next.after))
+          throw new Refusal(409, m`${path} hat sich inzwischen geändert`)
         return call('PUT', 'files/text', { path, text: windows ? next.text.replaceAll('\n', '\r\n') : next.text, changedAt: now.changedAt })
       }
       case 'rename':
@@ -72,8 +100,12 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
         return call('POST', 'content/toggle', { paths: [change.path], on: change.on })
       case 'remove':
         return call('POST', 'content/remove', { paths: [change.path] })
-      case 'update':
+      case 'update': {
+        const { files } = await call<ContentState>('GET', 'content')
+        if (files.find(({ path }) => path === change.path)?.update?.number !== change.to)
+          throw new Refusal(409, m`${change.path} hat sich inzwischen geändert`)
         return finished(await call<{ job: Job }>('POST', 'content/update', { paths: [change.path] }))
+      }
       case 'install':
         return finished(
           await call<{ job: Job }>('POST', 'content', { source: 'modrinth', project: change.project, release: change.release }),
@@ -90,17 +122,17 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
   }
 
   return {
-    async mend({ plan, orders, signal, tell, call, save }: MendCall): Promise<{ text: string; failed: boolean }> {
+    async mend({ plan, orders, signal, veil, tell, call, save }: MendCall): Promise<{ text: string; failed: boolean }> {
       const detail = () => call<ServerDetail>('GET', '')
       const stage = (text: AiPlan['stage']) => {
         plan.stage = text
         tell()
       }
-      const settled = async (wait: number, there: (state: ServerState) => boolean) => {
+      const settled = async (wait: number, there: (state: ServerState) => boolean, patient = false) => {
         const until = Date.now() + wait
         for (;;) {
           const now = await detail()
-          if (there(now.state) || Date.now() > until || signal.aborted) return now
+          if (there(now.state) || Date.now() > until || (signal.aborted && !patient)) return now
           await sleep(LOOK * 2)
         }
       }
@@ -113,7 +145,7 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
 
       const before = await detail()
       const wasUp = UP.has(before.state)
-      const seen = (await call<Report>('GET', 'report')).lines.length
+      const { lines: seen } = await call<Report>('GET', 'report')
       const software = orders.some(({ change }) => change.kind === 'software')
       const pause = wasUp && (plan.restart || software)
       const later = plan.restart || pause
@@ -150,7 +182,7 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
             if (pause) throw error
           })
           running = false
-          if (pause && UP.has((await settled(STOP_WAIT, (state) => !UP.has(state))).state))
+          if (pause && UP.has((await settled(STOP_WAIT, (state) => !UP.has(state), true)).state))
             throw new Refusal(409, m`Der Server ließ sich nicht stoppen`)
         }
         if (first.some(({ order }) => TOUCHES_FILES.has(order.change.kind))) {
@@ -159,6 +191,7 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
           await finished({ job })
           plan.backup = job.id
         }
+        if (signal.aborted) throw new Refusal(409, STOPPED)
         await go(first)
         if (later) {
           last = await start()
@@ -178,7 +211,8 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
       if (last.state === 'crashed' || last.state === 'broken') plan.state = 'failed'
       if (last.state === 'crashed') plan.error ??= last.problem?.title ?? m`Der Server ist wieder abgestürzt`
       const { lines, crash } = await call<Report>('GET', 'report')
-      const fresh = later || lines.length < seen ? lines : lines.slice(seen)
+      const fresh = later ? lines : linesSince(seen, lines)
+      veil.learn([...last.online, ...namesIn(fresh)])
       const told = plan.steps.map(({ kind, mark, error }, index) => `Step ${index + 1} (${kind}): ${mark}${error ? `, ${say(error)}` : ''}`)
       return {
         failed: plan.state === 'failed',
@@ -188,7 +222,7 @@ export function createWorker({ jobOf }: { jobOf: (id: string) => Job | null }) {
           ...(plan.error ? [`Problem: ${say(plan.error)}`] : []),
           `State of the server now: ${say(SERVER_STATE[last.state].title)}`,
           ...(last.problem ? [`Headland noticed: ${say(last.problem.title)}. ${say(last.problem.text)}`] : []),
-          `<console>\n${condense(withoutChat(fresh), 200, 25_000) || 'nothing new'}\n</console>`,
+          `<console>\n${condense(withoutChat(fresh, veil.knows), 200, 25_000) || 'nothing new'}\n</console>`,
           ...(crash && crash.at > begun && last.state === 'crashed'
             ? [`<crash_report>\n${crash.text.slice(0, 16_000)}\n</crash_report>`]
             : []),

@@ -7,7 +7,8 @@ const FIELDS: [name: string, min: number, max: number][] = [
   [m`Monat`, 1, 12],
   [m`Wochentag`, 0, 7],
 ]
-const DAY = 24 * 60 * 60 * 1000
+const MINUTE = 60 * 1000
+const DAY = 24 * 60 * MINUTE
 
 export interface Cron {
   minutes: Set<number>
@@ -46,25 +47,21 @@ export function parseCron(text: string): Cron {
   }
 }
 
+const startOf = (at: number) => at - (at % MINUTE)
+const isRepeated = (at: Date) =>
+  new Date(at.getFullYear(), at.getMonth(), at.getDate(), at.getHours(), at.getMinutes()).getTime() < startOf(at.getTime())
+
 export function nextRun(cron: Cron, after: number): number | null {
-  const at = new Date(after)
-  at.setSeconds(0, 0)
-  at.setMinutes(at.getMinutes() + 1)
   const end = after + 5 * 366 * DAY
-  while (at.getTime() < end) {
+  for (let time = startOf(after) + MINUTE; time < end;) {
+    const at = new Date(time)
     const inDays = cron.days.has(at.getDate())
     const inWeekdays = cron.weekdays.has(at.getDay())
     const rightDay = cron.anyDay || cron.anyWeekday ? inDays && inWeekdays : inDays || inWeekdays
-    if (!cron.months.has(at.getMonth() + 1) || !rightDay) {
-      at.setDate(at.getDate() + 1)
-      at.setHours(0, 0, 0, 0)
-    } else if (!cron.hours.has(at.getHours())) {
-      const hour = at.getHours()
-      at.setMinutes(0)
-      at.setTime(at.getTime() + 60 * 60 * 1000)
-      if (at.getHours() === hour) at.setTime(at.getTime() + 60 * 60 * 1000)
-    } else if (!cron.minutes.has(at.getMinutes())) at.setMinutes(at.getMinutes() + 1)
-    else return at.getTime()
+    if (!cron.months.has(at.getMonth() + 1) || !rightDay) time = new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1).getTime()
+    else if (!cron.hours.has(at.getHours()) || (cron.hours.size < 24 && isRepeated(at))) time += (60 - at.getMinutes()) * MINUTE
+    else if (!cron.minutes.has(at.getMinutes())) time += MINUTE
+    else return time
   }
   return null
 }

@@ -445,7 +445,7 @@ export function createMarket({ config, db, web }: { config: Config; db: Database
       const file = join(config.folders.cache, 'icons', `${source}-${id}`)
       if (await stat(file).catch(() => null)) return file
       const address = icons.get(`${source}-${id}`) ?? (await this.projects(source, [id]).catch(() => null))?.get(id)?.icon
-      if (!address || !ICON_HOSTS.has(new URL(address).hostname)) return null
+      if (!address || !URL.canParse(address) || !ICON_HOSTS.has(new URL(address).hostname)) return null
       const response = await web.ask(address).catch(() => null)
       const type = response?.headers.get('content-type') ?? ''
       if (!response?.ok || !/^image\/(?:png|jpeg|webp|gif)/.test(type)) return null

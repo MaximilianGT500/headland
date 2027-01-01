@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { compareVersions, SOFTWARE_INFO } from '../shared/software.ts'
 import { m, type Text } from '../shared/speech.ts'
@@ -6,6 +6,7 @@ import type { PicturesState } from '../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import { missing, Refusal, textOf } from './errors.ts'
+import { listIn, statIn } from './fence.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
 import type { Pool } from './pool.ts'
@@ -152,15 +153,23 @@ export function createPictures({
     const { software } = servers.need(server).stored
     const place = SOFTWARE_INFO[software].folder
     if (!place || SOFTWARE_INFO[software].proxy) return {}
-    const mods = join(servers.folderOf(server), place)
-    const jars = (await readdir(mods).catch(() => [])).filter((name) => name.endsWith('.jar')).sort()
-    const marks = await Promise.all(jars.map((name) => stat(join(mods, name)).then(({ size, mtimeMs }) => `${name} ${size} ${mtimeMs}`)))
+    const root = servers.folderOf(server)
+    const jars = (await listIn(root, place).catch(() => []))
+      .flatMap(({ name }) => (name.endsWith('.jar') ? [join(place, name)] : []))
+      .sort()
+    const marks = await Promise.all(
+      jars.map(async (path) => {
+        const info = await statIn(root, path).catch(() => null)
+        return info?.isFile() ? `${path} ${info.size} ${info.mtimeMs}` : null
+      }),
+    )
     const mark = marks.join('\n')
     const before = known.get(server)
     if (before?.mark === mark) return before.spaces
     const spaces = pool.run(
       'spacesIn',
-      jars.map((name) => join(mods, name)),
+      jars.filter((_, index) => marks[index] !== null),
+      root,
     )
     known.set(server, { mark, spaces })
     spaces.catch(() => known.delete(server))
@@ -183,7 +192,13 @@ export function createPictures({
       if (saved) return saved
       const spaces = space === 'minecraft' || server === null ? {} : await spacesOf(server)
       if (space !== 'minecraft' && !spaces[space]) return null
-      const picture = await pool.run('drawPicture', { ...spaces, minecraft: [jarOf(version!)] }, `${space}:${name}`, tint)
+      const picture = await pool.run(
+        'drawPicture',
+        { ...spaces, minecraft: [jarOf(version!)] },
+        `${space}:${name}`,
+        tint,
+        server === null ? null : servers.folderOf(server),
+      )
       if (!picture) return null
       const body = Buffer.from(picture)
       await mkdir(dirname(file), { recursive: true })

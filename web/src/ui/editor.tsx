@@ -1,26 +1,9 @@
 import { useDeferredValue, useMemo, useRef, type KeyboardEvent } from 'react'
+import { languageOf, tokensOf, type Kind } from '../lib/tokens.ts'
 import { cx } from './cx.ts'
-
-type Kind = 'plain' | 'faint' | 'key' | 'value'
 
 const LOOK: Record<Kind, string> = { plain: 'text-soft', faint: 'text-faint', key: 'text-ink', value: 'text-soft' }
 const COLOR_LIMIT = 200_000
-
-export function tokensOf(line: string, language: 'data' | 'json' | 'plain'): [kind: Kind, text: string][] {
-  if (language === 'plain') return [['plain', line]]
-  if (/^\s*(?:#|\/\/|;|!)/.test(line)) return [['faint', line]]
-  const match =
-    language === 'json' ? /^(\s*"(?:\\.|[^"\\])*"\s*:)(.*)$/.exec(line) : /^(\s*(?:- )?[^\s=:#[][^=:#]*?\s*[:=])(.*)$/.exec(line)
-  if (match)
-    return [
-      ['key', match[1]!],
-      ['value', match[2]!],
-    ]
-  return /^\s*\[/.test(line) ? [['key', line]] : [['plain', line]]
-}
-
-export const languageOf = (name: string) =>
-  /\.json5?$|\.mcmeta$/i.test(name) ? 'json' : /\.(?:ya?ml|toml|properties|conf|cfg|ini|txt|snbt|secret)$/i.test(name) ? 'data' : 'plain'
 
 export function Editor({
   value,

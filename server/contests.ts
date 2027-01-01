@@ -38,6 +38,7 @@ const LOST = /^Unknown scoreboard objective 'hl\.\w+'$/
 const NOISE = new RegExp(
   `^(?:Set \\[|Created new objective|Removed objective|Unknown scoreboard objective|Set display slot|Created custom bossbar|Removed custom bossbar|Custom bossbar |No bossbar exists|Nothing changed\\. )|${SILENT_ANSWER.source}`,
 )
+const SPOKEN = /^(?:\[Not Secure\]|<|\* )/
 const WRONG = /^(?:Unknown criterion|Unknown or incomplete|Incorrect argument)|<--\[HERE\]/
 const COLORS = ['#ffd23f', '#ff7a18']
 
@@ -77,9 +78,10 @@ export function readCounts(lines: string[], online: Iterable<string>, title: str
   const counts = new Map<string, number>()
   for (const line of lines) {
     const [, shown = '', value, of] = COUNTED.exec(line) ?? []
-    if (of !== title || shown.startsWith('<')) continue
-    const words = shown.split(/[^\w.*]+/)
-    const name = names.find((entry) => entry === shown) ?? names.find((entry) => words.includes(entry))
+    if (of !== title || SPOKEN.test(shown)) continue
+    const parts = shown.split(/([\w.*]+)/)
+    if (parts.some((part, index) => names.includes(part) && /^\s*[:>»›→]/.test(parts[index + 1]!))) continue
+    const name = names.find((entry) => entry === shown) ?? parts.findLast((part) => names.includes(part))
     if (name) counts.set(name, Number(value))
   }
   return counts
@@ -198,7 +200,7 @@ export function createContests(tools: {
     const lines = await servers.ask(
       server,
       [`execute as @a run scoreboard players get @s ${raw}`, `scoreboard players get ${mark} ${raw}`],
-      new RegExp(`${MARKED.source}|${LOST.source}|^.+ has -?\\d+ \\[${title.replace(/[^\p{L}\p{N}_ ]/gu, '\\$&')}\\]$`, 'u'),
+      new RegExp(`${MARKED.source}|${LOST.source}|^.+ has -?\\d+ \\[${title.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}\\]$`, 'u'),
       new RegExp(`for ${mark}; none is set$`),
       SETTLES,
     )
@@ -279,7 +281,7 @@ export function createContests(tools: {
   }
   const finish = async (unit: Unit, run: Running, counts: boolean) => {
     const { stored, server } = run
-    if (counts && unit.state === 'running') await count(unit, run)
+    if (counts && unit.state === 'running') await count(unit, run).catch(troubled(unit))
     if (!active.delete(server)) return
     stored.endsAt = Math.min(stored.endsAt, Date.now())
     stored.ranks = ranked(stored.ranks)
@@ -408,14 +410,22 @@ export function createContests(tools: {
     return run.id
   }
 
-  const catchUp = async (unit: Unit) => {
+  const payDue = async (unit: Unit) => {
     for (const { id, record } of db.all<Row>("SELECT * FROM contests WHERE server_id = ? AND state = 'over'", unit.stored.id)) {
       const stored = JSON.parse(record) as Stored
-      const left: Due[] = []
-      for (const entry of stored.due) if (!(await deliver(unit, stored, entry))) left.push(entry)
-      if (left.length < stored.due.length && !closed)
-        db.run('UPDATE contests SET record = ? WHERE id = ?', JSON.stringify({ ...stored, due: left }), id)
+      for (const entry of [...stored.due]) {
+        if (!(await deliver(unit, stored, entry))) continue
+        stored.due = stored.due.filter((other) => other !== entry)
+        if (!closed) db.run('UPDATE contests SET record = ? WHERE id = ?', JSON.stringify(stored), id)
+      }
     }
+  }
+  const paying = new Map<string, Promise<void>>()
+  const catchUp = (unit: Unit) => {
+    const { id } = unit.stored
+    const next = (paying.get(id) ?? Promise.resolve()).then(() => payDue(unit)).catch(troubled(unit))
+    paying.set(id, next)
+    void next.then(() => paying.get(id) === next && paying.delete(id))
   }
   servers.bus.on('joined', (unit, player) => {
     servers.later(SETTLES, () => {
@@ -426,7 +436,7 @@ export function createContests(tools: {
         const left = minutesLeft(endsAt - Date.now())
         stage.whisper(unit.stored.id, player, inOwn(m`${title} läuft noch ${left}. ${inner(goalOf(run.stored))}.`), 'gold')
       }
-      void catchUp(unit).catch(troubled(unit))
+      catchUp(unit)
     })
   })
 

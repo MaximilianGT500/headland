@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { diffOf, type DiffLine } from '../lib/diff.ts'
 import { plural } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
+import { visible } from '../lib/visible.ts'
 import { cx } from './cx.ts'
 
 const AROUND = 3
@@ -34,7 +35,7 @@ export function Diff({ before, after, className }: { before: string; after: stri
           <div key={index} className={cx('grid grid-cols-[2.5rem_1rem_1fr] whitespace-pre-wrap', LOOK[part.kind])}>
             <span className="num pr-2 text-right text-faint select-none">{part.after ?? part.before}</span>
             <span className="select-none">{SIGN[part.kind]}</span>
-            <span className="wrap-anywhere">{part.text}</span>
+            <span className="wrap-anywhere">{visible(part.text)}</span>
           </div>
         ),
       )}

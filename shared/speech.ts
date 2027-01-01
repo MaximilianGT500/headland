@@ -121,7 +121,8 @@ export function createSpeech(language: Language, catalog: Catalog = {}, wanted: 
   const packed = PACKED in catalog
   const forms = new Map<string, string[]>()
   const look = (text: string) => {
-    const found = catalog[packed ? shortOf(text) : text]
+    const key = packed ? shortOf(text) : text
+    const found = Object.hasOwn(catalog, key) ? catalog[key] : undefined
     if (found === undefined) return text.replace(HINT, '')
     if (!found.includes(FORM)) return found
     const parts = found.split(FORM)

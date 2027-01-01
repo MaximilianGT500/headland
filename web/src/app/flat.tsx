@@ -24,6 +24,7 @@ const FRESH = 'neu'
 const SCALES = [0.0625, 0.125, 0.25, 0.5, 1, 2, 4, 8]
 const BIGGEST = 8192
 const KEPT = 400
+const COMPARED = 80
 
 export interface View {
   x: number
@@ -348,10 +349,12 @@ export function WorldMap({
         }
       if (changes && now) {
         const spots = new Map([...seen(now), ...seen(tiles)].map((entry) => [`${entry.mark[0]} ${entry.mark[1]}`, entry.spot]))
+        const needed = new Set<string>()
         let [sum, whole] = [0, true]
         for (const [key, spot] of spots) {
           const [old, fresh] = [tiles, now].map(({ regions }) => regions.find(([x, z]) => `${x} ${z}` === key))
           const name = `${key} ${old?.[2]} ${fresh?.[2]}`
+          needed.add(name)
           const known = marks.current.get(name)
           if (!known) {
             marks.current.set(name, 'loading')
@@ -367,6 +370,8 @@ export function WorldMap({
             sum += known.count
           } else if (known !== 'none') whole = false
         }
+        for (const [name, known] of marks.current)
+          if (marks.current.size > COMPARED && known !== 'loading' && !needed.has(name)) marks.current.delete(name)
         onChanged(whole ? sum : null)
       }
       if (layers.has('grid')) drawGrid(pen, view, size)

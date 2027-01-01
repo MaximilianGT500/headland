@@ -325,7 +325,7 @@ function Kits({ server }: { server: ServerDetail }) {
             { kits: list },
             {
               onSuccess: () => {
-                setDraft(null)
+                setDraft((now) => (now === draft ? null : now))
                 notify(t`Gespeichert`, t`Die Kits gelten sofort.`)
               },
               onError: complainOutsideFields,
@@ -475,7 +475,7 @@ function Board({ server }: { server: ServerDetail }) {
             { scores },
             {
               onSuccess: () => {
-                setDraft(null)
+                setDraft((now) => (now === draft ? null : now))
                 notify(t`Gespeichert`, t`Im Spiel erscheint es nach ein paar Sekunden.`)
               },
               onError: complain,

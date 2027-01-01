@@ -30,6 +30,10 @@ const TROUBLE: Record<NonNullable<ReturnType<typeof troubleOf>>, Text> = {
 
 type Reach = <T>(who: Who, method: string, path: string, sent?: unknown) => Promise<T>
 type Stored = Omit<KeyWish, 'code'> & { off: boolean }
+interface Sign {
+  text: string
+  bedrock: number | null
+}
 export type GateKeys = ReturnType<typeof createGateKeys>
 
 const porter = (name: string, commands = false): Who => ({
@@ -79,10 +83,21 @@ export function createGateKeys({ db, fleet, live }: { db: Database; fleet: () =>
     db.run('UPDATE gatekeys SET code = ?, record = ? WHERE id = ?', code, JSON.stringify(wish), id)
   const taken = () => new Refusal(409, m`Dieser Code ist schon vergeben`, { code: m`Schon vergeben` })
 
+  const signsOf = (servers: Server[]): Promise<Sign[]> =>
+    Promise.all(
+      servers.map(({ id }) =>
+        reach<Sign>(porter('Headland'), 'GET', `servers/${id}/gate/door`).catch((): Sign => ({ text: '', bedrock: null })),
+      ),
+    )
+  const textIn = (signs: Sign[]) => [...new Set(signs.map(({ text }) => text).filter(Boolean))].join('\n\n')
+
   const use = async (code: string, name: string, agreed: boolean, way: KeyUse['way']): Promise<KeyResult> => {
     const key = byCode(code)
+    const now = Date.now()
+    const endOf = (from: number) => (key.stay > 0 ? from + key.stay * HOUR : null)
     const own = key.used.find((entry) => entry.name.toLowerCase() === name.toLowerCase())
-    if (!own || key.off || (key.until !== null && key.until <= Date.now())) checked(key)
+    const going = own !== undefined && (endOf(own.at) ?? Infinity) > now
+    if (!going || key.off || (key.until !== null && key.until <= now)) checked(key)
     if (key.name && key.name.toLowerCase() !== name.toLowerCase())
       throw new Refusal(409, m`Dieser Schlüssel ist für jemand anderen gedacht`, {
         name: m`Dieser Schlüssel ist für jemand anderen gedacht`,
@@ -91,10 +106,9 @@ export function createGateKeys({ db, fleet, live }: { db: Database; fleet: () =>
     if (servers.length === 0) throw new Refusal(409, m`Zu diesem Schlüssel gibt es keinen Server mehr`)
     const who = porter(inOwn(m`Schlüssel „${key.title}“`), key.commands !== '')
     if (!agreed && way === 'web') {
-      const { text } = await view(code)
-      if (text) throw new Refusal(400, m`Stimm zuerst den Regeln zu`, { agreed: m`Stimm zuerst den Regeln zu` })
+      if (textIn(await signsOf(servers))) throw new Refusal(400, m`Stimm zuerst den Regeln zu`, { agreed: m`Stimm zuerst den Regeln zu` })
     }
-    const until = key.stay > 0 ? Date.now() + key.stay * HOUR : null
+    const until = endOf(going ? own.at : now)
     let person = { name, uuid: '' }
     const doors: KeyResult['doors'] = []
     for (const server of servers) {
@@ -115,13 +129,13 @@ export function createGateKeys({ db, fleet, live }: { db: Database; fleet: () =>
       }
     }
     if (doors.every(({ entrance }) => entrance === null)) throw new Refusal(409, doors[0]!.problem ?? m`Das hat nicht geklappt`)
-    if (!own && doors.some(({ entrance }) => entrance !== null && entrance !== 'known')) {
+    if (!going && doors.some(({ entrance }) => entrance !== null && entrance !== 'known')) {
       db.run(
         'INSERT OR REPLACE INTO keyuses (key_id, uuid, name, at, way) VALUES (?, ?, ?, ?, ?)',
         key.id,
         person.uuid,
         person.name,
-        Date.now(),
+        now,
         way,
       )
       changed(key.servers)
@@ -131,14 +145,7 @@ export function createGateKeys({ db, fleet, live }: { db: Database; fleet: () =>
   const view = async (code: string): Promise<KeyView> => {
     const key = checked(byCode(code))
     const servers = (await fleet()).filter(({ id }) => key.servers.includes(id))
-    const signs = await Promise.all(
-      servers.map(({ id }) =>
-        reach<{ text: string; bedrock: number | null }>(porter('Headland'), 'GET', `servers/${id}/gate/door`).catch(() => ({
-          text: '',
-          bedrock: null,
-        })),
-      ),
-    )
+    const signs = await signsOf(servers)
     return {
       title: key.title,
       by: key.by,
@@ -146,7 +153,7 @@ export function createGateKeys({ db, fleet, live }: { db: Database; fleet: () =>
       stay: key.stay,
       until: key.until,
       left: key.uses > 0 ? key.uses - key.used.length : null,
-      text: [...new Set(signs.map(({ text }) => text).filter(Boolean))].join('\n\n'),
+      text: textIn(signs),
       doors: servers.map((server, index) => ({
         id: server.id,
         name: server.name,

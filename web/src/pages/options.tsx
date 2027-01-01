@@ -11,6 +11,7 @@ import { has } from '../app/nav.ts'
 import { useMe } from '../app/session.tsx'
 import { fieldsOf, pictureOf, send, upload, useApi, useSend } from '../lib/api.ts'
 import { gigabytes } from '../lib/format.ts'
+import { leftOf } from '../lib/drafts.ts'
 import { useFilters } from '../lib/search.ts'
 import { settingsOf } from '../lib/settings.ts'
 import { rich, say, t } from '../lib/i18n.ts'
@@ -144,7 +145,7 @@ function General({ server }: { server: ServerDetail }) {
   const store = () =>
     save.mutate(undefined, {
       onSuccess: ({ restart }) => {
-        setPatch({})
+        setPatch((now) => leftOf(now, patch))
         notify(t`Gespeichert`, restart ? t`Ein Teil davon gilt erst nach einem Neustart.` : undefined)
       },
       onError: (error) => complain(Object.keys(fieldsOf(error)).length > 0 ? new Error(t`Prüf die markierten Felder.`) : error),
@@ -538,7 +539,7 @@ function Game({ server }: { server: ServerDetail }) {
   const store = () =>
     save.mutate(undefined, {
       onSuccess: ({ restart }) => {
-        setPatch({})
+        setPatch((now) => leftOf(now, patch))
         notify(t`Gespeichert`, restart ? t`Es gilt nach einem Neustart.` : undefined)
       },
       onError: complain,

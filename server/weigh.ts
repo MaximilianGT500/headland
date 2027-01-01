@@ -1,44 +1,57 @@
-import { type Dirent, readdirSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { type Dirent, lstatSync, readdirSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { Heap, Waste, Weight } from '../shared/storage.ts'
+import { withinSync } from './fence.ts'
 
 const MOST_PARTS = 6
 const PROGRAM = new Set(['libraries', 'versions', 'cache', 'bundler', '.fabric', '.quilt', '.mixin.out', 'installer.jar'])
 const REPORT = /^hs_err_pid\d+\.log$|^java_pid\d+\.hprof$|\.hprof$|^replay_pid\d+\.log$/
 
-const listOf = (folder: string): Dirent[] => {
+type Found = Dirent & { size: number; at: number }
+
+const visit = (root: string, path: string, each: (entry: Found, drop: () => void) => void) => {
+  const look = (place: string) => {
+    const folder = dirname(place)
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const inside = join(folder, entry.name)
+      const info = entry.isFile() ? lstatSync(inside, { throwIfNoEntry: false }) : null
+      if (entry.isDirectory() || info?.isFile())
+        each(Object.assign(entry, { size: info?.size ?? 0, at: info?.mtimeMs ?? 0 }), () => rmSync(inside, { force: true }))
+    }
+  }
   try {
-    return readdirSync(folder, { withFileTypes: true })
+    withinSync(root, join(path, '.halt'), look, { link: true })
   } catch {
-    return []
+    return
   }
 }
+const listOf = (root: string, path = ''): Found[] => {
+  const found: Found[] = []
+  visit(root, path, (entry) => found.push(entry))
+  return found
+}
 
-function heapOf(entry: Dirent, inside: string): Heap {
+function heapOf(entry: Found, root: string): Heap {
   const { name } = entry
   if (name === 'logs') return 'logs'
   if (name === 'crash-reports' || REPORT.test(name)) return 'reports'
   if (name === 'mods' || name === 'plugins') return 'content'
   if (name === 'config' || name === 'defaultconfigs') return 'data'
   if (PROGRAM.has(name) || (entry.isFile() && name.endsWith('.jar'))) return 'program'
-  if (entry.isDirectory() && listOf(inside).some((child) => child.name === 'level.dat' || child.name === 'region')) return 'worlds'
+  if (entry.isDirectory() && listOf(root, name).some((child) => child.name === 'level.dat' || child.name === 'region')) return 'worlds'
   return 'other'
 }
 
-export function weigh(folder: string): Weight {
+export function weigh(root: string, start = ''): Weight {
   const total: Weight = { bytes: 0, files: 0 }
-  const queue = [folder]
-  for (let place = queue.pop(); place; place = queue.pop())
-    for (const entry of listOf(place)) {
-      const path = join(place, entry.name)
-      if (entry.isDirectory()) queue.push(path)
-      else if (entry.isFile()) {
-        const info = statSync(path, { throwIfNoEntry: false })
-        if (!info) continue
-        total.bytes += info.size
+  const queue = [start]
+  for (let place = queue.pop(); place !== undefined; place = queue.pop())
+    for (const entry of listOf(root, place))
+      if (entry.isDirectory()) queue.push(join(place, entry.name))
+      else {
+        total.bytes += entry.size
         total.files++
       }
-    }
   return total
 }
 
@@ -51,20 +64,17 @@ export function weighServer(root: string): (Weight & { heap: Heap; parts: { name
     if (bytes > 0) known.parts.push({ name, bytes })
     heaps.set(heap, known)
   }
-  const weightOf = (entry: Dirent, path: string): Weight =>
-    entry.isDirectory() ? weigh(path) : { bytes: statSync(path, { throwIfNoEntry: false })?.size ?? 0, files: 1 }
+  const weightOf = (entry: Found, path: string): Weight => (entry.isDirectory() ? weigh(root, path) : { bytes: entry.size, files: 1 })
   for (const entry of listOf(root)) {
-    const path = join(root, entry.name)
-    if (!entry.isDirectory() && !entry.isFile()) continue
-    const heap = heapOf(entry, path)
+    const heap = heapOf(entry, root)
     if (heap !== 'content') {
-      add(heap, entry.name, weightOf(entry, path))
+      add(heap, entry.name, weightOf(entry, entry.name))
       continue
     }
-    for (const child of listOf(path)) {
-      const inside = join(path, child.name)
-      if (child.isDirectory()) add('data', `${entry.name}/${child.name}`, weigh(inside))
-      else if (child.isFile()) add('content', child.name, weightOf(child, inside))
+    for (const child of listOf(root, entry.name)) {
+      const path = join(entry.name, child.name)
+      if (child.isDirectory()) add('data', `${entry.name}/${child.name}`, weigh(root, path))
+      else add('content', child.name, weightOf(child, path))
     }
   }
   return [...heaps]
@@ -79,21 +89,17 @@ export function weighServer(root: string): (Weight & { heap: Heap; parts: { name
 
 export function wasteIn(root: string, kind: Exclude<Waste, 'drawings'>, before: number, really: boolean): Weight {
   const total: Weight = { bytes: 0, files: 0 }
-  const look = (folder: string, wanted: (name: string) => boolean) => {
-    for (const entry of listOf(folder)) {
-      if (!entry.isFile() || !wanted(entry.name)) continue
-      const path = join(folder, entry.name)
-      const info = statSync(path, { throwIfNoEntry: false })
-      if (!info || info.mtimeMs > before) continue
-      total.bytes += info.size
+  const sweep = (folder: string, wanted: (name: string) => boolean) =>
+    visit(root, folder, (entry, drop) => {
+      if (!entry.isFile() || !wanted(entry.name) || entry.at > before) return
+      if (really) drop()
+      total.bytes += entry.size
       total.files++
-      if (really) rmSync(path, { force: true })
-    }
-  }
-  if (kind === 'logs') look(join(root, 'logs'), (name) => /\.log(?:\.gz)?$/.test(name) && name !== 'latest.log' && name !== 'debug.log')
+    })
+  if (kind === 'logs') sweep('logs', (name) => /\.log(?:\.gz)?$/.test(name) && name !== 'latest.log' && name !== 'debug.log')
   else {
-    look(join(root, 'crash-reports'), () => true)
-    look(root, (name) => REPORT.test(name))
+    sweep('crash-reports', () => true)
+    sweep('', (name) => REPORT.test(name))
   }
   return total
 }

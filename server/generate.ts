@@ -1,12 +1,12 @@
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
 import { atLeast, SOFTWARE_INFO } from '../shared/software.ts'
 import { m, type Text } from '../shared/speech.ts'
 import type { GenerateInfo, Generating, Realm } from '../shared/types.ts'
 import type { Content } from './content.ts'
 import { Refusal, textOf } from './errors.ts'
-import { readProperties, writeProperties } from './properties.ts'
+import { statIn } from './fence.ts'
+import { writeProperties } from './properties.ts'
 import type { Servers, Unit } from './servers.ts'
+import { activeWorld } from './worlds.ts'
 
 const TOOL = 'chunky'
 const REPLY = /^\[Chunky\] (?!Task running)|^Unknown or incomplete command|^Incorrect argument|<--\[HERE\]$/
@@ -50,8 +50,8 @@ export function createGenerator({ servers, content }: { servers: Servers; conten
     const { id } = unit.stored
     const file = (await content.known(id)).find(({ known, name }) => /\.jar$/i.test(name) && known.jar.id?.toLowerCase() === TOOL)
     if (!file) return null
-    const { mtimeMs, ctimeMs } = await stat(join(servers.folderOf(id), file.path))
-    return { since: Math.max(mtimeMs, ctimeMs) }
+    const info = await statIn(servers.folderOf(id), file.path)
+    return info && { since: Math.max(info.mtimeMs, info.ctimeMs) }
   }
 
   const knows = async (unit: Unit, tries = 1): Promise<boolean> => {
@@ -66,7 +66,7 @@ export function createGenerator({ servers, content }: { servers: Servers; conten
   const worldOf = async (unit: Unit, realm: Realm) => {
     const { key, suffix } = PLACES[realm]
     if (SOFTWARE_INFO[unit.stored.software].content === 'mod') return key
-    return `${(await readProperties(servers.folderOf(unit.stored.id)))['level-name'] || 'world'}${suffix}`
+    return `${await activeWorld(servers.folderOf(unit.stored.id))}${suffix}`
   }
 
   const begin = async (unit: Unit) => {

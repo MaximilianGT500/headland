@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { chown, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -11,6 +11,7 @@ import type { Config } from './config.ts'
 import type { Database } from './db.ts'
 import { CommandError, type Docker } from './docker.ts'
 import { missing, Refusal, textOf } from './errors.ts'
+import { readTextIn, removeIn, streamIn, writeIn } from './fence.ts'
 import type { JobControl, Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
 import { NETWORK, type Runtime } from './runtime.ts'
@@ -20,6 +21,8 @@ const LABEL = 'gg.headland.database'
 const PAPERS = '.headland'
 const LIST = 'datenbanken.json'
 const PATIENCE = 180_000
+const LONGEST_LIST = 1024 * 1024
+const LONGEST_LINE = 64 * 1024 * 1024
 const FALLBACK_USER = 999
 const ROOT = '--defaults-extra-file=/headland/client.cnf'
 
@@ -50,7 +53,7 @@ const makeSql = (full: string, password: string) =>
   ].join('\n')
 const dropSql = (full: string) => `DROP DATABASE IF EXISTS \`${full}\`;\nDROP USER IF EXISTS '${full}'@'%';`
 
-const DEFINER = /\s*DEFINER\s*=\s*(?:`[^`]*`|'[^']*'|\w+)@(?:`[^`]*`|'[^']*'|[\w%.]+)/i
+const DEFINER = /\s?DEFINER\s*=\s*(?:`[^`]*`|'[^']*'|\w+)@(?:`[^`]*`|'[^']*'|[\w%.]+)/i
 const clean = (part: Buffer) =>
   Buffer.from(
     part
@@ -61,14 +64,21 @@ const clean = (part: Buffer) =>
   )
 
 export async function* forOneDatabase(source: AsyncIterable<Buffer>): AsyncGenerator<Buffer> {
-  let rest: Buffer = Buffer.alloc(0)
+  let rest: Buffer[] = []
+  let length = 0
   for await (const chunk of source) {
-    const data = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk
-    const end = data.lastIndexOf(10) + 1
-    if (end > 0) yield clean(data.subarray(0, end))
-    rest = data.subarray(end)
+    const end = chunk.lastIndexOf(10) + 1
+    if (end > 0) {
+      yield clean(Buffer.concat([...rest, chunk.subarray(0, end)]))
+      rest = []
+      length = 0
+    }
+    if (end === chunk.length) continue
+    rest.push(chunk.subarray(end))
+    length += chunk.length - end
+    if (length > LONGEST_LINE) throw new Refusal(400, m`Das ist keine SQL-Datei. Es gehen .sql und .sql.gz.`)
   }
-  if (rest.length > 0) yield clean(rest)
+  if (length > 0) yield clean(Buffer.concat(rest))
 }
 
 export function createDatabases({
@@ -214,17 +224,27 @@ export function createDatabases({
     })
   const fill = async (server: string, { name, password }: Known, content: AsyncIterable<Buffer>, signal: AbortSignal) => {
     const full = fullName(server, name)
-    await run(['mariadb', '--no-defaults', '--sandbox', '--default-character-set=utf8mb4', `--user=${full}`, `--database=${full}`], {
-      env: [`MYSQL_PWD=${password}`],
-      input: forOneDatabase(content),
-      signal,
-    }).catch((error: unknown) => {
+    await run(
+      [
+        'mariadb',
+        '--no-defaults',
+        '--sandbox',
+        '--local-infile=0',
+        '--default-character-set=utf8mb4',
+        `--user=${full}`,
+        `--database=${full}`,
+      ],
+      {
+        env: [`MYSQL_PWD=${password}`],
+        input: forOneDatabase(content),
+        signal,
+      },
+    ).catch((error: unknown) => {
       throw error instanceof CommandError ? new Refusal(400, m`MariaDB nimmt das nicht an: ${inner(error.text)}`) : error
     })
   }
 
-  const papersOf = (root: string) => join(root, PAPERS)
-  const clear = (root: string) => rm(papersOf(root), { recursive: true, force: true })
+  const clear = (root: string) => removeIn(root, PAPERS)
 
   return {
     async state(server: string): Promise<DatabasesState> {
@@ -319,16 +339,13 @@ export function createDatabases({
       if (known.length === 0) return
       job?.step(m`Datenbanken werden gesichert`)
       await ensure()
-      const papers = papersOf(root)
       await clear(root)
-      await mkdir(papers, { recursive: true })
-      for (const { name } of known)
-        await pipeline(dump(fullName(server, name), job?.signal), createWriteStream(join(papers, `${name}.sql`), { mode: 0o600 }))
+      for (const { name } of known) await writeIn(root, `${PAPERS}/${name}.sql`, dump(fullName(server, name), job?.signal), { mode: 0o600 })
       const list = known.map(({ name, password }): Known => ({ name, password }))
-      await writeFile(join(papers, LIST), JSON.stringify(list), { mode: 0o600 })
+      await writeIn(root, `${PAPERS}/${LIST}`, JSON.stringify(list), { mode: 0o600 })
     },
     async unpack(server: string, root: string, job: JobControl | null = null) {
-      const text = await readFile(join(papersOf(root), LIST), 'utf8').catch(() => null)
+      const text = await readTextIn(root, `${PAPERS}/${LIST}`, LONGEST_LIST).catch(() => null)
       if (text === null) return
       const signal = job?.signal ?? new AbortController().signal
       try {
@@ -338,10 +355,15 @@ export function createDatabases({
         job?.step(m`Datenbanken werden eingespielt`)
         for (const known of list) {
           const full = fullName(server, known.name)
-          await sql(`DROP DATABASE IF EXISTS \`${full}\`;\n${makeSql(full, known.password)}`)
-          db.run('DELETE FROM databases WHERE server_id = ? AND name = ?', server, known.name)
-          store(server, known.name, known.password)
-          await fill(server, known, createReadStream(join(papersOf(root), `${known.name}.sql`)), signal)
+          const { body } = await streamIn(root, `${PAPERS}/${known.name}.sql`)
+          try {
+            await sql(`DROP DATABASE IF EXISTS \`${full}\`;\n${makeSql(full, known.password)}`)
+            db.run('DELETE FROM databases WHERE server_id = ? AND name = ?', server, known.name)
+            store(server, known.name, known.password)
+            await fill(server, known, body, signal)
+          } finally {
+            body.destroy()
+          }
         }
         changed(server)
       } catch (error) {

@@ -65,11 +65,14 @@ export function createMeetings(tools: {
   const coming = (server: string, now = Date.now()) => datesOf(server, now).filter(({ next, minutes }) => next + minutes * MINUTE > now)
 
   const speak = (unit: Unit, { title, text, next, game }: MeetingDate, left: number) => {
-    const { id } = unit.stored
+    const { id, software } = unit.stored
+    const heard = unit.state === 'running' && !SOFTWARE_INFO[software].proxy
     const clock = { at: next, form: 'time' } as const
     if (left === 0) {
       notify.meet(unit, m`${title} beginnt jetzt`, m`${text}`)
-      if (unit.state === 'running' && !game)
+      if (!heard || game) return
+      if (!stage.knows(id)) stage.whisper(id, '@a', inOwn(m`${title} beginnt jetzt`), 'gold')
+      else
         stage.announce(id, {
           way: 'title',
           text: title,
@@ -84,15 +87,16 @@ export function createMeetings(tools: {
     }
     const minutes = { n: left, one: m`Minute`, many: m`Minuten` }
     notify.meet(unit, m`${title} beginnt in ${minutes}`, m`Um ${clock}. ${text}`)
-    if (unit.state === 'running') stage.whisper(id, '@a', inOwn(m`${title} beginnt um ${clock}, in ${minutes}.`), 'gold')
+    if (heard) stage.whisper(id, '@a', inOwn(m`${title} beginnt um ${clock}, in ${minutes}.`), 'gold')
   }
+  const woken = new Map<string, number>()
   const tick = (now = Date.now()) => {
     for (const row of db.all<DateRow>('SELECT id, server_id, record, told FROM dates')) {
       const unit = servers.units.get(row.server_id)
       if (!unit) continue
       const date = read(row, now)
-      if (date.wake && now >= date.next - WAKES && now < date.next && row.told < date.next - WAKES && !isUp(unit.state)) {
-        db.run('UPDATE dates SET told = ? WHERE id = ?', Math.max(row.told, date.next - WAKES), row.id)
+      if (date.wake && now >= date.next - WAKES && now < date.next && woken.get(row.id) !== date.next && !isUp(unit.state)) {
+        woken.set(row.id, date.next)
         void servers
           .power(unit.stored.id, 'start')
           .catch((error: unknown) => console.error(`${unit.stored.name}:`, packText(reasonOf(error))))
@@ -106,7 +110,11 @@ export function createMeetings(tools: {
         if (now < mark || now > mark + LATE || row.told >= mark) continue
         db.run('UPDATE dates SET told = ? WHERE id = ?', mark, row.id)
         row.told = mark
-        speak(unit, date, left)
+        try {
+          speak(unit, date, left)
+        } catch (error) {
+          console.error(`${unit.stored.name}:`, packText(reasonOf(error)))
+        }
       }
     }
   }
@@ -161,6 +169,7 @@ export function createMeetings(tools: {
       const row = db.get<DateRow>('SELECT * FROM dates WHERE server_id = ? AND id = ?', server, id)
       if (!row) throw missing(m`Diesen Termin`)
       db.run('DELETE FROM dates WHERE id = ?', id)
+      woken.delete(id)
       changed(server)
       return read(row).title
     },

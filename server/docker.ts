@@ -1,4 +1,3 @@
-import { once } from 'node:events'
 import { Agent, request, type IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { m, type Text } from '../shared/speech.ts'
@@ -248,14 +247,26 @@ export function createDocker(address: string) {
       command: string[],
       { env = [], input, signal }: { env?: string[]; input?: AsyncIterable<Buffer> | Iterable<Buffer>; signal?: AbortSignal } = {},
     ): AsyncGenerator<Buffer, void> {
+      signal?.throwIfAborted()
       const { Id } = await ask<{ Id: string }>('POST', `/containers/${container}/exec`, {
         body: { AttachStdin: Boolean(input), AttachStdout: true, AttachStderr: true, Tty: false, Env: env, Cmd: command },
       })
       const socket = await hijack(`/exec/${Id}/start`, { body: { Detach: false, Tty: false } })
       const abort = () => socket.destroy()
       signal?.addEventListener('abort', abort, { once: true })
+      const drained = () =>
+        new Promise<void>((done) => {
+          const go = () => {
+            socket.off('drain', go).off('close', go)
+            done()
+          }
+          socket.on('drain', go).on('close', go)
+        })
       const feed = async () => {
-        for await (const part of input ?? []) if (!socket.write(part)) await Promise.race([once(socket, 'drain'), once(socket, 'close')])
+        for await (const part of input ?? []) {
+          if (socket.destroyed) return
+          if (!socket.write(part)) await drained()
+        }
         if (input) socket.end()
       }
       const fed = feed().catch((error: unknown) => {

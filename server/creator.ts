@@ -1,11 +1,11 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, rename, rm } from 'node:fs/promises'
 import { SOFTWARE_INFO, type Software } from '../shared/software.ts'
 import { inner, m } from '../shared/speech.ts'
 import type { NewServer } from '../shared/types.ts'
 import type { Backups } from './backups.ts'
 import { detect, flatten } from './detect.ts'
 import { textOf, Refusal } from './errors.ts'
+import { removeIn, within, writeIn } from './fence.ts'
 import type { Files } from './files.ts'
 import type { Jobs } from './jobs.ts'
 import type { Networks } from './network.ts'
@@ -94,7 +94,7 @@ export function createCreator(tools: {
           } else {
             if (input.pack) pack = await packs.fetchPack(input.pack, job)
             else if (upload && input.software !== 'custom') pack = await packs.fromUpload(upload)
-            else if (upload) await rename(upload, join(root, 'server.jar'))
+            else if (upload) await within(root, 'server.jar', (place) => rename(upload, place), { link: true })
             const wish = pack ?? { software: input.software, version: input.version, loader: input.loader ?? null }
             await packs.setUp(unit, wish, job)
             if (input.software === 'custom') await recognise(unit, input.version)
@@ -102,7 +102,8 @@ export function createCreator(tools: {
           }
           if (SOFTWARE_INFO[unit.stored.software].proxy) await networks.prepare(id)
           else {
-            await writeFile(join(root, 'eula.txt'), 'eula=true\n')
+            await removeIn(root, 'eula.txt')
+            await writeIn(root, 'eula.txt', 'eula=true\n')
             await writeProperties(root, {
               ...plan?.properties,
               ...(input.import || pack ? {} : { motd: input.name, 'level-seed': input.seed?.trim() ?? '' }),

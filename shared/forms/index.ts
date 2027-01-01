@@ -25,7 +25,7 @@ export function readForm(name: string, text: string, before: Form | null = null)
     const form = read(text, before)
     return form.fields.length > 0 ? form : null
   } catch (error) {
-    if (error instanceof Unreadable) return null
+    if (error instanceof Unreadable || error instanceof RangeError) return null
     throw error
   }
 }

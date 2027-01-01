@@ -1,10 +1,10 @@
-import { QueryClient, keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ErrorBody } from '@shared/types.ts'
 import { say, t } from './i18n.ts'
 
 const outside = {
   picture: (path: string) => `/api/${path}`,
-  save: (path: string) => location.assign(`/api/${path}`),
+  save: (path: string) => Object.assign(document.createElement('a'), { href: `/api/${path}`, download: '' }).click(),
   link: (path: string) => `${location.origin}${path}`,
   bytes: async (path: string): Promise<Uint8Array> => {
     const response = await fetch(`/api/${path}`)
@@ -79,8 +79,9 @@ export function upload<T>(
     call.upload.onprogress = (event) => event.lengthComputable && onProgress(event.loaded / event.total)
     call.onload = () => {
       const body = call.response as (T & Partial<ErrorBody>) | null
-      if (call.status < 400) done(body as T)
-      else fail(refused(call.status, body))
+      if (call.status < 400) return done(body as T)
+      if (call.status === 401) void queries.invalidateQueries({ queryKey: ['session'] })
+      fail(refused(call.status, body))
     }
     call.onerror = () => fail(new Error(t`Der Server ist gerade nicht erreichbar`))
     call.onabort = () => fail(new Error(t`Abgebrochen`))
@@ -98,17 +99,33 @@ export const queries = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 5000,
-      placeholderData: keepPreviousData,
       retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 2,
     },
   },
 })
 
+const CATALOG = 'catalog/'
+
+export const keepWithin =
+  (path: string) =>
+  <T>(before: T | undefined, query: { queryKey: readonly unknown[] } | undefined): T | undefined => {
+    const from = String(query?.queryKey[0])
+    return from === path || (from.startsWith(CATALOG) && path.startsWith(CATALOG)) ? before : undefined
+  }
+
+export const forgetAnswers = () => queries.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'session' })
+
 export const useApi = <T>(path: string, params: QueryParams = {}, enabled = true, refetchInterval: number | false = false) =>
-  useQuery<T, Error>({ queryKey: [path, params], queryFn: ({ signal }) => get<T>(path, params, signal), enabled, refetchInterval })
+  useQuery<T, Error>({
+    queryKey: [path, params],
+    queryFn: ({ signal }) => get<T>(path, params, signal),
+    placeholderData: keepWithin(path),
+    enabled,
+    refetchInterval,
+  })
 
 export const useAsk = <T>(path: string, body: unknown, enabled = true) =>
-  useQuery<T, Error>({ queryKey: [path, body], queryFn: () => send<T>('POST', path, body), enabled })
+  useQuery<T, Error>({ queryKey: [path, body], queryFn: () => send<T>('POST', path, body), placeholderData: keepWithin(path), enabled })
 
 const PAGE = 100
 
@@ -116,6 +133,7 @@ export function usePages<T extends { id: number }>(path: string, params: QueryPa
   const query = useInfiniteQuery({
     queryKey: [path, params, 'pages'],
     queryFn: ({ pageParam, signal }) => get<T[]>(path, { ...params, before: pageParam }, signal),
+    placeholderData: keepWithin(path),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.length === PAGE ? last.at(-1)!.id : null),
   })

@@ -21,12 +21,19 @@ import type { Database } from './db.ts'
 import { missing, Refusal } from './errors.ts'
 import { matchingStep, newSecret, otpAddress } from './totp.ts'
 
-const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: object) => Promise<Buffer>
+const stretch = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: object) => Promise<Buffer>
 const COST = { N: 32768, r: 8, p: 1, maxmem: 96 * 1024 * 1024 }
-const DAY = 24 * 60 * 60 * 1000
+const HOUR = 60 * 60 * 1000
+const DAY = 24 * HOUR
 const SESSION_DAYS = 30
 const TRIES = 5
+const MOST_CODES = 20
+const MOST_FAILURES = 10_000
 const MOST_DEVICES = 30
+const MOST_WAITING = 20
+const MOST_HASHING = 2
+const MOST_QUEUED = 40
+const SOON = 5
 const devicesOf = (user: string) => `devices:${user}`
 
 interface UserRow {
@@ -97,6 +104,52 @@ const higher = (one: Level, other: Level) => (LEVEL_ORDER[one] > LEVEL_ORDER[oth
 const read = <T>(text: string | null) => (text === null ? null : (JSON.parse(text) as T))
 export const isStaff = ({ admin, rights }: Pick<Who, 'admin' | 'rights'>) => admin || rights.length > 0
 
+const tooMany = (seconds: number) => new Refusal(429, m`Zu viele Versuche. Probier es in ${seconds} Sekunden noch einmal.`)
+
+let hashing = 0
+const queued: (() => void)[] = []
+const derive: typeof stretch = async (...values) => {
+  if (hashing >= MOST_HASHING) {
+    if (queued.length >= MOST_QUEUED) throw tooMany(SOON)
+    await new Promise<void>((go) => void queued.push(go))
+  } else hashing++
+  try {
+    return await stretch(...values)
+  } finally {
+    const next = queued.shift()
+    if (next) next()
+    else hashing--
+  }
+}
+
+export function createLines(most = MOST_WAITING) {
+  const lines = new Map<string, { last: Promise<unknown>; waiting: number }>()
+  return async <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const line = lines.get(key) ?? { last: Promise.resolve(), waiting: 0 }
+    if (line.waiting >= most) throw tooMany(SOON)
+    lines.set(key, line)
+    line.waiting++
+    const turn = line.last.then(work)
+    line.last = turn.catch(() => undefined)
+    try {
+      return await turn
+    } finally {
+      if (--line.waiting === 0) lines.delete(key)
+    }
+  }
+}
+
+export function netOf(ip: string): string {
+  const plain = ip.slice(0, 64).replace(/^::ffff:(?=\d+\.)/i, '')
+  if (!plain.includes(':')) return plain
+  const [front = [], back = []] = plain.split('::').map((part) => part.split(':').filter(Boolean))
+  const gap = Array.from({ length: Math.max(0, 8 - front.length - back.length) }, () => '0')
+  return [...front, ...gap, ...back]
+    .slice(0, 4)
+    .map((part) => Number.parseInt(part, 16).toString(16))
+    .join(':')
+}
+
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const token = () => randomBytes(32).toString('base64url')
 
@@ -116,7 +169,8 @@ export async function checkPassword(password: string, stored: string): Promise<b
 export type Auth = ReturnType<typeof createAuth>
 
 export function createAuth(db: Database) {
-  const failures = new Map<string, { count: number; until: number }>()
+  const failures = new Map<string, { count: number; until: number; at: number }>()
+  const inLine = createLines()
   const usedSteps = new Map<string, number>()
   let setupCode = db.get('SELECT id FROM users LIMIT 1') ? null : (db.readSetting<string>('setupCode') ?? randomBytes(6).toString('hex'))
   db.writeSetting('setupCode', setupCode)
@@ -159,19 +213,31 @@ export function createAuth(db: Database) {
 
   const guard = (place: string) => {
     const entry = failures.get(place)
-    if (entry && entry.until > Date.now())
-      throw new Refusal(429, m`Zu viele Versuche. Probier es in ${Math.ceil((entry.until - Date.now()) / 1000)} Sekunden noch einmal.`)
+    if (entry && entry.until > Date.now()) throw tooMany(Math.ceil((entry.until - Date.now()) / 1000))
   }
   let onLogin: (login: SignIn) => void = () => undefined
   let onSiege: (name: string, ip: string) => void = () => undefined
-  const fail = (place: string, name = '', ip = '') => {
-    const count = (failures.get(place)?.count ?? 0) + 1
-    if (count === TRIES && name) onSiege(name, ip)
-    failures.set(place, { count, until: count < TRIES ? 0 : Date.now() + Math.min(900, 2 ** (count - TRIES) * 15) * 1000 })
-    if (failures.size > 10000) failures.clear()
+  const tidy = () => {
+    if (failures.size <= MOST_FAILURES) return
+    const now = Date.now()
+    const drop = (old: (entry: { until: number; at: number }) => boolean) => {
+      for (const [place, entry] of failures) if (failures.size > MOST_FAILURES && old(entry)) failures.delete(place)
+    }
+    drop(({ until, at }) => until < now && at < now - HOUR)
+    drop(({ until }) => until < now)
+    drop(() => true)
+  }
+  const fail = (place: string, name = '', ip = '', free = TRIES) => {
+    const at = Date.now()
+    const known = failures.get(place)
+    const count = (known && known.at > at - DAY ? known.count : 0) + 1
+    if (count === free && name) onSiege(name, ip)
+    failures.delete(place)
+    failures.set(place, { count, at, until: count < free ? 0 : at + Math.min(900, 2 ** (count - free) * 15) * 1000 })
+    tidy()
   }
 
-  const placeOf = (name: string, ip: string) => `${ip}:${name.toLowerCase()}`
+  const placeOf = (name: string, ip: string) => `${netOf(ip)}:${name.slice(0, 64).toLowerCase()}`
   const prove = async (name: string, password: string, ip: string): Promise<UserRow> => {
     guard(placeOf(name, ip))
     const row = db.get<UserRow>('SELECT * FROM users WHERE name = ?', name)
@@ -183,6 +249,16 @@ export function createAuth(db: Database) {
     fail(placeOf(name, ip), row?.name, ip)
     throw new Refusal(401, m`Name oder Passwort stimmt nicht`)
   }
+
+  const knows = (id: string, password: string) =>
+    inLine(`password:${id}`, async () => {
+      const row = rowOf(id)
+      if (!row) throw missing(m`Das Konto`)
+      guard(`password:${id}`)
+      const right = !row.password || (await checkPassword(password, row.password))
+      if (!right) fail(`password:${id}`)
+      return right
+    })
 
   const open = (user: string, ip: string, agent: string, strong = false) => {
     const secret = token()
@@ -209,14 +285,30 @@ export function createAuth(db: Database) {
     return secret
   }
 
-  const add = async (name: string, password: string, admin: boolean) => {
-    if (db.get('SELECT id FROM users WHERE name = ?', name))
+  const nameFree = (name: string, except = '') => {
+    if (db.get('SELECT id FROM users WHERE name = ? AND id <> ?', name, except))
       throw new Refusal(409, m`Den Namen gibt es schon`, { name: m`Den Namen gibt es schon` })
+  }
+  const add = async (name: string, password: string, admin: boolean) => {
+    nameFree(name)
     const id = randomUUID()
     const hash = password ? await hashPassword(password) : ''
+    nameFree(name)
     db.run('INSERT INTO users (id, name, password, admin, created_at) VALUES (?, ?, ?, ?, ?)', id, name, hash, admin ? 1 : 0, Date.now())
     return id
   }
+
+  const keepInvite = ({ id, hash, admin, servers, expires_at, role_id, quota }: InviteRow) =>
+    db.run(
+      'INSERT INTO invites (id, hash, admin, servers, expires_at, role_id, quota) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id,
+      hash,
+      admin,
+      servers,
+      expires_at,
+      role_id,
+      quota,
+    )
 
   const admins = () => db.get<{ n: number }>('SELECT count(*) AS n FROM users WHERE admin = 1')!.n
 
@@ -229,8 +321,13 @@ export function createAuth(db: Database) {
     return db.run('DELETE FROM recovery WHERE user_id = ? AND hash = ?', row.id, digest(code.trim().toLowerCase())) > 0
   }
   const confirm = (row: UserRow, code: string, ip: string) => {
+    guard(`code:${row.id}`)
     const right = checkCode(row, code)
-    if (!right) fail(placeOf(row.name, ip))
+    if (right) failures.delete(`code:${row.id}`)
+    else {
+      fail(placeOf(row.name, ip))
+      fail(`code:${row.id}`, '', '', MOST_CODES)
+    }
     return right
   }
 
@@ -265,6 +362,23 @@ export function createAuth(db: Database) {
     if (who.admin) return
     if (row.admin === 1 || !staysBelow(who, roleOf(row.role_id))) throw new Refusal(403, m`Diese Person hat mehr Rechte als du`)
   }
+  const exceeds = (who: Who, { id, level, areas }: Grant) => {
+    const own = accessOf({ ...who, key: null }, id)
+    return !own || LEVEL_ORDER[level] > LEVEL_ORDER[own.level] || areas.some((area) => !may(own, area))
+  }
+  const mayOwn = (who: Who, server: string) => {
+    const own = accessOf(who, server)
+    return who.admin || own?.owner === true || (own?.level === 'manage' && who.rights.includes('create'))
+  }
+  const checkEntry = (who: Who, row: UserRow) => {
+    checkTarget(who, row)
+    if (who.admin || who.id === row.id) return
+    if (
+      (row.quota !== null && !who.rights.includes('create')) ||
+      grantsOf(row.id).some((grant) => exceeds(who, grant) || (grant.owner && !mayOwn(who, grant.id)))
+    )
+      throw new Refusal(403, m`Diese Person hat mehr Rechte als du`)
+  }
   const grantsOf = (id: string) =>
     db
       .all<{ server_id: string; level: Level; areas: string; owner: number }>('SELECT * FROM access WHERE user_id = ?', id)
@@ -275,11 +389,7 @@ export function createAuth(db: Database) {
     const before = row ? grantsOf(row.id) : []
     const same = (one: Grant) =>
       before.some(({ id, level, areas }) => id === one.id && level === one.level && areas.join() === one.areas.join())
-    const beyond = wish.servers.some((grant) => {
-      if (same(grant)) return false
-      const own = accessOf({ ...who, key: null }, grant.id)
-      return !own || LEVEL_ORDER[grant.level] > LEVEL_ORDER[own.level] || grant.areas.some((area) => !may(own, area))
-    })
+    const beyond = wish.servers.some((grant) => !same(grant) && exceeds(who, grant))
     const quota = JSON.stringify(wish.quota) !== JSON.stringify(read<Quota>(row?.quota ?? null)) && !who.rights.includes('create')
     if (
       wish.admin ||
@@ -324,34 +434,39 @@ export function createAuth(db: Database) {
       return id
     },
     async setUp(code: string, name: string, password: string, ip: string, agent: string) {
-      guard(`setup:${ip}`)
+      guard(`setup:${netOf(ip)}`)
       if (!setupCode) throw new Refusal(409, m`Headland ist schon eingerichtet`)
       if (code !== setupCode) {
-        fail(`setup:${ip}`)
+        fail(`setup:${netOf(ip)}`)
         throw new Refusal(403, m`Der Code stimmt nicht`, { code: m`Der Code stimmt nicht. Er steht im Protokoll des Containers.` })
       }
-      const id = await add(name, password, true)
       setupCode = null
+      const id = await add(name, password, true).catch((error: unknown) => {
+        setupCode = code
+        throw error
+      })
       db.writeSetting('setupCode', null)
       return open(id, ip, agent)
     },
 
-    async signIn(name: string, password: string, code: string, ip: string, agent: string) {
-      const row = await prove(name, password, ip)
-      if (row.totp) {
-        if (!code) throw new Refusal(401, m`Gib den Code aus deiner App ein`, { code: '' })
-        if (!confirm(row, code, ip))
-          throw new Refusal(401, m`Der Code stimmt nicht`, { code: m`Der Code stimmt nicht oder ist abgelaufen` })
-      }
-      failures.delete(placeOf(name, ip))
-      return open(row.id, ip, agent)
-    },
-    async knock(name: string, password: string, ip: string) {
-      const row = await prove(name, password, ip)
-      if (whoOf(row).owes) throw new Refusal(403, m`Richte zuerst im Browser den zweiten Faktor ein`)
-      if (!row.totp) failures.delete(placeOf(name, ip))
-      return { who: whoOf(row), second: row.totp !== null }
-    },
+    signIn: (name: string, password: string, code: string, ip: string, agent: string) =>
+      inLine(netOf(ip), async () => {
+        const row = await prove(name, password, ip)
+        if (row.totp) {
+          if (!code) throw new Refusal(401, m`Gib den Code aus deiner App ein`, { code: '' })
+          if (!confirm(row, code, ip))
+            throw new Refusal(401, m`Der Code stimmt nicht`, { code: m`Der Code stimmt nicht oder ist abgelaufen` })
+        }
+        failures.delete(placeOf(name, ip))
+        return open(row.id, ip, agent)
+      }),
+    knock: (name: string, password: string, ip: string) =>
+      inLine(netOf(ip), async () => {
+        const row = await prove(name, password, ip)
+        if (whoOf(row).owes) throw new Refusal(403, m`Richte zuerst im Browser den zweiten Faktor ein`)
+        if (!row.totp) failures.delete(placeOf(name, ip))
+        return { who: whoOf(row), second: row.totp !== null }
+      }),
     confirm(id: string, code: string, ip: string) {
       const row = rowOf(id)
       if (!row?.totp) return false
@@ -427,6 +542,7 @@ export function createAuth(db: Database) {
     ownerOf: (server: string) =>
       db.get<UserRow>('SELECT users.* FROM access JOIN users ON users.id = access.user_id WHERE server_id = ? AND owner = 1', server)?.id ??
       null,
+    mayOwn,
     quotaOf: (id: string) => read<Quota>(rowOf(id)?.quota ?? null),
     setOwner(server: string, user: string | null) {
       if (user && !rowOf(user)) throw missing(m`Das Konto`)
@@ -438,13 +554,8 @@ export function createAuth(db: Database) {
     },
 
     async changePassword(id: string, before: string, next: string, keep: string) {
-      const row = rowOf(id)
-      if (!row) throw missing(m`Das Konto`)
-      guard(`password:${id}`)
-      if (row.password && !(await checkPassword(before, row.password))) {
-        fail(`password:${id}`)
+      if (!(await knows(id, before)))
         throw new Refusal(400, m`Das bisherige Passwort stimmt nicht`, { before: m`Das bisherige Passwort stimmt nicht` })
-      }
       db.run('UPDATE users SET password = ? WHERE id = ?', await hashPassword(next), id)
       db.run('DELETE FROM sessions WHERE user_id = ? AND hash <> ?', id, digest(keep))
     },
@@ -455,6 +566,7 @@ export function createAuth(db: Database) {
       return { secret, address: otpAddress(secret, row.name, db.readSetting<{ name?: string }>('brand')?.name ?? 'Headland') }
     },
     enableTwoFactor(id: string, secret: string, code: string) {
+      if (rowOf(id)?.totp) throw new Refusal(409, m`Der zweite Faktor ist schon eingeschaltet. Schalte ihn zuerst aus.`)
       if (matchingStep(secret, code) === null)
         throw new Refusal(400, m`Der Code stimmt nicht`, { code: m`Der Code stimmt nicht. Prüf die Uhrzeit deines Handys.` })
       const codes = Array.from({ length: 8 }, () => randomBytes(5).toString('hex'))
@@ -466,13 +578,7 @@ export function createAuth(db: Database) {
       return codes
     },
     async disableTwoFactor(id: string, password: string) {
-      const row = rowOf(id)
-      if (!row) throw missing(m`Das Konto`)
-      guard(`password:${id}`)
-      if (row.password && !(await checkPassword(password, row.password))) {
-        fail(`password:${id}`)
-        throw new Refusal(400, m`Das Passwort stimmt nicht`, { password: m`Das Passwort stimmt nicht` })
-      }
+      if (!(await knows(id, password))) throw new Refusal(400, m`Das Passwort stimmt nicht`, { password: m`Das Passwort stimmt nicht` })
       db.run('UPDATE users SET totp = NULL WHERE id = ?', id)
       db.run('DELETE FROM recovery WHERE user_id = ?', id)
     },
@@ -504,17 +610,18 @@ export function createAuth(db: Database) {
     add,
     checkWish: (who: Who, wish: Wish) => checkWish(who, wish, null),
     async change(id: string, input: Wish, by: Who | null = null) {
+      const fresh = input.password ? await hashPassword(input.password) : null
       const row = rowOf(id)
       if (!row) throw missing(m`Das Konto`)
       if (by) {
-        checkTarget(by, row)
+        if (fresh) checkEntry(by, row)
+        else checkTarget(by, row)
         checkWish(by, input, row)
       }
       if (row.admin === 1 && !input.admin && admins() === 1) throw new Refusal(409, m`Eine Person muss Administrator bleiben`)
       const name = input.name ?? row.name
-      if (name !== row.name && db.get('SELECT id FROM users WHERE name = ? AND id <> ?', name, id))
-        throw new Refusal(409, m`Den Namen gibt es schon`, { name: m`Den Namen gibt es schon` })
-      const password = input.password ? await hashPassword(input.password) : row.password
+      if (name !== row.name) nameFree(name, id)
+      const password = fresh ?? row.password
       const owned = new Set(grantsOf(id).flatMap(({ id: server, owner }) => (owner ? [server] : [])))
       db.tx(() => {
         db.run(
@@ -532,7 +639,7 @@ export function createAuth(db: Database) {
         for (const entry of input.servers)
           if (!owned.has(entry.id))
             db.run(
-              'INSERT INTO access (server_id, user_id, level, areas) VALUES (?, ?, ?, ?)',
+              'INSERT OR REPLACE INTO access (server_id, user_id, level, areas) VALUES (?, ?, ?, ?)',
               entry.id,
               id,
               entry.level,
@@ -551,27 +658,27 @@ export function createAuth(db: Database) {
     dropTwoFactor(id: string, by: Who) {
       const row = rowOf(id)
       if (!row) throw missing(m`Das Konto`)
-      checkTarget(by, row)
+      checkEntry(by, row)
       db.run('UPDATE users SET totp = NULL WHERE id = ?', id)
       db.run('DELETE FROM recovery WHERE user_id = ?', id)
     },
     resetLink(id: string, by: Who) {
       const row = rowOf(id)
       if (!row) throw missing(m`Das Konto`)
-      checkTarget(by, row)
+      checkEntry(by, row)
       const code = randomBytes(24).toString('base64url')
       db.run('DELETE FROM resets WHERE user_id = ? OR expires_at < ?', id, Date.now())
       db.run('INSERT INTO resets (hash, user_id, expires_at) VALUES (?, ?, ?)', digest(code), id, Date.now() + DAY)
       return code
     },
     isReset(code: string, ip: string) {
-      guard(`reset:${ip}`)
+      guard(`reset:${netOf(ip)}`)
       const found = db.get<{ name: string }>(
         'SELECT users.name FROM resets JOIN users ON users.id = resets.user_id WHERE hash = ? AND expires_at > ?',
         digest(code),
         Date.now(),
       )
-      if (!found) fail(`reset:${ip}`)
+      if (!found) fail(`reset:${netOf(ip)}`)
       return found?.name ?? null
     },
     async reset(code: string, password: string, ip: string) {
@@ -579,6 +686,7 @@ export function createAuth(db: Database) {
       if (!row || !this.isReset(code, ip)) throw new Refusal(410, m`Dieser Link gilt nicht mehr`)
       const hash = await hashPassword(password)
       db.tx(() => {
+        if (db.run('DELETE FROM resets WHERE hash = ?', digest(code)) === 0) throw new Refusal(410, m`Dieser Link gilt nicht mehr`)
         db.run('UPDATE users SET password = ? WHERE id = ?', hash, row.user_id)
         db.run('DELETE FROM resets WHERE user_id = ?', row.user_id)
         db.run('DELETE FROM sessions WHERE user_id = ?', row.user_id)
@@ -641,16 +749,15 @@ export function createAuth(db: Database) {
       const code = randomBytes(18).toString('base64url')
       const id = randomUUID()
       db.run('DELETE FROM invites WHERE expires_at < ?', Date.now())
-      db.run(
-        'INSERT INTO invites (id, hash, admin, servers, expires_at, role_id, quota) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      keepInvite({
         id,
-        digest(code),
-        admin ? 1 : 0,
-        JSON.stringify(servers),
-        Date.now() + days * DAY,
-        role,
-        quota ? JSON.stringify(quota) : null,
-      )
+        hash: digest(code),
+        admin: admin ? 1 : 0,
+        servers: JSON.stringify(servers),
+        expires_at: Date.now() + days * DAY,
+        role_id: role,
+        quota: quota ? JSON.stringify(quota) : null,
+      })
       return { id, code }
     },
     invites: (): Invite[] =>
@@ -666,22 +773,25 @@ export function createAuth(db: Database) {
         })),
     revoke: (id: string) => db.run('DELETE FROM invites WHERE id = ?', id) > 0,
     isInvited(code: string, ip: string) {
-      guard(`invite:${ip}`)
+      guard(`invite:${netOf(ip)}`)
       const found = Boolean(db.get('SELECT id FROM invites WHERE hash = ? AND expires_at > ?', digest(code), Date.now()))
-      if (!found) fail(`invite:${ip}`)
+      if (!found) fail(`invite:${netOf(ip)}`)
       return found
     },
     async accept(code: string, name: string, password: string, ip: string, agent: string) {
       const row = db.get<InviteRow>('SELECT * FROM invites WHERE hash = ? AND expires_at > ?', digest(code), Date.now())
-      if (!row || !this.isInvited(code, ip)) throw new Refusal(410, m`Diese Einladung gilt nicht mehr`)
-      const id = await add(name, password, row.admin === 1)
+      if (!row || !this.isInvited(code, ip) || db.run('DELETE FROM invites WHERE id = ?', row.id) === 0)
+        throw new Refusal(410, m`Diese Einladung gilt nicht mehr`)
+      const id = await add(name, password, row.admin === 1).catch((error: unknown) => {
+        keepInvite(row)
+        throw error
+      })
       await this.change(id, {
         admin: row.admin === 1,
         role: row.role_id,
         quota: read<Quota>(row.quota),
         servers: JSON.parse(row.servers) as Invite['servers'],
       })
-      db.run('DELETE FROM invites WHERE id = ?', row.id)
       return open(id, ip, agent)
     },
     remove(id: string, by: Who) {

@@ -25,7 +25,10 @@ export function createGreeter({ db, live, servers, stage }: { db: Database; live
   const changed = (server: string) => live.changed(`servers/${server}/polls`)
 
   const fill = (unit: Unit, player: string) => (text: string) =>
-    text.replaceAll('{player}', player).replaceAll('{players}', String(unit.online.size)).replaceAll('{server}', unit.stored.name)
+    text
+      .replaceAll('{player}', player)
+      .replaceAll('{players}', String(unit.online.size))
+      .replaceAll('{server}', () => unit.stored.name)
   const run = (unit: Unit, commands: string, player: string) => {
     for (const command of commands.split('\n')) {
       const line = fill(unit, player)(command).trim().replace(/^\//, '')

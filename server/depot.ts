@@ -43,7 +43,8 @@ export function seal(key: Buffer, path: string, data: Buffer): Buffer {
 
 export function unseal(key: Buffer, path: string, data: Buffer): Buffer {
   try {
-    const cipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, NONCE))
+    if (data.length < NONCE + TAG) throw new RangeError()
+    const cipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, NONCE), { authTagLength: TAG })
       .setAAD(Buffer.from(path))
       .setAuthTag(data.subarray(data.length - TAG))
     return Buffer.concat([cipher.update(data.subarray(NONCE, data.length - TAG)), cipher.final()])

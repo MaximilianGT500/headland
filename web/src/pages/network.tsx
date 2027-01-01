@@ -157,7 +157,7 @@ function Members({ server, network }: { server: ServerDetail; network: Network }
         onSave={() =>
           save.mutate(undefined, {
             onSuccess: () => {
-              setDraft(null)
+              setDraft((now) => (now === draft ? null : now))
               notify(t`Netzwerk gespeichert`)
             },
             onError: complain,

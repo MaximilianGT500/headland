@@ -1,14 +1,17 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { copyFile, constants, mkdir, rename, rm, stat, utimes } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { randomUUID } from 'node:crypto'
 import { m } from '../shared/speech.ts'
 import { Refusal } from './errors.ts'
+import { within } from './fence.ts'
 
 const MINUTE = 60 * 1000
+const MOST_REMEMBERED = 500
+const LENGTHS = { sha512: 128, sha256: 64, sha1: 40, md5: 32 } as const
+const SUMS = ['sha512', 'sha256', 'sha1', 'md5'] as const
 
 export interface Download {
   url: string
@@ -22,17 +25,32 @@ export interface Download {
 export type Web = ReturnType<typeof createWeb>
 
 const hostOf = (url: string) => new URL(url).hostname
+const damaged = (url: string) => new Refusal(502, m`Die Datei von ${hostOf(url)} ist beschädigt angekommen. Die Prüfsumme stimmt nicht.`)
+
+function sumOf(file: Download): { kind: (typeof SUMS)[number]; sum: string } | null {
+  const kind = SUMS.find((one) => file[one])
+  if (!kind) return null
+  const sum = String(file[kind]).toLowerCase()
+  if (sum.length !== LENGTHS[kind] || !/^[\da-f]+$/.test(sum)) throw damaged(file.url)
+  return { kind, sum }
+}
 
 export async function inParallel<T>(items: readonly T[], width: number, work: (item: T, index: number) => Promise<void>) {
   let next = 0
+  const problems: unknown[] = []
   await Promise.all(
     Array.from({ length: Math.min(width, items.length) }, async () => {
-      while (next < items.length) {
+      while (next < items.length && problems.length === 0) {
         const index = next++
-        await work(items[index]!, index)
+        try {
+          await work(items[index]!, index)
+        } catch (error) {
+          problems.push(error)
+        }
       }
     }),
   )
+  if (problems.length > 0) throw problems[0]
 }
 
 export function createWeb(agent: string, cacheFolder: string, tempFolder: string) {
@@ -65,15 +83,49 @@ export function createWeb(agent: string, cacheFolder: string, tempFolder: string
     const value = work()
     remembered.set(key, { until: Date.now() + minutes * MINUTE, value })
     value.catch(() => remembered.delete(key))
-    if (remembered.size > 500) for (const [old, entry] of remembered) if (entry.until < Date.now()) remembered.delete(old)
+    if (remembered.size > MOST_REMEMBERED) {
+      for (const [old, entry] of remembered) if (entry.until < Date.now()) remembered.delete(old)
+      for (const old of remembered.keys()) {
+        if (remembered.size <= MOST_REMEMBERED) break
+        remembered.delete(old)
+      }
+    }
     return value
   }
 
+  const data = dirname(cacheFolder)
+  const yardOf = (target: string) => {
+    const [kind = '', id = '', ...rest] = relative(data, target).split(sep)
+    const shared = kind === 'servers' || kind === 'run' || (kind === 'temp' && id.startsWith('probe-'))
+    return shared && rest.length > 0
+      ? { root: join(data, kind, id), path: rest.join(sep) }
+      : { root: dirname(target), path: basename(target) }
+  }
+  const put = async (target: string, bring: (fresh: string) => Promise<void>) => {
+    const { root, path } = yardOf(target)
+    await mkdir(root, { recursive: true })
+    await within(
+      root,
+      path,
+      async (place) => {
+        const fresh = join(dirname(place), `.${randomUUID()}.neu`)
+        try {
+          await bring(fresh)
+          await rename(fresh, place)
+        } catch (error) {
+          await rm(fresh, { force: true })
+          throw error
+        }
+      },
+      { make: true },
+    )
+  }
+
   const fetchTo = async (file: Download, target: string, onBytes: (count: number) => void, signal?: AbortSignal) => {
+    const wanted = sumOf(file)
     const response = await ask(file.url, signal ? { signal } : {}, 60 * 30)
     if (!response.ok || !response.body) throw new Refusal(502, m`${hostOf(file.url)} antwortet mit ${response.status}`)
-    const kind = file.sha512 ? 'sha512' : file.sha256 ? 'sha256' : file.sha1 ? 'sha1' : file.md5 ? 'md5' : null
-    const hash = kind ? createHash(kind) : null
+    const hash = wanted ? createHash(wanted.kind) : null
     const temp = join(tempFolder, randomUUID())
     await mkdir(tempFolder, { recursive: true })
     try {
@@ -88,10 +140,8 @@ export function createWeb(agent: string, cacheFolder: string, tempFolder: string
         }),
         createWriteStream(temp),
       )
-      if (kind && hash!.digest('hex') !== file[kind]!.toLowerCase())
-        throw new Refusal(502, m`Die Datei von ${hostOf(file.url)} ist beschädigt angekommen. Die Prüfsumme stimmt nicht.`)
-      await mkdir(dirname(target), { recursive: true })
-      await rename(temp, target)
+      if (wanted && hash!.digest('hex') !== wanted.sum) throw damaged(file.url)
+      await put(target, (fresh) => rename(temp, fresh))
     } finally {
       await rm(temp, { force: true })
     }
@@ -109,18 +159,15 @@ export function createWeb(agent: string, cacheFolder: string, tempFolder: string
     forget: () => remembered.clear(),
 
     async download(file: Download, target: string, onBytes: (count: number) => void = () => undefined, signal?: AbortSignal) {
-      const key = file.sha512 ?? file.sha256 ?? file.sha1
-      if (!key) return fetchTo(file, target, onBytes, signal)
-      const stored = join(cacheFolder, 'files', key.slice(0, 2), key)
+      const wanted = sumOf(file)
+      if (!wanted || wanted.kind === 'md5') return fetchTo(file, target, onBytes, signal)
+      const stored = join(cacheFolder, 'files', wanted.sum.slice(0, 2), wanted.sum)
       const known = await stat(stored).catch(() => null)
       if (known && (!file.size || known.size === file.size)) {
         onBytes(known.size)
         await utimes(stored, new Date(), new Date())
       } else await fetchTo(file, stored, onBytes, signal)
-      await mkdir(dirname(target), { recursive: true })
-      const temp = `${target}.neu`
-      await copyFile(stored, temp, constants.COPYFILE_FICLONE)
-      await rename(temp, target)
+      await put(target, (fresh) => copyFile(stored, fresh, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL))
     },
   }
 }

@@ -45,7 +45,7 @@ export interface Question {
 export interface Answer {
   raw: unknown
   calls: Call[]
-  end: 'done' | 'long' | 'refused'
+  end: 'done' | 'long' | 'refused' | 'cut'
   input: number
   output: number
 }
@@ -178,7 +178,14 @@ const claude: Wire = {
                 block.type === 'tool_use' ? [{ id: block.id!, name: block.name!, input: broken.has(block) ? null : block.input! }] : [],
               )
             : [],
-          end: reason === 'refusal' ? 'refused' : reason === 'max_tokens' || reason === 'model_context_window_exceeded' ? 'long' : 'done',
+          end:
+            reason === null
+              ? 'cut'
+              : reason === 'refusal'
+                ? 'refused'
+                : reason === 'max_tokens' || reason === 'model_context_window_exceeded'
+                  ? 'long'
+                  : 'done',
           input,
           output,
         }
@@ -233,6 +240,7 @@ const responses: Wire = {
   reader(onText) {
     const items = new Map<number, OpenItem>()
     let end: Answer['end'] = 'done'
+    let over = false
     let input = 0
     let output = 0
     return {
@@ -243,6 +251,7 @@ const responses: Wire = {
         if (type === 'response.output_item.done') items.set(index!, item!)
         if (type === 'response.incomplete') end = response?.incomplete_details?.reason === 'content_filter' ? 'refused' : 'long'
         if (type !== 'response.completed' && type !== 'response.incomplete') return
+        over = true
         input = response?.usage?.input_tokens ?? 0
         output = response?.usage?.output_tokens ?? 0
       },
@@ -255,7 +264,7 @@ const responses: Wire = {
           calls: raw.flatMap((item) =>
             item.type === 'function_call' ? [{ id: item.call_id!, name: item.name!, input: inputOf(item.arguments) }] : [],
           ),
-          end,
+          end: over ? end : 'cut',
           input,
           output,
         }

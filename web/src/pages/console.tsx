@@ -9,7 +9,7 @@ import { Macros } from '../app/macros.tsx'
 import { isUp, PowerButtons } from '../app/power.tsx'
 import { HeldNotice, ProblemNotice, RunningJob, useServer, useKnownServer } from '../app/server.tsx'
 import { VerdictNotice } from '../app/verdict.tsx'
-import { readLog, type LogLine } from '../lib/ansi.ts'
+import { addLines, type LogLine } from '../lib/ansi.ts'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { complete } from '../lib/complete.ts'
 import { bytes, decimal, duration, gigabytes, percent } from '../lib/format.ts'
@@ -46,17 +46,7 @@ export function useConsole(id: string): LogLine[] {
     timer.current = null
     const items = waiting.current
     waiting.current = []
-    setLines((before) => {
-      const cleared = items.findLastIndex(({ seq }) => seq === 0)
-      const next = cleared >= 0 ? [] : before.slice(-KEEP)
-      let weight = next.at(-1)?.weight ?? 'info'
-      for (const item of items.slice(cleared + 1).slice(-KEEP)) {
-        const line = readLog(item, weight)
-        weight = line.weight
-        next.push(line)
-      }
-      return next.slice(-KEEP)
-    })
+    setLines((before) => addLines(before, items, KEEP))
   }
   useLive<ConsoleLine>(`console:${id}`, (items, first) => {
     if (first) waiting.current = [{ seq: 0, text: '' }, ...items]
@@ -286,7 +276,7 @@ export function ConsolePage() {
           <>
             <Address server={server.data} />
             <PowerButtons server={server.data} solid />
-            <More server={server.data} />
+            <More key={server.data.id} server={server.data} />
           </>
         )
       }

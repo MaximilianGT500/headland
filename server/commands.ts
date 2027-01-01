@@ -1,17 +1,17 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
 import type { CommandNode, GameRule, GameRules } from '../shared/types.ts'
 import type { Config } from './config.ts'
 import { Refusal } from './errors.ts'
+import { listIn, readIn, statIn } from './fence.ts'
 import { dig, isCompound, readNbt, type Tag } from './nbt.ts'
 import { readProperties } from './properties.ts'
 import type { Servers } from './servers.ts'
 import type { Web } from './web.ts'
 import { settingsPlaces } from './worlds.ts'
-import { openZip } from './zip.ts'
+import { openZipIn } from './zip.ts'
 
 interface RawNode {
   type: 'root' | 'literal' | 'argument'
@@ -24,6 +24,8 @@ interface RawNode {
 
 const USUAL =
   'ban ban-ip banlist deop difficulty effect gamemode gamerule give help kick kill list msg op pardon pardon-ip reload save-all save-off save-on say seed setworldspawn spawnpoint stop summon teleport tellraw time title tp weather whitelist worldborder'
+const LARGEST = 1024 * 1024
+const LARGEST_WORLD = 64 * 1024 * 1024
 const PROXY = 'glist server send velocity shutdown end'
 const PLAIN: CommandNode = { x: true }
 const literals = (names: string): CommandNode => ({ n: Object.fromEntries(names.split(' ').map((name) => [name, PLAIN])) })
@@ -46,8 +48,10 @@ export function createCommands({ config, servers, web }: { config: Config; serve
   const treeOf = async (version: string): Promise<CommandNode | null> => {
     if (!/^[\w.-]+$/.test(version)) return null
     const file = join(config.folders.cache, 'befehle', `${version}.json`)
-    const saved = await readFile(file, 'utf8').catch(() => null)
-    if (saved) return JSON.parse(saved) as CommandNode
+    const saved = await readFile(file, 'utf8')
+      .then((text) => JSON.parse(text) as CommandNode)
+      .catch(() => null)
+    if (saved) return saved
     const raw = await web
       .cached<RawNode>(`https://raw.githubusercontent.com/misode/mcmeta/${version}-summary/commands/data.min.json`, 60)
       .catch(() => null)
@@ -59,13 +63,13 @@ export function createCommands({ config, servers, web }: { config: Config; serve
   }
 
   const pluginCommands = async (server: string) => {
-    const folder = join(servers.folderOf(server), 'plugins')
+    const root = servers.folderOf(server)
     const names: string[] = []
-    for (const file of (await readdir(folder).catch(() => [] as string[])).filter((name) => name.endsWith('.jar'))) {
-      const zip = await openZip(join(folder, file)).catch(() => null)
+    for (const { name: file } of (await listIn(root, 'plugins').catch(() => [])).filter(({ name }) => name.endsWith('.jar'))) {
+      const zip = await openZipIn(root, `plugins/${file}`).catch(() => null)
       if (!zip) continue
       const entry = zip.find('plugin.yml')
-      const text = entry ? (await zip.read(entry).catch(() => Buffer.alloc(0))).toString('utf8') : ''
+      const text = entry ? (await zip.read(entry, LARGEST).catch(() => Buffer.alloc(0))).toString('utf8') : ''
       await zip.close()
       const block = /^commands:\s*\r?\n((?:[ \t]+.*\r?\n?|\s*\r?\n)*)/m.exec(text)?.[1] ?? ''
       const indent = /^([ \t]+)\S/.exec(block)?.[1]
@@ -77,8 +81,9 @@ export function createCommands({ config, servers, web }: { config: Config; serve
   const rulesFile = async (server: string) => {
     const root = servers.folderOf(server)
     const world = (await readProperties(root))['level-name'] || 'world'
-    const modern = settingsPlaces(join(root, world), 'game_rules.dat').find((place) => existsSync(place))
-    return modern ? { file: modern, path: ['data'] } : { file: join(root, world, 'level.dat'), path: ['Data', 'GameRules'] }
+    const known = async (place: string) => (await statIn(root, place).catch(() => null))?.isFile()
+    for (const place of settingsPlaces(world, 'game_rules.dat')) if (await known(place)) return { root, place, path: ['data'] }
+    return { root, place: join(world, 'level.dat'), path: ['Data', 'GameRules'] }
   }
 
   return {
@@ -95,8 +100,12 @@ export function createCommands({ config, servers, web }: { config: Config; serve
 
     async rules(server: string): Promise<GameRules> {
       const { stored } = servers.need(server)
-      const { file, path } = await rulesFile(server)
-      const [tree, raw, info] = await Promise.all([treeOf(stored.version), readFile(file).catch(() => null), stat(file).catch(() => null)])
+      const { root, place, path } = await rulesFile(server)
+      const [tree, raw, info] = await Promise.all([
+        treeOf(stored.version),
+        readIn(root, place, LARGEST_WORLD).catch(() => null),
+        statIn(root, place).catch(() => null),
+      ])
       const values = new Map<string, string>()
       const found = raw ? dig(readNbt(raw), ...path) : undefined
       const inner = isCompound(found) && isCompound(found.rules) ? found.rules : found

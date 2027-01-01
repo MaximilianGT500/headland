@@ -8,8 +8,8 @@ export interface DiffLine {
 const MOST_CELLS = 6_000_000
 
 export function diffOf(before: string, after: string): DiffLine[] {
-  const old = before.split('\n')
-  const fresh = after.split('\n')
+  const old = before.split(/\r?\n/)
+  const fresh = after.split(/\r?\n/)
   let start = 0
   while (start < old.length && start < fresh.length && old[start] === fresh[start]) start++
   let end = 0

@@ -66,7 +66,7 @@ function Talk({ server }: { server: ServerDetail }) {
   const submit = (event: SubmitEvent) => {
     event.preventDefault()
     if (!text.trim()) return
-    speak.mutate(undefined, { onSuccess: () => setText(''), onError: complain })
+    speak.mutate(undefined, { onSuccess: () => setText((now) => (now === text ? '' : now)), onError: complain })
   }
   return (
     <Loaded query={past}>
@@ -460,7 +460,7 @@ function Replies({ server }: { server: ServerDetail }) {
             { replies: list },
             {
               onSuccess: () => {
-                setDraft(null)
+                setDraft((now) => (now === draft ? null : now))
                 notify(t`Gespeichert`, t`Die Chatbefehle gelten sofort.`)
               },
               onError: complainOutsideFields,

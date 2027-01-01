@@ -1,8 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parentPort } from 'node:worker_threads'
 import { packText } from '../shared/speech.ts'
-import { heightsOf, outsideOf, packLayers, paintRegion, shrink, spliceRegion, trimRegion } from './anvil.ts'
+import { heightsOf, outsideOf, packLayers, paintRegion, readRegion, shrink, spliceRegion, trimRegion } from './anvil.ts'
 import { checkBlocks, fingerprint, hashFile, restoreFile, storeFile } from './blocks.ts'
 import { textOf } from './errors.ts'
 import { drawPicture, spacesIn } from './pictures/paint.ts'
@@ -13,7 +13,7 @@ import { wasteIn, weigh, weighServer } from './weigh.ts'
 const SIDE = 512
 
 function paintTile(region: string, roofed: boolean, target: string): boolean {
-  const painted = paintRegion(readFileSync(region), roofed, outsideOf(region))
+  const painted = paintRegion(readRegion(region), roofed, outsideOf(region))
   const { pixels, chunks, tops, shine } = painted
   mkdirSync(dirname(target), { recursive: true })
   for (const [name, body] of [

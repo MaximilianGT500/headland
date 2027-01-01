@@ -70,6 +70,8 @@ If a level is not quite enough, add **individual rights**: starting and stopping
 
 Anyone who may change files or enter commands can give themselves more rights in the game. Only give these two to people you trust.
 
+Commands in tasks, buttons, macros, replies and rewards can only be changed by people who may also use the console. With **tasks** or **settings** alone, everything else works.
+
 ## Roles
 
 A role opens parts of the administration or all servers at once. Only administrators can create and change them.
@@ -83,7 +85,7 @@ A role opens parts of the administration or all servers at once. Only administra
 | Settings      | Address, keys, notifications, offsite backup and SFTP                 |
 | Activity log  | Who changed what and when                                             |
 
-Nobody can give more rights than they have, and nobody can change an account that may do more than their own. The server checks this on every request.
+Nobody can give more rights than they have, and nobody can change an account that may do more than their own. The owner of a server can only be chosen by its owner or by people who manage it and may create servers. The server checks this on every request.
 
 ## Own servers with a quota
 

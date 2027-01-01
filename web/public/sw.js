@@ -8,7 +8,8 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const to = new URL(event.notification.data?.to ?? '/', self.location.origin).href
+  const wanted = new URL(event.notification.data?.to ?? '/', self.location.origin)
+  const to = wanted.origin === self.location.origin ? wanted.href : `${self.location.origin}/`
   const open = async () => {
     const pages = await self.clients.matchAll({ type: 'window' })
     const page = pages.find(({ url }) => url === to) ?? pages[0]

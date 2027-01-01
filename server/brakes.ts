@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { SOFTWARE_INFO } from '../shared/software.ts'
@@ -8,8 +7,10 @@ import type { BrakeArea, BrakePart, Brakes, ContentFile } from '../shared/types.
 import type { Config } from './config.ts'
 import type { Content } from './content.ts'
 import { Refusal } from './errors.ts'
+import { removeIn, writeIn } from './fence.ts'
 import type { JobControl, Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
+import { readPaper } from './runtime.ts'
 import type { Servers } from './servers.ts'
 
 const AREAS = [
@@ -30,20 +31,41 @@ const GRACE = 30_000
 const SMALLEST = 0.002
 const LAST = 'bremse.json'
 
+const count = z.number().int().min(0)
+const title = z.string().max(1000)
 const answerShape = z.object({
   id: z.string(),
-  every: z.number(),
-  samples: z.number(),
-  idle: z.number(),
-  shares: z.array(
-    z.object({
-      kind: z.enum(['jar', 'mixin', 'game']),
-      name: z.string(),
-      count: z.number(),
-      methods: z.array(z.tuple([z.string(), z.number()])),
-    }),
-  ),
+  every: count,
+  samples: count,
+  idle: count,
+  shares: z
+    .array(
+      z.object({
+        kind: z.enum(['jar', 'mixin', 'game']),
+        name: title,
+        count,
+        methods: z.array(z.tuple([title, count])).max(50),
+      }),
+    )
+    .max(200),
 })
+const resultShape = z.object({
+  at: z.number(),
+  seconds: z.number(),
+  busy: z.number(),
+  players: count,
+  tick: z.number().nullable(),
+  parts: z
+    .array(
+      z.object({
+        area: z.enum(AREAS).nullable(),
+        name: title,
+        share: z.number(),
+        methods: z.array(z.object({ name: title, share: z.number() })).max(50),
+      }),
+    )
+    .max(200),
+}) satisfies z.ZodType<Brakes>
 export type BrakeAnswer = z.infer<typeof answerShape>
 
 export function readBrakes(
@@ -83,29 +105,31 @@ export function createBrakes({
   live: Live
   servers: Servers
 }) {
-  const placeOf = (server: string, name: string) => join(config.folders.run, server, name)
+  const placeOf = (server: string) => join(config.folders.run, server)
 
   const measure = async (server: string, seconds: number, job: JobControl): Promise<void> => {
     const unit = servers.need(server)
     const id = randomUUID()
-    const question = placeOf(server, 'frage')
-    await rm(placeOf(server, 'antwort'), { force: true })
-    await writeFile(`${question}.neu`, `${id} ${seconds}`)
-    await rename(`${question}.neu`, question)
+    const place = placeOf(server)
+    const put = async (name: string, text: string) => {
+      await removeIn(place, name)
+      await writeIn(place, name, text)
+    }
+    await removeIn(place, 'antwort')
+    await put('frage', `${id} ${seconds}`)
     const begun = Date.now()
     for (;;) {
       job.signal.throwIfAborted()
       if (unit.state !== 'running') throw new Refusal(409, m`Der Server ist währenddessen ausgegangen`)
       const passed = Date.now() - begun
       if (passed > seconds * 1000 + GRACE) {
-        await rm(question, { force: true })
+        await removeIn(place, 'frage')
         throw new Refusal(409, m`Der Server hat nicht geantwortet. Starte ihn einmal neu und versuch es dann noch einmal.`)
       }
       job.step(m`Headland schaut dem Server zu`, Math.min(1, passed / (seconds * 1000)))
-      const text = await readFile(placeOf(server, 'antwort'), 'utf8').catch(() => '')
-      const found = text ? answerShape.safeParse(JSON.parse(text)) : null
-      if (found?.success && found.data.id === id) {
-        const { samples, idle } = found.data
+      const found = await readPaper(place, 'antwort', answerShape)
+      if (found?.id === id) {
+        const { samples, idle } = found
         if (samples === 0) throw new Refusal(409, m`Bei dieser Software findet Headland den Takt des Servers nicht`)
         const files = await content.list(server).then(
           (state) => state.files,
@@ -114,13 +138,13 @@ export function createBrakes({
         const result: Brakes = {
           at: Date.now(),
           seconds,
-          busy: 1 - idle / samples,
+          busy: Math.max(0, 1 - idle / samples),
           players: unit.online.size,
           tick: unit.stats?.tick ?? null,
-          parts: readBrakes(found.data, files),
+          parts: readBrakes(found, files),
         }
-        await writeFile(placeOf(server, LAST), JSON.stringify(result))
-        await rm(placeOf(server, 'antwort'), { force: true })
+        await put(LAST, JSON.stringify(result))
+        await removeIn(place, 'antwort')
         live.changed(`servers/${server}/brakes`)
         return
       }
@@ -129,10 +153,7 @@ export function createBrakes({
   }
 
   return {
-    async last(server: string): Promise<Brakes | null> {
-      const text = await readFile(placeOf(servers.need(server).stored.id, LAST), 'utf8').catch(() => '')
-      return text ? (JSON.parse(text) as Brakes) : null
-    },
+    last: async (server: string): Promise<Brakes | null> => readPaper(placeOf(servers.need(server).stored.id), LAST, resultShape),
     start(server: string, seconds: number) {
       const unit = servers.need(server)
       if (SOFTWARE_INFO[unit.stored.software].proxy) throw new Refusal(409, m`Bei einem Proxy gibt es keine Ticks`)

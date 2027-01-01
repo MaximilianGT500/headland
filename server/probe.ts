@@ -1,5 +1,4 @@
-import { constants } from 'node:fs'
-import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { freemem } from 'node:os'
 import { join } from 'node:path'
 import { SOFTWARE_INFO } from '../shared/software.ts'
@@ -9,10 +8,11 @@ import type { Config } from './config.ts'
 import { createConsole, readSignal } from './console.ts'
 import { diagnose, ENDED } from './diagnose.ts'
 import { Refusal } from './errors.ts'
+import { listIn, removeIn, renameIn, statIn } from './fence.ts'
 import type { JobControl } from './jobs.ts'
 import { writeProperties } from './properties.ts'
 import type { Runtime } from './runtime.ts'
-import { isUp, type Servers } from './servers.ts'
+import { copyFileIn, isUp, type Servers } from './servers.ts'
 import { inParallel } from './web.ts'
 
 const MB = 1024 * 1024
@@ -49,19 +49,18 @@ export function signOf(lines: string[], title: string): string {
     .slice(0, 200)
 }
 
-async function copyTree(from: string, to: string, signal: AbortSignal): Promise<void> {
+async function copyTree(root: string, path: string, to: string, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted()
-  const entries = await readdir(from, { withFileTypes: true })
+  const entries = await listIn(root, path)
   if (entries.some(({ name }) => SIGNS_OF_WORLD.includes(name))) return
   await mkdir(to, { recursive: true })
-  await inParallel(entries, 8, async (entry) => {
-    const { name } = entry
-    if (LEFT_OUT.has(name.toLowerCase()) || /\.(?:mca|mcc|log|log\.gz)$/.test(name)) return
-    const [source, target] = [join(from, name), join(to, name)]
-    if (entry.isDirectory()) return copyTree(source, target, signal)
-    if (!entry.isFile() || (await stat(source)).size > HEAVY) return
-    await copyFile(source, target, constants.COPYFILE_FICLONE)
+  const wanted = entries
+    .filter(({ name }) => !LEFT_OUT.has(name.toLowerCase()) && !/\.(?:mca|mcc|log|log\.gz)$/.test(name))
+    .map((entry) => ({ entry, inside: path ? `${path}/${entry.name}` : entry.name, target: join(to, entry.name) }))
+  await inParallel(wanted, 8, async ({ entry, inside, target }) => {
+    if (entry.isFile() && ((await statIn(root, inside))?.size ?? Infinity) <= HEAVY) await copyFileIn(root, inside, target)
   })
+  for (const { entry, inside, target } of wanted) if (entry.isDirectory()) await copyTree(root, inside, target, signal)
 }
 
 export function createProbes({ config, runtime, servers }: { config: Config; runtime: Runtime; servers: Servers }) {
@@ -83,9 +82,9 @@ export function createProbes({ config, runtime, servers }: { config: Config; run
       const folder = join(config.folders.temp, `probe-${server}`)
       await rm(folder, { recursive: true, force: true })
       job.step(m`Eine Kopie ohne Welten wird angelegt`)
-      await copyTree(servers.folderOf(server), folder, job.signal)
-      const [active, aside] = [join(folder, place), join(folder, ASIDE)]
-      await mkdir(active, { recursive: true })
+      await copyTree(servers.folderOf(server), '', folder, job.signal)
+      const aside = join(folder, ASIDE)
+      await mkdir(join(folder, place), { recursive: true })
       await mkdir(aside, { recursive: true })
       if (!proxy)
         await writeProperties(folder, {
@@ -103,13 +102,13 @@ export function createProbes({ config, runtime, servers }: { config: Config; run
       let runs = 0
 
       const choose = async (wanted: Set<string>) => {
-        const jars = (name: string) => name.endsWith('.jar')
-        const [here, there] = await Promise.all([readdir(active), readdir(aside)])
-        await inParallel(here.filter(jars), 8, async (name) => {
-          if (!wanted.has(name)) await rename(join(active, name), join(aside, name))
+        const jarsIn = async (path: string) => (await listIn(folder, path)).map(({ name }) => name).filter((name) => name.endsWith('.jar'))
+        const [here, there] = [await jarsIn(place), await jarsIn(ASIDE)]
+        await inParallel(here, 8, async (name) => {
+          if (!wanted.has(name)) await renameIn(folder, `${place}/${name}`, `${ASIDE}/${name}`)
         })
-        await inParallel(there.filter(jars), 8, async (name) => {
-          if (wanted.has(name)) await rename(join(aside, name), join(active, name))
+        await inParallel(there, 8, async (name) => {
+          if (wanted.has(name)) await renameIn(folder, `${ASIDE}/${name}`, `${place}/${name}`)
         })
       }
 
@@ -117,7 +116,7 @@ export function createProbes({ config, runtime, servers }: { config: Config; run
         runs++
         job.step(m`Probelauf ${runs}: ${what}`, share)
         await choose(wanted)
-        for (const world of [WORLD, `${WORLD}_nether`, `${WORLD}_the_end`]) await rm(join(folder, world), { recursive: true, force: true })
+        for (const world of [WORLD, `${WORLD}_nether`, `${WORLD}_the_end`]) await removeIn(folder, world)
         const ready = Promise.withResolvers<'ready'>()
         const text = createConsole((line) => {
           if (readSignal(line.text, () => false)?.kind === 'ready') setTimeout(() => ready.resolve('ready'), pace.after).unref()
@@ -173,7 +172,9 @@ export function createProbes({ config, runtime, servers }: { config: Config; run
         release: () => {
           closed = false
         },
-        close: () => rm(folder, { recursive: true, force: true }),
+        async close() {
+          for (const path of [folder, join(config.folders.run, `${server}-probe`)]) await rm(path, { recursive: true, force: true })
+        },
       }
     },
     ready(server: string) {

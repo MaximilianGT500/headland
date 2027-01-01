@@ -9,6 +9,7 @@ import { gigabytes, plural } from '../lib/format.ts'
 import { say, speech, t } from '../lib/i18n.ts'
 import { useLive } from '../lib/live.ts'
 import { useGo } from '../lib/search.ts'
+import { visible, visibleLine } from '../lib/visible.ts'
 import { Button, Spinner } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Diff } from '../ui/diff.tsx'
@@ -59,8 +60,17 @@ export function useAi(server: ServerDetail) {
     ({ plan, on }: { plan: string; on: boolean }) => send('POST', `${area}/${shown!.id}/plans/${plan}`, { on }),
     [`servers/${server.id}`],
   )
-  const ask = (text: string, about = '') =>
-    start.mutate({ text, about }, { onSuccess: ({ id: made }) => setChosen(made), onError: complain })
+  const ask = (text: string, about = '', onFail?: () => void) =>
+    start.mutate(
+      { text, about },
+      {
+        onSuccess: ({ id: made }) => setChosen(made),
+        onError: (error) => {
+          complain(error)
+          onFail?.()
+        },
+      },
+    )
   const stop = useSend(() => send('POST', `${area}/${shown!.id}/stop`), [])
   const drop = useSend(() => send('DELETE', `${area}/${shown!.id}`), [area])
   return {
@@ -125,14 +135,23 @@ function Mark({ mark }: { mark: AiMark }) {
   )
 }
 
+const placeOf = (step: AiStep): string | null =>
+  step.kind === 'toggle' || step.kind === 'remove' || step.kind === 'update'
+    ? step.path
+    : step.kind === 'install'
+      ? `Modrinth: ${step.project}`
+      : null
+
 function StepDetail({ step }: { step: AiStep }) {
   if (step.kind === 'edit') return <Diff before={step.before} after={step.after} className="mt-1.5 max-h-60" />
   const before = step.kind === 'property' || step.kind === 'rule' ? step.before : step.kind === 'update' ? step.from : null
   const text = step.kind === 'command' ? `/${step.text}` : step.kind === 'flags' ? step.flags : null
+  const place = placeOf(step)
   return (
     <>
-      {before !== null && <span className="block text-xs text-faint">{t`Bisher ${before}`}</span>}
-      {text && <Raw className="mt-1 max-h-32 overflow-y-auto">{text}</Raw>}
+      {place !== null && <span className="block text-xs text-faint">{visibleLine(place)}</span>}
+      {before !== null && <span className="block text-xs text-faint">{t`Bisher ${visibleLine(before)}`}</span>}
+      {text && <Raw className={cx('mt-1', step.kind !== 'command' && 'max-h-32 overflow-y-auto')}>{visible(text)}</Raw>}
     </>
   )
 }
@@ -143,14 +162,14 @@ function PlanCard({ plan, server, ai, open }: { plan: AiPlan; server: ServerDeta
   const lost = restart && isUp(server) ? server.online.length : 0
   return (
     <section aria-label={t`Vorschlag`} className="rounded-lg border border-edge p-4 text-sm">
-      <p className="font-medium">{title}</p>
-      {reason && <p className="mt-1 text-soft">{reason}</p>}
+      <p className="font-medium">{visibleLine(title)}</p>
+      {reason && <p className="mt-1 text-soft">{visible(reason)}</p>}
       <ol className="mt-3 grid gap-2.5">
         {steps.map((step, index) => (
           <li key={index} className="flex gap-2.5">
             <Mark mark={step.mark} />
             <span className="min-w-0 flex-1 wrap-anywhere">
-              {titleOf(step)}
+              {visibleLine(titleOf(step))}
               <StepDetail step={step} />
               {step.error && <span className="block text-xs text-fail">{say(step.error)}</span>}
             </span>
@@ -251,7 +270,7 @@ function Question({ ai }: { ai: Ai }) {
   const submit = (event?: SubmitEvent) => {
     event?.preventDefault()
     if (!text.trim() || ai.busy) return
-    ai.ask(text.trim())
+    ai.ask(text.trim(), '', () => setText((before) => before || text))
     setText('')
   }
   const onKey = (event: KeyboardEvent) => {

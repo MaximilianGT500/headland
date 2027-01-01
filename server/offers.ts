@@ -52,7 +52,7 @@ export function createOffers(tools: { config: Config; content: Content; market: 
     const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : 1)
     const { loader, settings, software, version } = stored
     const parts: unknown[] = [settings.name, software, version, loader, mods.toSorted(byPath).map(({ path, stamp }) => [path, stamp])]
-    for (const name of page.packFolders) parts.push(name, (await filesBelow(join(root, name))).files.toSorted(byPath))
+    for (const name of page.packFolders) parts.push(name, (await filesBelow(root, undefined, name)).files.toSorted(byPath))
     return createHash('sha1').update(JSON.stringify(parts)).digest('hex')
   }
   const nextNumber = (last: string | undefined) => {

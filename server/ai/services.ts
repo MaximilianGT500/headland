@@ -7,7 +7,6 @@ import { inOwn } from '../speech.ts'
 import { modelsOf } from './client.ts'
 import type { Place } from './wires.ts'
 
-const DAY = 24 * 60 * 60 * 1000
 const SHOWN_DAYS = 30
 const KEPT_DAYS = 90
 const USUAL_LIMIT = 50
@@ -39,6 +38,11 @@ export interface ServiceWish {
 export type AiServices = ReturnType<typeof createAiServices>
 
 const dayOf = (at: number) => new Date(at).toLocaleDateString('sv-SE')
+const dayBefore = (now: number, days: number) => {
+  const day = new Date(now)
+  return dayOf(new Date(day.getFullYear(), day.getMonth(), day.getDate() - days, 12).getTime())
+}
+const hintOf = (key: string) => (key.length > 12 ? key.slice(-4) : key && '…')
 const titleOf = (kind: AiKind, title: string, url: string) => title || (kind === 'custom' ? new URL(url).host : inOwn(AI_INFO[kind].title))
 
 export function createAiServices(db: Database) {
@@ -81,16 +85,16 @@ export function createAiServices(db: Database) {
         db
           .all<{ day: string; asks: number; input: number; output: number }>(
             'SELECT day, sum(asks) AS asks, sum(input) AS input, sum(output) AS output FROM ai_use WHERE day > ? GROUP BY day',
-            dayOf(now - SHOWN_DAYS * DAY),
+            dayBefore(now, SHOWN_DAYS),
           )
           .map((entry) => [entry.day, entry]),
       )
       return {
-        services: services.map(({ key, ...entry }): AiService => ({ ...entry, hint: key.slice(-4) })),
+        services: services.map(({ key, ...entry }): AiService => ({ ...entry, hint: hintOf(key) })),
         audience,
         limit,
         days: Array.from({ length: SHOWN_DAYS }, (_, index) => {
-          const day = dayOf(now - (SHOWN_DAYS - 1 - index) * DAY)
+          const day = dayBefore(now, SHOWN_DAYS - 1 - index)
           return spent.get(day) ?? { day, asks: 0, input: 0, output: 0 }
         }),
       }
@@ -140,6 +144,6 @@ export function createAiServices(db: Database) {
       const spent = db.get<{ asks: number | null }>('SELECT sum(asks) AS asks FROM ai_use WHERE day = ? AND user_id = ?', dayOf(now), user)
       return Math.max(0, limit - (spent?.asks ?? 0))
     },
-    tidy: (now = Date.now()) => db.run('DELETE FROM ai_use WHERE day < ?', dayOf(now - KEPT_DAYS * DAY)),
+    tidy: (now = Date.now()) => db.run('DELETE FROM ai_use WHERE day < ?', dayBefore(now, KEPT_DAYS)),
   }
 }

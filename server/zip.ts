@@ -1,18 +1,22 @@
-import { closeSync, createReadStream, createWriteStream, fstatSync, openSync, readSync } from 'node:fs'
-import { mkdir, open, readFile, stat, type FileHandle } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { Readable, type Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+import { randomUUID } from 'node:crypto'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { mkdir, open, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { pipeline, Readable, Transform } from 'node:stream'
 import { promisify } from 'node:util'
 import { crc32, createDeflateRaw, createInflateRaw, deflateRaw, inflateRaw, inflateRawSync } from 'node:zlib'
 import { m } from '../shared/speech.ts'
 import { Refusal } from './errors.ts'
+import { makeIn, openIn, openInSync, within } from './fence.ts'
 import { inParallel } from './web.ts'
 
 const inflate = promisify(inflateRaw)
 const deflate = promisify(deflateRaw) as (data: Buffer, options: object) => Promise<Buffer>
 const IN_MEMORY = 48 * 1024 * 1024
 const WIDE = 0xffffffff
+const MOST_LISTING = 256 * 1024 * 1024
+const MOST_ENTRIES = 1_000_000
+const LATEST = Date.UTC(2107, 11, 30)
 const PACKED = /\.(?:mca|mcr|mcc|jar|zip|gz|zst|png|webp|jpe?g|ogg|mp3|dat|dat_old|nbt|schem|mrpack|lz4|7z)$/i
 
 export interface ZipEntry {
@@ -37,21 +41,23 @@ export function safeName(name: string): string | null {
   return parts.join('/')
 }
 
-export async function openZip(path: string) {
-  const file = await open(path, 'r')
+async function opened(file: FileHandle, most?: number) {
   try {
-    return await readDirectory(file)
+    return await readDirectory(file, most)
   } catch (error) {
     await file.close()
     throw error
   }
 }
 
-function* directoryOf(size: number): Generator<[position: number, length: number], ZipEntry[], Buffer> {
+export const openZip = async (path: string) => opened(await open(path, 'r'))
+export const openZipIn = async (root: string, path: string, most?: number) => opened(await openIn(root, path), most)
+
+function* directoryOf(size: number, most = MOST_ENTRIES): Generator<[position: number, length: number], ZipEntry[], Buffer> {
   const tailStart = Math.max(0, size - 65_557)
   const tail = yield [tailStart, size - tailStart]
   const end = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]))
-  if (end < 0) throw broken()
+  if (end < 0 || end + 22 > tail.length) throw broken()
   let count = tail.readUInt16LE(end + 10)
   let length = tail.readUInt32LE(end + 12)
   let start = tail.readUInt32LE(end + 16)
@@ -59,12 +65,13 @@ function* directoryOf(size: number): Generator<[position: number, length: number
     const locator = end - 20
     if (locator < 0 || tail.readUInt32LE(locator) !== 0x07064b50) throw broken()
     const wide = yield [Number(tail.readBigUInt64LE(locator + 8)), 56]
-    if (wide.readUInt32LE(0) !== 0x06064b50) throw broken()
+    if (wide.length < 56 || wide.readUInt32LE(0) !== 0x06064b50) throw broken()
     count = Number(wide.readBigUInt64LE(32))
     length = Number(wide.readBigUInt64LE(40))
     start = Number(wide.readBigUInt64LE(48))
   }
-  if (length > 512 * 1024 * 1024) throw broken()
+  if (start + length > size) throw broken()
+  if (length > MOST_LISTING || count > most) throw new Refusal(413, m`Entpackt ist das Archiv zu groß`)
   const directory = yield [start, length]
   const entries: ZipEntry[] = []
   let at = 0
@@ -78,12 +85,14 @@ function* directoryOf(size: number): Generator<[position: number, length: number
     const name = directory.toString('utf8', at + 46, at + 46 + nameLength)
     let extra = at + 46 + nameLength
     const extraEnd = extra + extraLength
+    if (extraEnd > directory.length) throw broken()
     while (extra + 4 <= extraEnd) {
       const id = directory.readUInt16LE(extra)
       const extraSize = directory.readUInt16LE(extra + 2)
       if (id === 1) {
         let place = extra + 4
         const next = () => {
+          if (place + 8 > extraEnd) throw broken()
           const value = Number(directory.readBigUInt64LE(place))
           place += 8
           return value
@@ -105,24 +114,28 @@ const bodyAt = (entry: ZipEntry, head: Buffer): number => {
   return entry.offset + 30 + head.readUInt16LE(26) + head.readUInt16LE(28)
 }
 
+const isWhole = ({ method, packed, size }: ZipEntry, limit: number) =>
+  method === 0 ? packed === size && size <= limit : size <= limit && packed <= limit + limit / 512 + 64
+
 export type QuickZip = ReturnType<typeof openQuickly>
 
-export function openQuickly(path: string) {
-  const file = openSync(path, 'r')
+export function openQuickly(path: string, root: string | null = null, most?: number) {
+  const file = root === null ? openSync(path, 'r') : openInSync(root, path)
+  const { size } = fstatSync(file)
   const read = (position: number, length: number) => {
-    const data = Buffer.alloc(length)
-    return data.subarray(0, readSync(file, data, 0, length, position))
+    const data = Buffer.alloc(Math.max(0, Math.min(length, size - position)))
+    return data.subarray(0, readSync(file, data, 0, data.length, position))
   }
   try {
-    const steps = directoryOf(fstatSync(file).size)
+    const steps = directoryOf(size, most)
     let step = steps.next()
     while (!step.done) step = steps.next(read(...step.value))
     const entries = new Map(step.value.map((entry) => [entry.name, entry]))
     return {
       names: () => entries.keys(),
-      read(name: string): Buffer | null {
+      read(name: string, limit = IN_MEMORY): Buffer | null {
         const entry = entries.get(name)
-        if (!entry || entry.folder || entry.size > IN_MEMORY || (entry.method !== 0 && entry.method !== 8)) return null
+        if (!entry || entry.folder || (entry.method !== 0 && entry.method !== 8) || !isWhole(entry, limit)) return null
         const data = read(bodyAt(entry, read(entry.offset, 30)), entry.packed)
         return entry.method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, entry.size) })
       },
@@ -134,14 +147,26 @@ export function openQuickly(path: string) {
   }
 }
 
-async function readDirectory(file: FileHandle) {
+const exactly = (size: number) => {
+  let done = 0
+  return new Transform({
+    transform(chunk: Buffer, _encoding, next) {
+      done += chunk.length
+      if (done > size) next(broken())
+      else next(null, chunk)
+    },
+    flush: (next) => next(done === size ? null : broken()),
+  })
+}
+
+async function readDirectory(file: FileHandle, most?: number) {
   const { size } = await file.stat()
   const read = async (position: number, length: number) => {
-    const data = Buffer.alloc(length)
-    const { bytesRead } = await file.read(data, 0, length, position)
+    const data = Buffer.alloc(Math.max(0, Math.min(length, size - position)))
+    const { bytesRead } = await file.read(data, 0, data.length, position)
     return data.subarray(0, bytesRead)
   }
-  const steps = directoryOf(size)
+  const steps = directoryOf(size, most)
   let step = steps.next()
   while (!step.done) step = steps.next(await read(...step.value))
   const entries = step.value
@@ -158,58 +183,85 @@ async function readDirectory(file: FileHandle) {
     async read(entry: ZipEntry, limit = IN_MEMORY): Promise<Buffer> {
       known(entry)
       if (entry.size > limit) throw new Refusal(413, m`${entry.name} ist zu groß`)
+      if (!isWhole(entry, limit)) throw broken()
       const data = await read(await place(entry), entry.packed)
-      return entry.method === 0 ? data : inflate(data, { maxOutputLength: Math.max(1, entry.size) })
+      const full =
+        entry.method === 0
+          ? data
+          : await inflate(data, { maxOutputLength: Math.max(1, entry.size) }).catch(() => {
+              throw broken()
+            })
+      if (full.length !== entry.size) throw broken()
+      return full
     },
     async stream(entry: ZipEntry): Promise<Readable> {
       known(entry)
       const start = await place(entry)
-      if (entry.packed === 0) return Readable.from([])
+      if (entry.packed === 0 && entry.size === 0) return Readable.from([])
+      if (entry.packed === 0) throw broken()
       const raw = file.createReadStream({ start, end: start + entry.packed - 1, autoClose: false })
-      if (entry.method === 0) return raw
-      const unpack = createInflateRaw()
-      raw.on('error', (error) => unpack.destroy(error))
-      return raw.pipe(unpack)
+      const done = () => undefined
+      return entry.method === 0 ? pipeline(raw, exactly(entry.size), done) : pipeline(raw, createInflateRaw(), exactly(entry.size), done)
     },
     close: () => file.close(),
   }
 }
 
-export async function unzip(
-  path: string,
-  target: string,
-  options: { rename?: (name: string) => string | null; onBytes?: (done: number, total: number) => void; limit?: number } = {},
-) {
+async function writeFresh(place: string, data: Buffer | Readable) {
+  const fresh = join(dirname(place), `.${randomUUID()}.neu`)
+  try {
+    await writeFile(fresh, data, { flag: 'wx' })
+    await rename(fresh, place)
+  } catch (error) {
+    await rm(fresh, { force: true })
+    throw error
+  }
+}
+
+export interface Unzipping {
+  rename?: (name: string) => string | null
+  onBytes?: (done: number, total: number) => void
+  limit?: number
+}
+
+export async function unzipInto(zip: Zip, root: string, target: string, options: Unzipping = {}) {
+  const wanted = zip.entries.flatMap((entry) => {
+    const safe = safeName(entry.name)
+    const name = safe && (options.rename ? options.rename(entry.folder ? `${safe}/` : safe) : safe)
+    return name ? [{ entry, place: join(target, name) }] : []
+  })
+  const total = wanted.reduce((sum, { entry }) => sum + entry.size, 0)
+  if (total > (options.limit ?? Infinity)) throw new Refusal(413, m`Entpackt ist das Archiv zu groß`)
+  let done = 0
+  const folders = Map.groupBy(
+    wanted.filter(({ entry }) => !entry.folder),
+    ({ place }) => dirname(place),
+  )
+  for (const { entry, place } of wanted) if (entry.folder && !folders.has(place)) await makeIn(root, place)
+  await inParallel([...folders], 4, ([folder, files]) =>
+    within(
+      root,
+      join(folder, '.halt'),
+      (halt) =>
+        inParallel(files, 4, async ({ entry, place }) => {
+          await writeFresh(
+            join(dirname(halt), basename(place)),
+            entry.size <= 8 * 1024 * 1024 ? await zip.read(entry) : await zip.stream(entry),
+          )
+          done += entry.size
+          options.onBytes?.(done, total)
+        }),
+      { link: true, make: true },
+    ),
+  )
+  return wanted.length
+}
+
+export async function unzip(path: string, target: string, options: Unzipping = {}) {
   const zip = await openZip(path)
   try {
-    const wanted = zip.entries.flatMap((entry) => {
-      const safe = safeName(entry.name)
-      const name = safe && (options.rename ? options.rename(entry.folder ? `${safe}/` : safe) : safe)
-      return name ? [{ entry, target: join(target, name) }] : []
-    })
-    const total = wanted.reduce((sum, { entry }) => sum + entry.size, 0)
-    if (total > (options.limit ?? Infinity)) throw new Refusal(413, m`Entpackt ist das Archiv zu groß`)
-    let done = 0
-    const folders = new Set<string>()
-    for (const { entry, target: place } of wanted) folders.add(entry.folder ? place : dirname(place))
-    for (const folder of folders) await mkdir(folder, { recursive: true })
-    await inParallel(
-      wanted.filter(({ entry }) => !entry.folder),
-      6,
-      async ({ entry, target: place }) => {
-        if (entry.size <= 8 * 1024 * 1024) {
-          const handle = await open(place, 'w')
-          try {
-            await handle.writeFile(await zip.read(entry))
-          } finally {
-            await handle.close()
-          }
-        } else await pipeline(await zip.stream(entry), createWriteStream(place))
-        done += entry.size
-        options.onBytes?.(done, total)
-      },
-    )
-    return wanted.length
+    await mkdir(target, { recursive: true })
+    return await unzipInto(zip, target, '', options)
   } finally {
     await zip.close()
   }
@@ -218,16 +270,28 @@ export async function unzip(
 export interface Packing {
   name: string
   from: string | Buffer | (() => AsyncIterable<Buffer>)
+  root?: string
   size?: number
   at?: number
 }
 
 function dosTime(at: number): [time: number, date: number] {
-  const when = new Date(Math.max(at, Date.UTC(1980, 0, 2)))
+  const when = new Date(Math.min(LATEST, Math.max(at, Date.UTC(1980, 0, 2))))
   return [
     (when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1),
     ((when.getFullYear() - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate(),
   ]
+}
+
+async function readStart(handle: FileHandle, size: number): Promise<Buffer> {
+  const data = Buffer.alloc(size)
+  let done = 0
+  while (done < size) {
+    const { bytesRead } = await handle.read(data, done, size - done, done)
+    if (bytesRead === 0) break
+    done += bytesRead
+  }
+  return data.subarray(0, done)
 }
 
 export async function* zipParts(files: AsyncIterable<Packing> | Iterable<Packing>): AsyncGenerator<Buffer> {
@@ -247,94 +311,104 @@ export async function* zipParts(files: AsyncIterable<Packing> | Iterable<Packing
     const [time, date] = dosTime(file.at ?? Date.now())
     const start = position
     const store = PACKED.test(file.name)
-    const info = typeof file.from === 'string' ? await stat(file.from).catch(() => null) : null
-    if (typeof file.from === 'string' && !info) continue
-    const expected = info?.size ?? file.size ?? (Buffer.isBuffer(file.from) ? file.from.length : 0)
-    const whole = Buffer.isBuffer(file.from) || (expected <= IN_MEMORY && typeof file.from === 'string')
-    let method = 8
-    let crc = 0
-    let packed = 0
-    let size = 0
+    const { from } = file
+    const handle =
+      typeof from === 'string' ? await (file.root === undefined ? open(from) : openIn(file.root, from)).catch(() => null) : null
+    if (typeof from === 'string' && !handle) continue
+    try {
+      const expected = handle ? (await handle.stat()).size : (file.size ?? (Buffer.isBuffer(from) ? from.length : 0))
+      const whole = Buffer.isBuffer(from) || (handle !== null && expected <= IN_MEMORY)
+      let method = 8
+      let crc = 0
+      let packed = 0
+      let size = 0
 
-    const head = (flags: number, extra: Buffer) => {
-      const header = Buffer.alloc(30)
-      header.writeUInt32LE(0x04034b50, 0)
-      header.writeUInt16LE(extra.length > 0 ? 45 : 20, 4)
-      header.writeUInt16LE(flags, 6)
-      header.writeUInt16LE(method, 8)
-      header.writeUInt16LE(time, 10)
-      header.writeUInt16LE(date, 12)
-      header.writeUInt32LE(crc, 14)
-      header.writeUInt32LE(extra.length > 0 ? WIDE : packed, 18)
-      header.writeUInt32LE(extra.length > 0 ? WIDE : size, 22)
-      header.writeUInt16LE(name.length, 26)
-      header.writeUInt16LE(extra.length, 28)
-      return Buffer.concat([header, name, extra])
-    }
-
-    if (whole) {
-      const data = Buffer.isBuffer(file.from) ? file.from : await readFile(file.from as string).catch(() => null)
-      if (!data) continue
-      crc = crc32(data)
-      size = data.length
-      const small = store || size < 64 ? data : await deflate(data, { level: 6 })
-      const body = small.length < size ? small : data
-      method = body === data ? 0 : 8
-      packed = body.length
-      yield head(0x0800, Buffer.alloc(0))
-      if (body.length > 0) yield body
-      position += 30 + name.length + body.length
-    } else {
-      const wide = expected > WIDE * 0.98
-      const extra = wide ? wideExtra(0, 0) : Buffer.alloc(0)
-      yield head(0x0808, extra)
-      position += 30 + name.length + extra.length
-      const source =
-        typeof file.from === 'string'
-          ? createReadStream(file.from, { highWaterMark: 1024 * 1024 })
-          : Readable.from((file.from as () => AsyncIterable<Buffer>)())
-      const deflater: Transform = createDeflateRaw({ level: store ? 1 : 6 })
-      source.on('data', (chunk: Buffer | string) => {
-        crc = crc32(chunk, crc)
-        size += chunk.length
-      })
-      source.on('error', (error) => deflater.destroy(error))
-      for await (const chunk of source.pipe(deflater)) {
-        packed += (chunk as Buffer).length
-        yield chunk as Buffer
+      const head = (flags: number, extra: Buffer) => {
+        const header = Buffer.alloc(30)
+        header.writeUInt32LE(0x04034b50, 0)
+        header.writeUInt16LE(extra.length > 0 ? 45 : 20, 4)
+        header.writeUInt16LE(flags, 6)
+        header.writeUInt16LE(method, 8)
+        header.writeUInt16LE(time, 10)
+        header.writeUInt16LE(date, 12)
+        header.writeUInt32LE(crc, 14)
+        header.writeUInt32LE(extra.length > 0 ? WIDE : packed, 18)
+        header.writeUInt32LE(extra.length > 0 ? WIDE : size, 22)
+        header.writeUInt16LE(name.length, 26)
+        header.writeUInt16LE(extra.length, 28)
+        return Buffer.concat([header, name, extra])
       }
-      const after = Buffer.alloc(wide ? 24 : 16)
-      after.writeUInt32LE(0x08074b50, 0)
-      after.writeUInt32LE(crc, 4)
-      if (wide) {
-        after.writeBigUInt64LE(BigInt(packed), 8)
-        after.writeBigUInt64LE(BigInt(size), 16)
+
+      if (whole) {
+        const data = Buffer.isBuffer(from) ? from : await readStart(handle!, expected).finally(() => handle!.close())
+        crc = crc32(data)
+        size = data.length
+        const small = store || size < 64 ? data : await deflate(data, { level: 6 })
+        const body = small.length < size ? small : data
+        method = body === data ? 0 : 8
+        packed = body.length
+        yield head(0x0800, Buffer.alloc(0))
+        if (body.length > 0) yield body
+        position += 30 + name.length + body.length
       } else {
-        after.writeUInt32LE(packed, 8)
-        after.writeUInt32LE(size, 12)
+        const wide = expected > WIDE * 0.98
+        const extra = wide ? wideExtra(0, 0) : Buffer.alloc(0)
+        yield head(0x0808, extra)
+        position += 30 + name.length + extra.length
+        const source = async function* () {
+          try {
+            const parts = handle
+              ? handle.createReadStream({ highWaterMark: 1024 * 1024, end: expected - 1, autoClose: false })
+              : (from as () => AsyncIterable<Buffer>)()
+            for await (const part of parts as AsyncIterable<Buffer>) {
+              crc = crc32(part, crc)
+              size += part.length
+              yield part
+            }
+          } finally {
+            await handle?.close()
+          }
+        }
+        const deflater = pipeline(Readable.from(source()), createDeflateRaw({ level: store ? 1 : 6 }), () => undefined)
+        for await (const chunk of deflater) {
+          packed += (chunk as Buffer).length
+          yield chunk as Buffer
+        }
+        const after = Buffer.alloc(wide ? 24 : 16)
+        after.writeUInt32LE(0x08074b50, 0)
+        after.writeUInt32LE(crc, 4)
+        if (wide) {
+          after.writeBigUInt64LE(BigInt(packed), 8)
+          after.writeBigUInt64LE(BigInt(size), 16)
+        } else {
+          after.writeUInt32LE(packed, 8)
+          after.writeUInt32LE(size, 12)
+        }
+        yield after
+        position += packed + after.length
       }
-      yield after
-      position += packed + after.length
-    }
 
-    const far = size >= WIDE || packed >= WIDE || start >= WIDE
-    const extra = far ? wideExtra(size, packed, start) : Buffer.alloc(0)
-    const record = Buffer.alloc(46)
-    record.writeUInt32LE(0x02014b50, 0)
-    record.writeUInt16LE(far ? 45 : 20, 4)
-    record.writeUInt16LE(far ? 45 : 20, 6)
-    record.writeUInt16LE(whole ? 0x0800 : 0x0808, 8)
-    record.writeUInt16LE(method, 10)
-    record.writeUInt16LE(time, 12)
-    record.writeUInt16LE(date, 14)
-    record.writeUInt32LE(crc, 16)
-    record.writeUInt32LE(far ? WIDE : packed, 20)
-    record.writeUInt32LE(far ? WIDE : size, 24)
-    record.writeUInt16LE(name.length, 28)
-    record.writeUInt16LE(extra.length, 30)
-    record.writeUInt32LE(far ? WIDE : start, 42)
-    directory.push(record, name, extra)
-    count++
+      const far = size >= WIDE || packed >= WIDE || start >= WIDE
+      const extra = far ? wideExtra(size, packed, start) : Buffer.alloc(0)
+      const record = Buffer.alloc(46)
+      record.writeUInt32LE(0x02014b50, 0)
+      record.writeUInt16LE(far ? 45 : 20, 4)
+      record.writeUInt16LE(far ? 45 : 20, 6)
+      record.writeUInt16LE(whole ? 0x0800 : 0x0808, 8)
+      record.writeUInt16LE(method, 10)
+      record.writeUInt16LE(time, 12)
+      record.writeUInt16LE(date, 14)
+      record.writeUInt32LE(crc, 16)
+      record.writeUInt32LE(far ? WIDE : packed, 20)
+      record.writeUInt32LE(far ? WIDE : size, 24)
+      record.writeUInt16LE(name.length, 28)
+      record.writeUInt16LE(extra.length, 30)
+      record.writeUInt32LE(far ? WIDE : start, 42)
+      directory.push(record, name, extra)
+      count++
+    } finally {
+      await handle?.close()
+    }
   }
 
   const listing = Buffer.concat(directory)

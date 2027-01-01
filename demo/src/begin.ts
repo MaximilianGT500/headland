@@ -4,11 +4,12 @@ import { start } from '../../web/src/start.tsx'
 import { buildFrame } from './frame.ts'
 import { watchContests } from './contests.ts'
 import { watchGate } from './gate.ts'
+import { nameIn } from './names.ts'
 import { rollTape } from './wire.ts'
 
 const HOME = 'uebersicht'
 const pathOf = (hash: string) => {
-  const name = decodeURIComponent(hash.replace(/^#/, ''))
+  const name = nameIn(hash)
   return name === '' || name === HOME ? '/' : `/${name}`
 }
 

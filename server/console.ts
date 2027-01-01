@@ -39,9 +39,18 @@ const addressIn = (text: string) => {
   return isIP(host) ? host : null
 }
 const numberOf = (text: string) => Number(text.replace(',', '.'))
-const REFUSED = new RegExp(
-  `^Disconnecting (?:\\S*GameProfile\\S*?\\[(?<profile>.*\\bname=(?<long>${NAME})\\b.*)\\]|(?<short>${NAME})) \\((?<address>[^)]*)\\): .`,
-)
+const REFUSED = new RegExp(`^Disconnecting (?:\\S*?GameProfile[^\\s[]*\\[|(${NAME})(?= \\())`)
+const REFUSED_AT = /[\] ]\(([^()]*)\): ./
+const PROFILE_NAME = new RegExp(`\\bname=(${NAME})\\b`)
+const PROFILE_ID = /\bid=([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})/
+function refusedIn(text: string): Signal | null {
+  const start = REFUSED.exec(text)
+  const rest = start ? text.slice(start[0].length) : ''
+  const at = REFUSED_AT.exec(rest)
+  const profile = at ? rest.slice(0, at.index) : ''
+  const player = start?.[1] ?? PROFILE_NAME.exec(profile)?.[1]
+  return at && player ? { kind: 'refused', player, uuid: PROFILE_ID.exec(profile)?.[1] ?? null, ip: addressIn(at[1]!) } : null
+}
 const RULES: [pattern: RegExp, read: (match: RegExpExecArray) => Signal][] = [
   [/^Done \([\d.,]+s\)!/, () => ({ kind: 'ready' })],
   [new RegExp(`^(${NAME})(?: \\(formerly known as ${NAME}\\))? joined the game$`), (m) => ({ kind: 'join', player: m[1]! })],
@@ -52,15 +61,6 @@ const RULES: [pattern: RegExp, read: (match: RegExpExecArray) => Signal][] = [
   ],
   [new RegExp(`^(${NAME}) ?\\[(.+)\\]:? logged in with entity id`), (m) => ({ kind: 'login', player: m[1]!, ip: addressIn(m[2]!) })],
   [new RegExp(`^(${NAME}) lost connection: `), (m) => ({ kind: 'leave', player: m[1]! })],
-  [
-    REFUSED,
-    ({ groups }) => ({
-      kind: 'refused',
-      player: (groups!.long ?? groups!.short)!,
-      uuid: /\bid=([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})/.exec(groups!.profile ?? '')?.[1] ?? null,
-      ip: addressIn(groups!.address!),
-    }),
-  ],
   [
     new RegExp(`^\\[connected player\\] (${NAME}) \\((.+)\\) has connected$`),
     (m) => ({ kind: 'login', player: m[1]!, ip: addressIn(m[2]!) }),
@@ -117,6 +117,8 @@ export function readSignal(raw: string, online: (name: string) => boolean): Sign
     const match = pattern.exec(text)
     if (match) return read(match)
   }
+  const refused = refusedIn(text)
+  if (refused) return refused
   const space = text.indexOf(' ')
   if (space > 0 && online(text.slice(0, space)) && DEATH.test(text.slice(space + 1)))
     return { kind: 'death', player: text.slice(0, space), text: text.slice(space + 1) }

@@ -16,6 +16,7 @@ import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m, packText, type Text } from '../shared/speech.ts'
 import type { Database } from './db.ts'
 import { missing, reasonOf, Refusal } from './errors.ts'
+import { emptyUuid } from './history.ts'
 import type { Live } from './live.ts'
 import type { Master } from './master.ts'
 import type { Notify } from './notify.ts'
@@ -37,9 +38,12 @@ const KNOCK_DAYS = 14 * DAY
 const LOG_DAYS = 180 * DAY
 const BACK_DAYS = 365 * DAY
 const SHOWN = 200
+const LIMITS = 'gate-limits'
 const NAMED = 5
 const LONGEST_AWAY = 90
 const HERE = new Set(['running', 'starting', 'stopping', 'sleeping'])
+const CHANGING = new Set(['starting', 'stopping', 'moving', 'installing'])
+const MOST_MARKS = 5000
 
 interface GuestRow {
   uuid: string
@@ -61,6 +65,11 @@ interface Person {
   uuid: string
   name: string
 }
+interface Limits {
+  at: number
+  until: number | null
+  daily: number | null
+}
 export interface Bounty {
   kit: string
   commands: string
@@ -79,6 +88,7 @@ export type Gate = ReturnType<typeof createGate>
 
 const same = (one: Person, other: Person) =>
   (one.uuid !== '' && one.uuid === other.uuid) || one.name.toLowerCase() === other.name.toLowerCase()
+const hereOf = ({ online }: Unit, person: Person) => [...online].find(([name, { uuid }]) => same({ uuid, name }, person)) ?? null
 
 export function createGate(tools: {
   db: Database
@@ -132,6 +142,8 @@ export function createGate(tools: {
 
   const rowsOf = (server: string) => db.all<GuestRow>('SELECT * FROM guests WHERE server_id = ?', server)
   const rowOf = (server: string, uuid: string) => db.get<GuestRow>('SELECT * FROM guests WHERE server_id = ? AND uuid = ?', server, uuid)
+  const rowFor = (server: string, { uuid, name }: Person) =>
+    rowOf(server, uuid) ?? db.get<GuestRow>('SELECT * FROM guests WHERE server_id = ? AND name = ?', server, name)
   const write = (server: string, what: GateAct, name: string, how: HowIn | null, by: string, now = Date.now()) =>
     db.run('INSERT INTO gatelog (server_id, at, what, name, how, by_name) VALUES (?, ?, ?, ?, ?, ?)', server, now, what, name, how, by)
   const save = (server: string, { uuid, name }: Person, { how, by, until = null, gift = null, note = '' }: Admission, now: number) =>
@@ -151,51 +163,73 @@ export function createGate(tools: {
       lostOf(server),
       gift && JSON.stringify(gift),
     )
-  const lastOf = (server: string, uuid: string) =>
-    db.get<{ last_at: number }>('SELECT last_at FROM players WHERE server_id = ? AND uuid = ?', server, uuid)?.last_at ?? null
+  const lastOf = (server: string, { uuid, name }: Person) =>
+    db.get<{ last_at: number | null }>(
+      'SELECT max(last_at) AS last_at FROM players WHERE server_id = ? AND uuid IN (?, ?)',
+      server,
+      uuid,
+      emptyUuid(name),
+    )?.last_at ?? null
 
   const sync = async (server: string, now = Date.now()) => {
     const lists = await players.lists(server)
-    const { allowed } = lists
+    const { allowed, there } = lists
     if (!allowed) return lists
-    const rows = rowsOf(server)
-    const lost = lostOf(server)
-    for (const person of allowed) {
-      if (moving.has(markOf(server, person.name))) continue
-      const row = rows.find(({ uuid }) => uuid === person.uuid)
-      if (!row) {
-        const seen = lastOf(server, person.uuid)
-        db.run(
-          "INSERT INTO guests (server_id, uuid, name, how, by_name, at, seen, lost) VALUES (?, ?, ?, 'game', '', ?, ?, ?)",
-          server,
-          person.uuid,
-          person.name,
-          now,
-          seen ?? now,
-          lost,
-        )
-        if (rows.length > 0) write(server, 'in', person.name, 'game', '', now)
-      } else if (row.name !== person.name)
-        db.run('UPDATE guests SET name = ? WHERE server_id = ? AND uuid = ?', person.name, server, person.uuid)
-    }
-    for (const row of rows)
-      if (!moving.has(markOf(server, row.name)) && !allowed.some(({ uuid }) => uuid === row.uuid)) {
-        db.run('DELETE FROM guests WHERE server_id = ? AND uuid = ?', server, row.uuid)
-        write(server, 'out', row.name, 'game', '', now)
+    db.tx(() => {
+      const rows = new Map(rowsOf(server).map((row) => [row.uuid, row]))
+      if (!there && rows.size > 0) return
+      const lost = lostOf(server)
+      const listed = new Set<string>()
+      for (const person of allowed) {
+        if (listed.has(person.uuid)) continue
+        listed.add(person.uuid)
+        if (moving.has(markOf(server, person.name))) continue
+        const row = rows.get(person.uuid)
+        if (!row) {
+          db.run(
+            "INSERT INTO guests (server_id, uuid, name, how, by_name, at, seen, lost) VALUES (?, ?, ?, 'game', '', ?, ?, ?)",
+            server,
+            person.uuid,
+            person.name,
+            now,
+            lastOf(server, person) ?? now,
+            lost,
+          )
+          if (rows.size > 0) write(server, 'in', person.name, 'game', '', now)
+        } else if (row.name !== person.name)
+          db.run('UPDATE guests SET name = ? WHERE server_id = ? AND uuid = ?', person.name, server, person.uuid)
       }
+      for (const row of rows.values())
+        if (!moving.has(markOf(server, row.name)) && !listed.has(row.uuid)) {
+          db.run('DELETE FROM guests WHERE server_id = ? AND uuid = ?', server, row.uuid)
+          write(server, 'out', row.name, 'game', '', now)
+        }
+    })
     return lists
   }
 
   const settle = async (server: string, person: Person, on: boolean, then: (person: Person) => void) => {
     const mark = markOf(server, person.name)
+    const done = async () => {
+      const { allowed } = await players.lists(server)
+      const found = allowed?.find((entry) => same(entry, person))
+      if (!allowed || Boolean(found) !== on) return false
+      db.tx(() => then(found ?? person))
+      return true
+    }
     moving.add(mark)
     try {
-      await players.act(server, on ? 'allow' : 'disallow', person.name, '')
-      for (let waited = 0; waited <= PATIENCE; waited += STEP) {
-        const { allowed } = await players.lists(server)
-        const found = allowed?.find((entry) => same(entry, person))
-        if (allowed && Boolean(found) === on) return db.tx(() => then(found ?? person))
-        await new Promise((done) => setTimeout(done, STEP))
+      if (on || PLAYER_NAME.test(person.name)) {
+        await players.act(server, on ? 'allow' : 'disallow', person.name, '')
+        for (let waited = 0; waited <= PATIENCE; waited += STEP) {
+          if (await done()) return
+          await new Promise((next) => setTimeout(next, STEP))
+        }
+      }
+      if (on) await players.act(server, 'disallow', person.name, '')
+      else {
+        await players.strike(server, person)
+        if (await done()) return
       }
     } finally {
       moving.delete(mark)
@@ -223,7 +257,8 @@ export function createGate(tools: {
     if (listed) {
       const row = rowOf(server, listed.uuid)
       const until = wish.until ?? null
-      if (!row || row.until === null || (until !== null && until <= row.until)) return { entrance: 'known', ...listed }
+      const theirs = wish.how !== 'friend' || (row?.how === 'friend' && row.by_name === wish.by)
+      if (!row || !theirs || row.until === null || (until !== null && until <= row.until)) return { entrance: 'known', ...listed }
       db.run('UPDATE guests SET until = ? WHERE server_id = ? AND uuid = ?', until, server, listed.uuid)
       write(server, 'in', listed.name, wish.how, wish.by, now)
       changed(server)
@@ -283,8 +318,8 @@ export function createGate(tools: {
       db.run('DELETE FROM guests WHERE server_id = ? AND uuid = ?', server, person.uuid)
       write(server, what, person.name, null, by, now)
     })
-    if (unit.online.has(person.name) && unit.state === 'running' && PLAYER_NAME.test(person.name))
-      servers.send(server, `kick ${person.name} ${inOwn(why)}`)
+    const [name] = hereOf(unit, person) ?? []
+    if (name && unit.state === 'running' && PLAYER_NAME.test(name)) servers.send(server, `kick ${name} ${inOwn(why)}`)
     rearrange(server)
   }
 
@@ -296,23 +331,40 @@ export function createGate(tools: {
     const unit = needGame(server)
     const { places } = rulesOf(unit)
     for (;;) {
-      const next = db.get<{ id: string; name: string; by_name: string; wish: string }>(
-        'SELECT id, name, by_name, wish FROM queue WHERE server_id = ? ORDER BY at, id LIMIT 1',
+      const next = db.get<{ id: string; name: string; how: HowIn; by_name: string; wish: string }>(
+        'SELECT id, name, how, by_name, wish FROM queue WHERE server_id = ? ORDER BY at, id LIMIT 1',
         server,
       )
       if (!next) return
-      const { allowed } = await players.lists(server)
+      const { allowed, banned } = await players.lists(server)
       if (!allowed || (places > 0 && allowed.length >= places)) return
       const { until, gift } = JSON.parse(next.wish) as { until: number | null; gift: Bounty | null }
-      db.run('DELETE FROM queue WHERE id = ?', next.id)
-      if (until !== null && until <= now) continue
+      const drop = () => db.run('DELETE FROM queue WHERE id = ?', next.id)
+      if ((until !== null && until <= now) || banned.some((entry) => same(entry, { uuid: '', name: next.name }))) {
+        drop()
+        continue
+      }
       try {
-        await enter(server, next.name, { how: 'queue', by: next.by_name, until, gift }, now)
-        notify.gate(unit, m`${next.name} rückt von der Warteliste nach`, '', next.name)
+        const how = next.how === 'friend' ? 'friend' : 'queue'
+        const { entrance } = await enter(server, next.name, { how, by: next.by_name, until, gift }, now)
+        if (entrance === 'waiting') return
+        drop()
+        if (entrance === 'in') notify.gate(unit, m`${next.name} rückt von der Warteliste nach`, '', next.name)
       } catch (error) {
         troubled(unit)(error)
+        if (error instanceof Refusal && error.status === 404) drop()
+        else return void db.run('UPDATE queue SET at = ? WHERE id = ?', now, next.id)
       }
     }
+  }
+
+  const limitsNow = (now: number) =>
+    Object.entries(db.readSetting<Record<string, Limits>>(LIMITS) ?? {}).filter(([, { at }]) => at > now - BACK_DAYS)
+  const remember = (server: string, { name, until, daily }: GateGuest, now: number) => {
+    const mark = markOf(server, name)
+    const rest = limitsNow(now).filter(([key]) => key !== mark)
+    if (until !== null || daily !== null) rest.push([mark, { at: now, until, daily }])
+    db.writeSetting(LIMITS, Object.fromEntries(rest))
   }
 
   const askedAlready = (server: string, now: number) => {
@@ -332,9 +384,12 @@ export function createGate(tools: {
       server,
       name,
     )
-    if (settings.gate?.idle.back && before?.what === 'idle' && before.at > now - BACK_DAYS) {
-      const { entrance } = await enter(server, name, { how: 'back', by: '' }, now)
+    const { until = null, daily = null } = limitsNow(now).find(([mark]) => mark === markOf(server, name))?.[1] ?? {}
+    const mayReturn = before?.what === 'idle' && before.at > now - BACK_DAYS && (until === null || until > now)
+    if (settings.gate?.idle.back && mayReturn) {
+      const { entrance, uuid: back } = await enter(server, name, { how: 'back', by: '', until }, now)
       if (entrance === 'in') {
+        db.run('UPDATE guests SET daily = ? WHERE server_id = ? AND uuid = ?', daily, server, back)
         notify.gate(unit, m`${name} ist zurück`, m`Steht wieder auf der Whitelist und kann gleich noch einmal beitreten.`, name)
         return
       }
@@ -368,25 +423,28 @@ export function createGate(tools: {
   const befriend = async (unit: Unit, player: string, name: string, now = Date.now()) => {
     const { id: server } = unit.stored
     const { friends } = rulesOf(unit)
-    const say = (text: Text, color = 'gray') => stage.whisper(server, player, inOwn(text), color)
-    const { uuid, at } = unit.online.get(player)!
+    const say = (text: Text, color = 'gray') => void (unit.online.has(player) && stage.whisper(server, player, inOwn(text), color))
+    const guest = unit.online.get(player)
+    if (!guest) return
+    const { uuid, at } = guest
+    const { allowed, ops } = await sync(server, now)
+    if (![...(allowed ?? []), ...ops].some((entry) => same(entry, { uuid, name: player })))
+      return say(m`${player} steht nicht auf der Whitelist`)
     const played =
       (db.get<{ seconds: number }>('SELECT seconds FROM players WHERE server_id = ? AND uuid = ?', server, uuid)?.seconds ?? 0) * 1000
     if (played + now - at < friends.after * HOUR)
       return say(m`Einladen kannst du ab ${{ n: friends.after, one: m`Stunde¦eine`, many: m`Stunden¦mehrere` }} Spielzeit.`)
     const { count } = db.get<{ count: number }>(
-      "SELECT count(*) AS count FROM guests WHERE server_id = ? AND how = 'friend' AND by_name = ?",
+      `SELECT (SELECT count(*) FROM guests WHERE server_id = ?1 AND how = 'friend' AND by_name = ?2)
+       + (SELECT count(*) FROM queue WHERE server_id = ?1 AND how = 'friend' AND by_name = ?2) AS count`,
       server,
       player,
     )!
     if (count >= friends.each)
       return say(m`Du hast schon ${{ n: count, one: m`Person`, many: m`Personen` }} eingeladen, mehr geht gerade nicht.`)
-    const { entrance, name: exact } = await enter(
-      server,
-      name,
-      { how: 'friend', by: player, until: friends.stay > 0 ? now + friends.stay * HOUR : null },
-      now,
-    )
+    const ends = [friends.stay > 0 ? now + friends.stay * HOUR : null, rowFor(server, { uuid, name: player })?.until ?? null]
+    const until = ends.some((end) => end !== null) ? Math.min(...ends.map((end) => end ?? Infinity)) : null
+    const { entrance, name: exact } = await enter(server, name, { how: 'friend', by: player, until }, now)
     if (entrance === 'known') return say(m`${exact} steht schon auf der Whitelist.`)
     if (entrance === 'waiting') return say(m`${exact} steht auf der Warteliste, gerade ist kein Platz frei.`)
     say(m`${exact} darf jetzt mitspielen.`, 'green')
@@ -399,19 +457,18 @@ export function createGate(tools: {
     const [, friend] = /^!(?:invite|einladen)(?:\s+([.*]?\w{1,16}))?\s*$/i.exec(said.trim()) ?? [null, null]
     if (friend !== null && rules.friends.on) {
       if (!friend) return stage.whisper(server, player, inOwn(m`Schreib es so: !invite Emi`), 'gray')
-      void inLine(server, () => befriend(unit, player, friend)).catch((error: unknown) =>
-        stage.whisper(server, player, inOwn(reasonOf(error)), 'gray'),
-      )
+      void inLine(server, () => befriend(unit, player, friend)).catch((error: unknown) => {
+        if (unit.online.has(player)) stage.whisper(server, player, reasonOf(error), 'gray')
+      })
       return
     }
     const [, days] = /^!(?:away|weg)(?:\s+(\d{1,3}))?\s*$/i.exec(said.trim()) ?? [null, null]
     if (days === null || !rules.idle.on) return
     const wanted = Math.min(LONGEST_AWAY, Number(days ?? 0))
-    const { uuid } = unit.online.get(player)!
-    if (!days || !rowOf(server, uuid))
-      return stage.whisper(server, player, inOwn(m`Schreib es so: !away 14, dann bleibt dein Platz 14 Tage frei.`), 'gray')
+    const row = rowFor(server, { uuid: unit.online.get(player)!.uuid, name: player })
+    if (!days || !row) return stage.whisper(server, player, inOwn(m`Schreib es so: !away 14, dann bleibt dein Platz 14 Tage frei.`), 'gray')
     const until = wanted > 0 ? Date.now() + wanted * DAY : null
-    db.run('UPDATE guests SET away = ? WHERE server_id = ? AND uuid = ?', until, server, uuid)
+    db.run('UPDATE guests SET away = ? WHERE server_id = ? AND uuid = ?', until, server, row.uuid)
     stage.whisper(
       server,
       player,
@@ -426,14 +483,14 @@ export function createGate(tools: {
     const guest = unit.online.get(player)
     if (!guest) return
     await watchClock(unit, Date.now(), player)
-    const row = rowOf(server, guest.uuid)
+    const row = rowFor(server, { uuid: guest.uuid, name: player })
     const door = doorOf(server)
     if (!row && door?.stay && door.until > Date.now()) await inLine(server, () => enter(server, player, { how: 'door', by: door.by }))
-    if (!row?.gift) return
-    db.run('UPDATE guests SET gift = NULL WHERE server_id = ? AND uuid = ?', server, guest.uuid)
+    if (!row?.gift || !unit.online.has(player)) return
+    db.run('UPDATE guests SET gift = NULL WHERE server_id = ? AND uuid = ?', server, row.uuid)
     const { kit, commands } = JSON.parse(row.gift) as Bounty
     const items: Gift[] | undefined = unit.stored.settings.kits.find(({ name }) => name.toLowerCase() === kit.toLowerCase())?.items
-    if (items) await master.give(server, player, items)
+    if (items) await master.give(server, player, items).catch(troubled(unit))
     for (const line of commands.split('\n')) {
       const command = line.trim().replace(/^\//, '').replaceAll('{player}', player)
       if (command) servers.send(server, command)
@@ -501,10 +558,10 @@ export function createGate(tools: {
     }
   }
 
-  const guestsOf = async (unit: Unit, now: number): Promise<{ guests: GateGuest[]; on: boolean }> => {
+  const guestsOf = async (unit: Unit, now: number): Promise<{ guests: GateGuest[]; on: boolean; there: boolean }> => {
     const { id: server } = unit.stored
     const played = playedToday(unit, now)
-    const { ops, on } = await sync(server, now)
+    const { ops, on, there } = await sync(server, now)
     const lost = lostOf(server)
     const known = new Map(
       db
@@ -521,9 +578,10 @@ export function createGate(tools: {
     )
     return {
       on,
+      there,
       guests: rowsOf(server).map((row) => {
-        const here = unit.online.get(row.name)
-        const past = known.get(row.uuid)
+        const here = hereOf(unit, row)?.[1]
+        const past = known.get(row.uuid) ?? known.get(emptyUuid(row.name))
         const base = Math.max(row.seen, row.away ?? 0)
         return {
           uuid: row.uuid,
@@ -539,7 +597,7 @@ export function createGate(tools: {
           op: ops.some((entry) => same(entry, row)),
           lastAt: here ? now : (past?.last_at ?? null),
           seconds: (past?.seconds ?? 0) + (here ? Math.round((now - here.at) / 1000) : 0),
-          idle: here ? 0 : now - base - (base > row.seen ? 0 : Math.max(0, lost - row.lost)),
+          idle: here ? 0 : now - base - Math.min(Math.max(0, lost - row.lost), Math.max(0, now - base)),
           friends: friends.get(row.name) ?? 0,
           daily: row.daily,
           today: Math.round((played.get(row.uuid) ?? 0) / 1000),
@@ -548,47 +606,64 @@ export function createGate(tools: {
     }
   }
 
-  const shut = async (unit: Unit, door: OpenDoor, now: number) => {
+  const shut = async (unit: Unit, now: number) => {
     const { id: server, name } = unit.stored
-    setDoor(server, null)
+    const door = doorOf(server)
+    if (!door || door.until > now || CHANGING.has(unit.state)) return
     await players.setWhitelist(server, true)
+    setDoor(server, null)
     write(server, 'shut', '', null, door.by, now)
-    const { allowed } = await players.lists(server)
+    const { allowed, ops } = await players.lists(server)
     if (unit.state === 'running' && allowed)
       for (const [player, { uuid }] of unit.online)
-        if (PLAYER_NAME.test(player) && !allowed.some((entry) => same(entry, { uuid, name: player })))
+        if (PLAYER_NAME.test(player) && ![...allowed, ...ops].some((entry) => same(entry, { uuid, name: player })))
           servers.send(server, `kick ${player} ${inOwn(m`Die offene Tür ist vorbei. Schön, dass du da warst.`)}`)
     notify.gate(unit, m`Die Whitelist von ${name} gilt wieder`, m`Die offene Tür ist vorbei.`)
     rearrange(server)
+  }
+  servers.bus.on('ready', (unit) => void inLine(unit.stored.id, () => shut(unit, Date.now())).catch(troubled(unit)))
+
+  const release = async (unit: Unit, guests: GateGuest[], what: 'idle' | 'over', why: Text, now: number) => {
+    const gone: GateGuest[] = []
+    for (const guest of guests)
+      try {
+        await leave(unit.stored.id, guest, what, '', why, now)
+        if (what === 'idle') remember(unit.stored.id, guest, now)
+        gone.push(guest)
+      } catch (error) {
+        troubled(unit)(error)
+      }
+    return gone
   }
 
   const look = async (unit: Unit, now: number) => {
     const { id: server, name } = unit.stored
     const rules = rulesOf(unit)
-    const door = doorOf(server)
-    if (door && door.until <= now) await shut(unit, door, now)
-    if (!unit.stored.ready || unit.state === 'starting' || unit.state === 'stopping') return
-    const { guests, on } = await guestsOf(unit, now)
+    await shut(unit, now).catch(troubled(unit))
+    if (!unit.stored.ready || CHANGING.has(unit.state)) return
+    const { guests, on, there } = await guestsOf(unit, now)
     for (const { uuid, online } of guests) if (online) touch(unit, uuid, now)
+    if (!there && guests.length > 0) return
     const over = guests.filter(({ until }) => until !== null && until <= now)
-    for (const guest of over) await leave(server, guest, 'over', '', m`Dein Zugang ist abgelaufen.`, now)
-    if (over.length > 0)
-      notify.gate(unit, m`Zugang abgelaufen`, m`Nicht mehr auf der Whitelist von ${name}: ${listing(over.map((guest) => guest.name))}`)
+    const left = await release(unit, over, 'over', m`Dein Zugang ist abgelaufen.`, now)
+    if (left.length > 0)
+      notify.gate(unit, m`Zugang abgelaufen`, m`Nicht mehr auf der Whitelist von ${name}: ${listing(left.map((guest) => guest.name))}`)
     if (unit.state === 'running')
       for (const guest of guests) {
-        if (!guest.online || guest.until === null || guest.until <= now || !PLAYER_NAME.test(guest.name)) continue
+        const [player] = hereOf(unit, guest) ?? []
+        if (!player || guest.until === null || guest.until <= now || !PLAYER_NAME.test(player)) continue
         const mark = MARKS.findLast((minutes) => guest.until! - now <= minutes * MINUTE)
         const key = `${server} ${guest.uuid} ${guest.until}`
         if (mark === undefined || (told.get(key) ?? Infinity) <= mark) continue
         told.set(key, mark)
         const left = { n: Math.max(1, Math.round((guest.until - now) / MINUTE)), one: m`Minute`, many: m`Minuten` }
-        stage.whisper(server, guest.name, inOwn(m`Dein Zugang endet in ${left}.`), 'gold')
+        stage.whisper(server, player, inOwn(m`Dein Zugang endet in ${left}.`), 'gold')
       }
     if (unit.state === 'running') await watchClock(unit, now)
     if (on && rules.idle.on) {
       const rest = guests.filter((guest) => !over.includes(guest)).map((guest) => ({ guest, due: idleOut(guest, rules.idle, now) }))
-      const gone = rest.filter(({ due }) => due !== null && due <= now).map(({ guest }) => guest)
-      for (const guest of gone) await leave(server, guest, 'idle', '', '', now)
+      const late = rest.filter(({ due }) => due !== null && due <= now).map(({ guest }) => guest)
+      const gone = await release(unit, late, 'idle', '', now)
       if (gone.length > 0)
         notify.gate(unit, m`Zu lange nicht da`, m`Nicht mehr auf der Whitelist von ${name}: ${listing(gone.map((guest) => guest.name))}`)
       const soon = rest.filter(({ guest, due }) => {
@@ -607,8 +682,11 @@ export function createGate(tools: {
     if (rules.queue && db.get('SELECT 1 FROM queue WHERE server_id = ?', server)) await fill(server, now)
   }
 
+  let closed = false
+  let busy = false
   const tick = async (now = Date.now()) => {
     for (const unit of servers.units.values()) {
+      if (closed) return
       const { id: server, software } = unit.stored
       if (SOFTWARE_INFO[software].proxy) continue
       const before = db.get<{ ticked: number }>('SELECT ticked FROM gates WHERE server_id = ?', server)?.ticked ?? now
@@ -624,10 +702,16 @@ export function createGate(tools: {
       await inLine(server, () => look(unit, now)).catch(troubled(unit))
     }
   }
-  const timer = setInterval(() => void tick(), MINUTE)
+  const timer = setInterval(() => {
+    if (busy) return
+    busy = true
+    void tick()
+      .catch((error: unknown) => console.error(reasonOf(error)))
+      .finally(() => (busy = false))
+  }, MINUTE)
   timer.unref()
   servers.bus.on('left', (unit, player) => {
-    const row = db.get<{ uuid: string }>('SELECT uuid FROM guests WHERE server_id = ? AND name = ?', unit.stored.id, player)
+    const row = rowFor(unit.stored.id, { uuid: unit.uuids.get(player) ?? '', name: player })
     if (row) touch(unit, row.uuid)
   })
 
@@ -764,24 +848,36 @@ export function createGate(tools: {
     },
     async open(server: string, hours: number, stay: boolean, by: string) {
       const unit = needGame(server)
-      await players.setWhitelist(server, false)
-      setDoor(server, { until: Date.now() + hours * HOUR, stay, by })
-      write(server, 'open', '', null, by)
-      if (unit.state === 'running') stage.whisper(server, '@a', inOwn(m`Heute ist offene Tür: Wer mag, kann einfach beitreten.`), 'gold')
+      await inLine(server, async () => {
+        const before = doorOf(server)
+        setDoor(server, { until: Date.now() + hours * HOUR, stay, by })
+        await players.setWhitelist(server, false).catch((error: unknown) => {
+          setDoor(server, before)
+          throw error
+        })
+        write(server, 'open', '', null, by)
+        if (unit.state === 'running') stage.whisper(server, '@a', inOwn(m`Heute ist offene Tür: Wer mag, kann einfach beitreten.`), 'gold')
+      })
       rearrange(server)
     },
     async turn(server: string, on: boolean, by: string) {
       needGame(server)
-      setDoor(server, null)
-      await players.setWhitelist(server, on)
-      write(server, on ? 'shut' : 'open', '', null, by)
+      await inLine(server, async () => {
+        await players.setWhitelist(server, on)
+        setDoor(server, null)
+        write(server, on ? 'shut' : 'open', '', null, by)
+      })
       rearrange(server)
     },
     tidy() {
       const now = Date.now()
       db.run('DELETE FROM knocks WHERE last_at < iif(quiet = 1, ?, ?)', now - LOG_DAYS, now - KNOCK_DAYS)
       db.run('DELETE FROM gatelog WHERE at < ?', now - LOG_DAYS)
+      if (told.size > MOST_MARKS) told.clear()
     },
-    close: () => clearInterval(timer),
+    close() {
+      closed = true
+      clearInterval(timer)
+    },
   }
 }

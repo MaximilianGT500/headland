@@ -106,6 +106,7 @@ export function createStage({ servers, history }: { servers: Servers; history: H
       for (const line of text.split('\n')) servers.send(server, `tellraw ${to} ${componentOf([{ text: clean(line), color }])}`)
     },
     ready,
+    knows: (server: string) => knows(servers.need(server), STAGE_SINCE),
     settings,
     claim: (server: string, on: boolean) => void (on ? claimed.add(server) : claimed.delete(server)),
     claimed: (server: string) => claimed.has(server),

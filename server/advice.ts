@@ -156,7 +156,8 @@ export function createAdvisor({ db, servers, content }: { db: Database; servers:
     async apply(server: string, id: string) {
       const unit = servers.need(server)
       const root = servers.folderOf(server)
-      if (id.startsWith('mod:')) return content.install(server, 'modrinth', id.slice(4), null)
+      const mod = MODS.find(({ slug }) => id === `mod:${slug}`)
+      if (mod) return content.install(server, 'modrinth', mod.slug, null)
       if (id === 'cpus') {
         unit.stored.settings.cpus = 0
         servers.save(unit)
@@ -168,8 +169,8 @@ export function createAdvisor({ db, servers, content }: { db: Database; servers:
         sync: { 'sync-chunk-writes': 'false' },
         compression: { 'network-compression-threshold': '-1' },
       }
-      if (!patch[id]) throw new Refusal(404, m`Diesen Vorschlag gibt es nicht`)
-      await writeProperties(root, patch[id])
+      if (!Object.hasOwn(patch, id)) throw new Refusal(404, m`Diesen Vorschlag gibt es nicht`)
+      await writeProperties(root, patch[id]!)
       return null
     },
   }

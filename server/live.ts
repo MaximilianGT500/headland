@@ -2,6 +2,7 @@ import type { WebSocketLike } from '@hono/node-server'
 
 const FLUSH = 40
 const FULL = 4 * 1024 * 1024
+const MOST_CHANNELS = 5000
 const PERSONAL = new Set(['jobs', 'changed', 'news', 'bell'])
 
 export interface Guest {
@@ -24,6 +25,11 @@ export function createLive() {
   const watched = new Map<string, number>()
   let timer: NodeJS.Timeout | null = null
 
+  const tooSlow = ({ socket }: Client) => {
+    if ((socket.bufferedAmount ?? 0) <= FULL) return false
+    socket.close(1013, 'zu langsam')
+    return true
+  }
   const flush = () => {
     timer = null
     for (const [channel, items] of waiting) {
@@ -31,10 +37,7 @@ export function createLive() {
       const frame = personal ? '' : JSON.stringify({ ch: channel, d: items })
       for (const client of clients) {
         if (!client.channels.has(channel) || client.socket.readyState !== 1) continue
-        if ((client.socket.bufferedAmount ?? 0) > FULL) {
-          client.socket.close(1013, 'zu langsam')
-          continue
-        }
+        if (tooSlow(client)) continue
         const own = personal ? items.filter((item) => client.sees(channel, item)) : items
         if (own.length > 0) client.socket.send(personal ? JSON.stringify({ ch: channel, d: own }) : frame)
       }
@@ -81,7 +84,8 @@ export function createLive() {
             if (client.channels.delete(channel)) count(channel, -1)
             return
           }
-          if (client.channels.has(channel) || !client.may(channel)) return
+          if (client.channels.has(channel) || client.channels.size >= MOST_CHANNELS || !client.may(channel)) return
+          if (socket.readyState !== 1 || tooSlow(client)) return
           const [kind, rest = ''] = channel.split(':')
           const first = openers.get(kind!)?.(rest)
           client.channels.add(channel)

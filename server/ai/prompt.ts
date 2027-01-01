@@ -2,7 +2,7 @@ import { SOFTWARE_INFO } from '../../shared/software.ts'
 import { createSpeech, m, type Language, type Text } from '../../shared/speech.ts'
 import { SERVER_STATE, type AuditEntry, type ContentState, type Report, type ServerDetail } from '../../shared/types.ts'
 import { consoleText, crashText, describeContent } from './tools.ts'
-import { REMOVED } from './veil.ts'
+import { REMOVED, withoutChat, type Knows } from './veil.ts'
 
 const VOICE: Record<Language, string> = {
   de: 'German, informal with "du"',
@@ -14,6 +14,7 @@ const VOICE: Record<Language, string> = {
   pl: 'Polish, informal',
   pt: 'Brazilian Portuguese, with "você"',
 }
+const TAGS = /<(\/?)(?=(?:server|console|crash_report|lines_the_person_points_at|question)>)/g
 const HOUR = 60 * 60 * 1000
 const { say } = createSpeech('en')
 const COMMAND: Text = m`Befehl ausgeführt`
@@ -52,11 +53,13 @@ export interface Facts {
   content: ContentState | null
   audit: AuditEntry[]
   now: number
+  knows: Knows
 }
 
-export function factsText({ detail, report, content, audit, now }: Facts, small: boolean): string {
+export function factsText({ detail, report, content, audit, now, knows }: Facts, small: boolean): string {
   const { name, software, version, loader, state, settings, installed, online, slots, startedAt, tick, used, problem } = detail
   const info = SOFTWARE_INFO[software]
+  const line = problem?.line && withoutChat([problem.line], knows)[0]
   const recent = audit.filter(({ at }) => at > now - 7 * 24 * HOUR).slice(0, small ? 8 : 20)
   const listed =
     content && (content.files.length <= (small ? 25 : 120) ? describeContent(content) : `${content.files.length} files, see list_content`)
@@ -74,7 +77,7 @@ export function factsText({ detail, report, content, audit, now }: Facts, small:
       : []),
     `players: ${online.length} of ${slots}`,
     ...(tick === null ? [] : [`tick time: ${tick.toFixed(1)} ms`]),
-    ...(problem ? [`Headland noticed: ${say(problem.title)}. ${say(problem.text)}${problem.line ? ` Line: ${problem.line}` : ''}`] : []),
+    ...(problem ? [`Headland noticed: ${say(problem.title)}. ${say(problem.text)}${line ? ` Line: ${line}` : ''}`] : []),
     ...(recent.length > 0
       ? [
           'last changes, newest first:',
@@ -86,12 +89,12 @@ export function factsText({ detail, report, content, audit, now }: Facts, small:
 }
 
 export function openingText(facts: Facts, question: string, about: string, small: boolean): string {
-  const { report, now } = facts
+  const { report, now, knows } = facts
   const crash = report?.crash && report.crash.at > now - HOUR ? report.crash : null
-  const tagged = (tag: string, text: string) => (text ? `<${tag}>\n${text}\n</${tag}>` : '')
+  const tagged = (tag: string, text: string) => (text ? `<${tag}>\n${text.replace(TAGS, '<$1 ')}\n</${tag}>` : '')
   return [
     tagged('server', factsText(facts, small)),
-    tagged('console', report ? consoleText(report, small) : ''),
+    tagged('console', report ? consoleText(report, small, knows) : ''),
     crash ? tagged('crash_report', `${crash.file}\n${crashText(crash, small)}`) : '',
     tagged('lines_the_person_points_at', about),
     tagged('question', question),

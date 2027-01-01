@@ -1,5 +1,7 @@
+import { JAVA_VERSIONS } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
 import type { Fix, Problem } from '../shared/types.ts'
+import { withoutChat } from './ai/veil.ts'
 import { javaFor } from './software.ts'
 
 interface Facts {
@@ -10,6 +12,8 @@ interface Facts {
   java: number
   files: string[]
 }
+
+const MOST_LINE = 1500
 
 type Finding = Omit<Problem, 'at' | 'line'>
 type Rule = [pattern: RegExp, explain: (match: RegExpExecArray, facts: Facts) => Finding | null]
@@ -24,9 +28,18 @@ const simple = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '')
 function fileOf(id: string, files: string[]): string | null {
   const wanted = simple(id)
   if (wanted.length < 3) return null
-  return (
-    files.find((file) => simple(file.split('/').at(-1)!).startsWith(wanted)) ?? files.find((file) => simple(file).includes(wanted)) ?? null
-  )
+  const named = files
+    .map((file) => ({
+      file,
+      name: simple(
+        file
+          .split('/')
+          .at(-1)!
+          .replace(/\.jar$/i, ''),
+      ),
+    }))
+    .sort((one, other) => one.name.length - other.name.length)
+  return (named.find(({ name }) => name.startsWith(wanted)) ?? named.find(({ name }) => name.includes(wanted)))?.file ?? null
 }
 
 const disable = (id: string, files: string[]): Fix | null => {
@@ -59,7 +72,7 @@ const RULES: Rule[] = [
     (match) => ({
       title: m`Die Java-Version ist zu neu`,
       text: m`Dieser Server läuft höchstens mit Java ${match[1]}.`,
-      fix: { kind: 'java', java: Number(match[1]) >= 17 ? 17 : Number(match[1]) >= 11 ? 11 : 8, label: m`Passende Version nehmen` },
+      fix: { kind: 'java', java: JAVA_VERSIONS.findLast((java) => java <= Number(match[1])) ?? 8, label: m`Passende Version nehmen` },
     }),
   ],
   [
@@ -199,8 +212,9 @@ const RULES: Rule[] = [
 
 export const ENDED = m`Der Server hat sich unerwartet beendet`
 
-export function diagnose(lines: string[], facts: Facts): Problem {
+export function diagnose(printed: string[], facts: Facts): Problem {
   const at = Date.now()
+  const lines = withoutChat(printed.map((line) => line.slice(0, MOST_LINE))).filter((line) => !line.includes(' issued server command: '))
   for (const [pattern, explain] of RULES)
     for (const line of lines) {
       const match = pattern.exec(line)

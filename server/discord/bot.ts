@@ -67,6 +67,7 @@ const OLD = 10 * 60_000
 const SWEEP = 60 * 60_000
 const MOST_CHOICES = 25
 const MOST_TRIES = 10
+const MOST_TRIERS = 5000
 const HOUR = 60 * 60_000
 const NAME_IN_GAME = /^[.*]?\w{1,16}$/
 const NO_PINGS = { allowed_mentions: { parse: [] } }
@@ -445,10 +446,11 @@ export function createDiscord({
   const sweep = async () => {
     for (const link of links()) {
       const mine = seats.get(link.server) ?? []
+      if (!rest) return
       if (link.players.length === 0 || !guilds.has(link.guild)) continue
       const gone: Seat[] = []
       for (const seat of mine) {
-        const roles = await rest!.ask<Person>('GET', `guilds/${link.guild}/members/${seat.user}`).then(
+        const roles = await rest.ask<Person>('GET', `guilds/${link.guild}/members/${seat.user}`).then(
           (person) => [...(person.roles ?? []), link.guild],
           (error: unknown) => {
             if (error instanceof DiscordError && (error.code === CODE.member || error.code === CODE.user)) return []
@@ -457,17 +459,25 @@ export function createDiscord({
         )
         if (!roles.some((role) => link.players.includes(role))) gone.push(seat)
       }
-      for (const { name } of gone)
-        await reach(HEADLAND, 'POST', `servers/${link.server}/players`, { action: 'disallow', name, reason: '' }).catch(
+      for (const seat of gone) {
+        const done = await reach(HEADLAND, 'POST', `servers/${link.server}/players`, {
+          action: 'disallow',
+          name: seat.name,
+          reason: '',
+        }).then(
+          () => true,
           (error: unknown) => {
-            if (!(error instanceof Refusal && error.status === 404)) throw error
+            if (error instanceof Refusal && error.status === 404) return true
+            console.error('Discord:', reasonOf(error))
+            return false
           },
         )
-      if (gone.length > 0)
-        keepSeats(
-          link.server,
-          (seats.get(link.server) ?? []).filter(({ user }) => !gone.some((seat) => seat.user === user)),
-        )
+        if (done)
+          keepSeats(
+            link.server,
+            (seats.get(link.server) ?? []).filter(({ user, uuid }) => user !== seat.user || uuid !== seat.uuid),
+          )
+      }
     }
   }
   const rounds = setInterval(() => {
@@ -492,21 +502,22 @@ export function createDiscord({
     const user = person?.user?.id ?? ''
     const { server } = link
     if (!NAME_IN_GAME.test(wanted)) return m`So heißt kein Spieler.`
-    const others = (seats.get(server) ?? []).filter((seat) => seat.user !== user)
-    if (others.some(({ name }) => name.toLowerCase() === wanted.toLowerCase()))
+    const others = () => (seats.get(server) ?? []).filter((seat) => seat.user !== user)
+    if (others().some(({ name }) => name.toLowerCase() === wanted.toLowerCase()))
       return m`**${forDiscord(wanted)}** hat sich hier schon jemand anderes eingetragen.`
     const before = seats.get(server)?.find((seat) => seat.user === user)
     const { entrance, name, uuid } = await reach<{ entrance: Entrance; name: string; uuid: string }>(
       agent(nameOf(person)),
       'POST',
       `servers/${server}/gate/admit`,
-      { name: wanted, by: nameOf(person), how: 'discord' },
+      { name: wanted, by: nameOf(person), how: 'discord', again: before?.name.toLowerCase() === wanted.toLowerCase() },
     )
+    if (entrance === 'known' && before?.uuid !== uuid) return ENTERED.known(forDiscord(name), forDiscord((await look(server)).name))
     if (before && before.uuid !== uuid)
       await reach(agent(nameOf(person)), 'POST', `servers/${server}/players`, { action: 'disallow', name: before.name, reason: '' }).catch(
         (error: unknown) => console.error('Discord:', reasonOf(error)),
       )
-    if (entrance !== 'known' || before) keepSeats(server, [...others, { user, name, uuid }])
+    keepSeats(server, [...others(), { user, name, uuid }])
     const { name: title } = await look(server)
     return ENTERED[entrance](forDiscord(name), forDiscord(title))
   }
@@ -565,6 +576,7 @@ export function createDiscord({
     const recent = (tries.get(user) ?? []).filter((at) => at > Date.now() - HOUR)
     if (recent.length >= MOST_TRIES) return { content: inOwn(m`Das waren viele Versuche. Probier es in einer Stunde noch einmal.`) }
     tries.set(user, [...recent, Date.now()])
+    if (tries.size > MOST_TRIERS) for (const [key, times] of tries) if (times.every((at) => at < Date.now() - HOUR)) tries.delete(key)
     if (!NAME_IN_GAME.test(given('name'))) return { content: inOwn(m`So heißt kein Spieler.`) }
     const { text } = await keys.view(given('code'))
     const { name, doors } = await keys.use(given('code'), given('name'), true, 'discord')
@@ -612,7 +624,7 @@ export function createDiscord({
   const onClick = async (call: Interaction) => {
     const [, act = '', server = '', ref = ''] = (call.data?.custom_id ?? '').split(':')
     const link = links().find((entry) => entry.server === server && entry.guild === call.guild_id)
-    const alone = (text: Text, more: object = {}) => answer(call, REPLY.say, { content: inOwn(text), flags: ONLY_YOU, ...more })
+    const alone = (text: Text) => answer(call, REPLY.say, { content: inOwn(text), flags: ONLY_YOU })
     if (!link) return alone(m`Dieser Server ist nicht mehr verbunden.`)
     if (!allowed(link, 'crew', call.member)) return alone(m`Dafür fehlt dir auf Discord die Rolle.`)
     if (act === 'yes' || act === 'no') {
@@ -640,14 +652,18 @@ export function createDiscord({
       return settle(call, { embeds: [{ ...card, footer: { text: inOwn(said).replace(/\\/g, '').slice(0, 200) } }], components: [] })
     }
     if (act !== 'start' && act !== 'stop' && act !== 'restart') return alone(m`Diesen Befehl kennt Headland nicht mehr.`)
+    await answer(call, REPLY.later, { flags: ONLY_YOU })
     if (act !== 'start' && ref !== 'sure') {
-      const { online } = await look(server)
+      const online = await look(server).then(
+        (found) => found.online,
+        () => [],
+      )
       if (online.length > 0)
-        return alone(m`Dort sind gerade ${online.slice(0, 20).map(forDiscord).join(', ')}. Trotzdem?`, {
+        return settle(call, {
+          content: inOwn(m`Dort sind gerade ${online.slice(0, 20).map(forDiscord).join(', ')}. Trotzdem?`),
           components: row(button(`hl:${act}:${server}:sure`, act === 'stop' ? m`Trotzdem stoppen` : m`Trotzdem neu starten`, STYLE.red)),
         })
     }
-    await answer(call, REPLY.later, { flags: ONLY_YOU })
     const text = await power(link, act, call.member).catch((error: unknown) => m`Das hat nicht geklappt: ${inner(textOf(error))}`)
     await settle(call, { content: inOwn(text) })
     hurry()

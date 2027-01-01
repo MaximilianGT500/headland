@@ -1,22 +1,25 @@
-import { createHash, hash } from 'node:crypto'
+import { createHash, hash, randomUUID } from 'node:crypto'
 import {
-  chmodSync,
   closeSync,
+  constants as files,
   existsSync,
+  fchmodSync,
   fstatSync,
+  futimesSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
   renameSync,
   rmSync,
-  statSync,
-  utimesSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { constants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
+import { m } from '../shared/speech.ts'
+import { Refusal } from './errors.ts'
+import { openInSync, readInSync, withinSync } from './fence.ts'
 
 export const BLOCK = 1024 * 1024
 
@@ -32,50 +35,77 @@ export interface StoredFile {
   blocks: string[]
 }
 
+const LARGEST = 1024 ** 4
+const LOCKED = new Set(['EACCES', 'EPERM'])
+const MOST_JAR = 512 * 1024 * 1024
 const buffer = Buffer.allocUnsafeSlow(BLOCK)
-let counter = 0
 
 export const blockPath = (store: string, name: string) => join(store, name.slice(0, 2), name.slice(2))
 
-function writeBlock(store: string, name: string, data: Buffer, packed: boolean): number {
+const isGood = (store: string, name: string) => {
+  try {
+    return hash('sha256', readBlock(store, name), 'hex') === name
+  } catch {
+    return false
+  }
+}
+
+function writeBlock(store: string, name: string, data: Buffer, packed: boolean, careful: boolean): number {
   const target = blockPath(store, name)
-  if (existsSync(target)) return 0
+  if (careful ? isGood(store, name) : existsSync(target)) return 0
   const small = packed ? data : zstdCompressSync(data, { params: { [constants.ZSTD_c_compressionLevel]: 1 } })
   const zipped = !packed && small.length < data.length * 0.97
   const body = Buffer.concat([Buffer.from([zipped ? ZSTD : RAW]), zipped ? small : data])
   mkdirSync(dirname(target), { recursive: true })
-  const temp = `${target}.${process.pid}-${counter++}`
-  writeFileSync(temp, body)
-  renameSync(temp, target)
+  const temp = `${target}.${randomUUID()}`
+  try {
+    writeFileSync(temp, body)
+    renameSync(temp, target)
+  } catch (error) {
+    rmSync(temp, { force: true })
+    throw error
+  }
   return body.length
 }
 
-export function storeFile(store: string, root: string, path: string): { file: StoredFile; added: number } | null {
+function readPart(handle: number, most: number): Buffer {
+  let filled = 0
+  while (filled < most) {
+    const count = readSync(handle, buffer, filled, most - filled, null)
+    if (count === 0) break
+    filled += count
+  }
+  return buffer.subarray(0, filled)
+}
+
+export function storeFile(
+  store: string,
+  root: string,
+  path: string,
+  careful = false,
+): { file: StoredFile; added: number } | 'gone' | 'locked' {
   let handle: number
   try {
-    handle = openSync(join(root, path), 'r')
-  } catch {
-    return null
+    handle = openInSync(root, path)
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (LOCKED.has(code!)) return 'locked'
+    if (error instanceof Refusal || code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP' || code === 'ENXIO') return 'gone'
+    throw error
   }
   try {
     const info = fstatSync(handle)
+    if (info.size > LARGEST) return 'locked'
     const blocks: string[] = []
     let added = 0
     let size = 0
-    for (;;) {
-      let filled = 0
-      while (filled < BLOCK) {
-        const count = readSync(handle, buffer, filled, BLOCK - filled, null)
-        if (count === 0) break
-        filled += count
-      }
-      if (filled === 0) break
-      const part = buffer.subarray(0, filled)
+    while (size < info.size) {
+      const part = readPart(handle, Math.min(BLOCK, info.size - size))
+      if (part.length === 0) break
       const name = hash('sha256', part, 'hex')
-      added += writeBlock(store, name, part, PACKED.test(path))
+      added += writeBlock(store, name, part, PACKED.test(path), careful)
       blocks.push(name)
-      size += filled
-      if (filled < BLOCK) break
+      size += part.length
     }
     return { file: { path, size, at: Math.round(info.mtimeMs), mode: info.mode & 0o777, blocks }, added }
   } finally {
@@ -88,37 +118,53 @@ export function readBlock(store: string, name: string): Buffer {
   return body[0] === ZSTD ? zstdDecompressSync(body.subarray(1), { maxOutputLength: BLOCK }) : body.subarray(1)
 }
 
-export function restoreFile(store: string, root: string, file: StoredFile): boolean {
-  const target = join(root, file.path)
-  const now = statSync(target, { throwIfNoEntry: false })
-  if (now?.isFile() && now.size === file.size && Math.round(now.mtimeMs) === file.at) return false
-  if (now && !now.isFile()) rmSync(target, { recursive: true })
-  mkdirSync(dirname(target), { recursive: true })
-  const temp = `${target}.headland-neu`
-  const handle = openSync(temp, 'w')
+function isSame(place: string, { blocks }: StoredFile): boolean {
+  const handle = openSync(place, files.O_RDONLY | (files.O_NOFOLLOW ?? 0) | (files.O_NONBLOCK ?? 0))
   try {
-    for (const name of file.blocks) writeSync(handle, readBlock(store, name))
+    return blocks.every((name) => hash('sha256', readPart(handle, BLOCK), 'hex') === name) && readPart(handle, 1).length === 0
   } finally {
     closeSync(handle)
   }
-  chmodSync(temp, file.mode)
-  utimesSync(temp, file.at / 1000, file.at / 1000)
-  renameSync(temp, target)
-  return true
 }
 
-export function checkBlocks(store: string, names: string[]): string[] {
-  return names.filter((name) => {
-    try {
-      return hash('sha256', readBlock(store, name), 'hex') !== name
-    } catch {
+export function restoreFile(store: string, root: string, file: StoredFile, since = 0): boolean {
+  return withinSync(
+    root,
+    file.path,
+    (place) => {
+      const now = lstatSync(place, { throwIfNoEntry: false })
+      if (now?.isFile() && now.size === file.size && Math.round(now.mtimeMs) === file.at && (now.ctimeMs < since || isSame(place, file)))
+        return false
+      const temp = join(dirname(place), `.${randomUUID()}.headland-neu`)
+      try {
+        const handle = openSync(temp, 'wx')
+        try {
+          for (const name of file.blocks) {
+            const part = readBlock(store, name)
+            if (hash('sha256', part, 'hex') !== name) throw new Refusal(409, m`Der gepackte Inhalt ist beschädigt`)
+            writeFileSync(handle, part)
+          }
+          fchmodSync(handle, file.mode & 0o777)
+          futimesSync(handle, file.at / 1000, file.at / 1000)
+        } finally {
+          closeSync(handle)
+        }
+        if (now?.isDirectory()) rmSync(place, { recursive: true })
+        renameSync(temp, place)
+      } catch (error) {
+        rmSync(temp, { force: true })
+        throw error
+      }
       return true
-    }
-  })
+    },
+    { link: true, make: true },
+  )
 }
 
-export function hashFile(path: string, kind: 'sha1' | 'sha512'): string {
-  const handle = openSync(path, 'r')
+export const checkBlocks = (store: string, names: string[]): string[] => names.filter((name) => !isGood(store, name))
+
+export function hashFile(path: string, kind: 'sha1' | 'sha512', root: string | null = null): string {
+  const handle = root === null ? openSync(path, 'r') : openInSync(root, path)
   const sum = createHash(kind)
   try {
     for (;;) {
@@ -131,8 +177,8 @@ export function hashFile(path: string, kind: 'sha1' | 'sha512'): string {
   }
 }
 
-export function fingerprint(path: string): number {
-  const data = Buffer.from(readFileSync(path).filter((byte) => byte !== 9 && byte !== 10 && byte !== 13 && byte !== 32))
+export function fingerprint(root: string, path: string): number {
+  const data = Buffer.from(readInSync(root, path, MOST_JAR).filter((byte) => byte !== 9 && byte !== 10 && byte !== 13 && byte !== 32))
   const factor = 0x5bd1e995
   let sum = (1 ^ data.length) >>> 0
   let at = 0

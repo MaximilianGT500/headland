@@ -1,5 +1,4 @@
-import { createReadStream } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, rename, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
@@ -10,13 +9,14 @@ import { filesBelow, type Backups } from './backups.ts'
 import type { Config } from './config.ts'
 import type { Content } from './content.ts'
 import { Refusal } from './errors.ts'
+import { listIn, removeIn, streamIn, writeIn } from './fence.ts'
 import type { JobControl, Jobs } from './jobs.ts'
 import type { FullRelease, Market } from './market.ts'
 import type { Runtime } from './runtime.ts'
 import { isUp, type Servers, type Unit } from './servers.ts'
 import type { SoftwareCatalog } from './software.ts'
 import { inParallel, type Download, type Web } from './web.ts'
-import { openZip, safeName, zipParts, type Packing, type Zip } from './zip.ts'
+import { openZip, safeName, zipParts, type Packing, type Zip, type ZipEntry } from './zip.ts'
 
 const HOSTS = new Set([
   'cdn.modrinth.com',
@@ -39,6 +39,7 @@ export const PACK_LOADER: Partial<Record<Software, string>> = {
   forge: 'forge',
   neoforge: 'neoforge',
 }
+const SMALL = 8 * 1024 * 1024
 const CLIENT_FOLDERS = /^(?:resourcepacks|shaderpacks|screenshots)\//
 
 interface PackFile {
@@ -210,7 +211,7 @@ export function createPacks(tools: {
     const release = await market.release(choice.source, choice.project, choice.release)
     if (release.blocked)
       throw new Refusal(409, m`Dieses Modpack darf nur auf CurseForge selbst heruntergeladen werden. Lad es dort und dann hier hoch.`)
-    const archive = join(config.folders.cache, 'packs', `${choice.source}-${release.id}.zip`)
+    const archive = join(config.folders.cache, 'packs', `${choice.source}-${release.id.replace(/\W/g, '_')}.zip`)
     if (!(await stat(archive).catch(() => null))) {
       let got = 0
       await web.download(
@@ -234,14 +235,14 @@ export function createPacks(tools: {
     }
   }
 
-  const sha1 = async (path: string) => {
+  const sha1 = async (parts: AsyncIterable<Buffer> | Iterable<Buffer>) => {
     const sum = createHash('sha1')
-    for await (const chunk of createReadStream(path)) sum.update(chunk as Buffer)
+    for await (const part of parts) sum.update(part)
     return sum.digest('hex')
   }
 
   const changedMods = async (root: string, before: string[]) => {
-    const present = new Set(await readdir(join(root, 'mods')).catch(() => [] as string[]))
+    const present = new Set((await listIn(root, 'mods').catch(() => [])).map(({ name }) => name))
     const fromPack = new Set(before)
     const own = new Map([...present].filter((name) => !fromPack.has(`mods/${plain(name)}`)).map((name) => [keyOf(plain(name)), name]))
     return new Map(
@@ -269,10 +270,10 @@ export function createPacks(tools: {
       const theirs = byHand.get(keyOf(path))
       const newer = theirs && compareVersions(versionIn(plain(theirs)), versionIn(path)) > 0
       if (theirs === null || newer) return void kept.push(theirs ? `mods/${theirs}` : path)
-      const target = join(root, theirs?.endsWith(OFF) ? path + OFF : path)
+      const target = theirs?.endsWith(OFF) ? path + OFF : path
       await web.download(
         file,
-        target,
+        join(root, target),
         (bytes) => {
           done += bytes
           job.step(m`Mods werden geladen, ${count} von ${pack.files.length}`, total > 0 ? done / total : null)
@@ -282,35 +283,36 @@ export function createPacks(tools: {
       count++
       if (!theirs) return
       if (theirs.endsWith(OFF)) kept.push(path)
-      if (join(root, 'mods', theirs) !== target) await rm(join(root, 'mods', theirs), { force: true })
+      if (join('mods', theirs) !== target) await removeIn(root, join('mods', theirs))
     })
 
     job.step(m`Einstellungen werden übernommen`)
     const zip = await openZip(pack.archive)
     try {
-      for (const prefix of pack.overrides) {
-        const entries = zip.entries.filter((entry) => !entry.folder && entry.name.startsWith(prefix))
-        await inParallel(entries, 6, async (entry) => {
-          const path = safeName(entry.name.slice(prefix.length))
-          if (!path || CLIENT_FOLDERS.test(path)) return
-          const body = await zip.read(entry, 512 * 1024 * 1024)
-          const hash = createHash('sha1').update(body).digest('hex')
-          const target = join(root, path)
-          const now = before[path] ? await sha1(target).catch(() => null) : null
-          after[path] = hash
-          if (now && now !== before[path] && now !== hash) {
-            kept.push(path)
-            return
-          }
-          await mkdir(dirname(target), { recursive: true })
-          await writeFile(target, body)
-        })
-      }
+      const chosen = new Map<string, ZipEntry>()
+      for (const prefix of pack.overrides)
+        for (const entry of zip.entries) {
+          const path = !entry.folder && entry.name.startsWith(prefix) ? safeName(entry.name.slice(prefix.length)) : null
+          if (path && !CLIENT_FOLDERS.test(path)) chosen.set(path, entry)
+        }
+      await inParallel([...chosen], 6, async ([path, entry]) => {
+        const small = entry.size <= SMALL ? await zip.read(entry) : null
+        const hash = await sha1(small ? [small] : ((await zip.stream(entry)) as AsyncIterable<Buffer>))
+        const now = before[path]
+          ? await streamIn(root, path).then(
+              ({ body }) => sha1(body as AsyncIterable<Buffer>),
+              () => null,
+            )
+          : null
+        after[path] = hash
+        if (now && now !== before[path] && now !== hash) return void kept.push(path)
+        await writeIn(root, path, small ?? (await zip.stream(entry)))
+      })
     } finally {
       await zip.close()
     }
     for (const path of Object.keys(before))
-      if (!(path in after) && path.startsWith('mods/')) for (const name of [path, path + OFF]) await rm(join(root, name), { force: true })
+      if (!(path in after) && path.startsWith('mods/')) for (const name of [path, path + OFF]) await removeIn(root, name)
     unit.stored.pack = {
       ...pack.info,
       installedAt: Date.now(),
@@ -436,11 +438,11 @@ export function createPacks(tools: {
         yield { name: 'modrinth.index.json', from: Buffer.from(JSON.stringify(index, null, 2)) }
         for (const { path, name, known } of found)
           if (!releases.has(known.sha1))
-            yield { name: `${known.side === 'server' ? 'server-overrides' : 'overrides'}/${path}`, from: join(root, dirname(path), name) }
+            yield { name: `${known.side === 'server' ? 'server-overrides' : 'overrides'}/${path}`, from: join(dirname(path), name), root }
         for (const folder of input.folders) {
           if (!/^[\w-]+$/.test(folder)) continue
-          for (const file of (await filesBelow(join(root, folder))).files)
-            yield { name: `overrides/${folder}/${file.path}`, from: join(root, folder, file.path) }
+          for (const file of (await filesBelow(root, undefined, folder)).files)
+            yield { name: `overrides/${folder}/${file.path}`, from: join(folder, file.path), root }
         }
       }
       return {

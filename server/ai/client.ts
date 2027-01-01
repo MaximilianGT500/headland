@@ -5,6 +5,9 @@ import { FAVOURITES, WIRES, type Answer, type Place, type Question } from './wir
 
 const PATIENCE = 20_000
 const SILENCE = 180_000
+const LONGEST = 30 * 60 * 1000
+const MOST_BYTES = 32 * 1024 * 1024
+const MOST_COMPLAINT = 64 * 1024
 const TRIES = 3
 const FIRST_PAUSE = 1500
 
@@ -34,8 +37,9 @@ function complaintIn(text: string): { message: string; code: string } {
   }
 }
 
-function refusalFor({ title }: Place, status: number, text: string): Refusal {
-  const { message, code } = complaintIn(text)
+function refusalFor({ title, key }: Place, status: number, text: string): Refusal {
+  const { message: told, code } = complaintIn(text)
+  const message = key ? told.replaceAll(key, '…') : told
   const all = `${code} ${message}`
   if (status === 401 || /api[ _]?key not valid|api_key_invalid|invalid[ _]api[ _]key/i.test(all))
     return badKey(m`${title} nimmt den Schlüssel nicht an`)
@@ -47,12 +51,22 @@ function refusalFor({ title }: Place, status: number, text: string): Refusal {
   return status === 403 || status === 404 ? new Unusable(400, reason) : new Refusal(400, reason)
 }
 
+async function textIn(response: Response, most: number): Promise<string> {
+  const decoder = new TextDecoder()
+  let text = ''
+  for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+    text += decoder.decode(chunk, { stream: true })
+    if (text.length > most) break
+  }
+  return text.slice(0, most)
+}
+
 async function reach(place: Place, address: string, init: RequestInit): Promise<Response> {
   const response = await fetch(address, init).catch((error: unknown) => {
     if (init.signal?.aborted && (init.signal.reason as Error | undefined)?.name !== 'TimeoutError') throw error
     throw badPlace(place, m`${place.title} ist unter ${new URL(address).origin} nicht erreichbar`, 502)
   })
-  if (!response.ok) throw refusalFor(place, response.status, await response.text().catch(() => ''))
+  if (!response.ok) throw refusalFor(place, response.status, await textIn(response, MOST_COMPLAINT).catch(() => ''))
   return response
 }
 
@@ -109,7 +123,17 @@ export async function ask(place: Place, question: Question): Promise<Answer> {
   }
   for (let round = 1; ; round++) {
     const silence = new AbortController()
+    const longest = setTimeout(() => silence.abort(), LONGEST)
     let timer = setTimeout(() => silence.abort(), SILENCE)
+    const alive = async function* (body: AsyncIterable<Uint8Array>) {
+      let bytes = 0
+      for await (const chunk of body) {
+        clearTimeout(timer)
+        timer = setTimeout(() => silence.abort(), SILENCE)
+        if ((bytes += chunk.length) > MOST_BYTES) throw new Refusal(502, m`${place.title} hat etwas Unlesbares geschickt`)
+        yield chunk
+      }
+    }
     try {
       const response = await reach(place, `${place.url}/${path}`, {
         method: 'POST',
@@ -119,13 +143,11 @@ export async function ask(place: Place, question: Question): Promise<Answer> {
       })
       const reader = wire.reader(onText)
       if (wire.whole && response.headers.get('content-type')?.includes('application/json')) {
-        reader.take(wire.whole(await response.json()))
+        reader.take(wire.whole(JSON.parse(await textIn(response, MOST_BYTES))))
         return reader.finish()
       }
       let heard = false
-      for await (const data of eventsIn(response.body as unknown as AsyncIterable<Uint8Array>)) {
-        clearTimeout(timer)
-        timer = setTimeout(() => silence.abort(), SILENCE)
+      for await (const data of eventsIn(alive(response.body as unknown as AsyncIterable<Uint8Array>))) {
         if (signal.aborted) throw signal.reason
         if (data === '[DONE]') break
         const event = JSON.parse(data) as unknown
@@ -135,7 +157,9 @@ export async function ask(place: Place, question: Question): Promise<Answer> {
         heard = true
       }
       if (!heard) throw new Refusal(502, m`${place.title} hat keine Antwort geschickt`)
-      return reader.finish()
+      const answer = reader.finish()
+      if (answer.end === 'cut') throw new Refusal(502, m`Die Verbindung zu ${place.title} ist abgerissen`)
+      return answer
     } catch (error) {
       if (signal.aborted) throw signal.reason
       if (silence.signal.aborted) throw new Refusal(502, m`${place.title} antwortet nicht mehr`)
@@ -145,6 +169,7 @@ export async function ask(place: Place, question: Question): Promise<Answer> {
       await pause(FIRST_PAUSE * 3 ** (round - 1), signal)
       if (signal.aborted) throw signal.reason
     } finally {
+      clearTimeout(longest)
       clearTimeout(timer)
     }
   }
@@ -159,7 +184,9 @@ export async function modelsOf(place: Place): Promise<{ models: AiModel[]; favou
       throw badPlace(place, m`Unter dieser Adresse antwortet kein Dienst, den Headland versteht. Oft fehlt am Ende /v1.`)
     throw error
   })
-  const answer = (await listed.json().catch(() => null)) as Record<string, unknown> | null
+  const answer = (await textIn(listed, MOST_BYTES)
+    .then((text) => JSON.parse(text) as unknown)
+    .catch(() => null)) as Record<string, unknown> | null
   if (!Array.isArray(answer?.data ?? answer?.models))
     throw badPlace(place, m`Unter dieser Adresse antwortet kein Dienst, den Headland versteht`)
   const models = wire.models(answer).sort((one, other) => other.at - one.at || one.title.localeCompare(other.title))

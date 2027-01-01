@@ -14,6 +14,9 @@ export interface S3Place {
 }
 
 const PATIENCE = 60_000
+const MOST = 512 * 1024 * 1024
+const MOST_PAGE = 32 * 1024 * 1024
+const MOST_PAGES = 20_000
 const REASONS: Record<string, Text> = {
   NoSuchBucket: m`Diesen Bucket gibt es dort nicht`,
   InvalidAccessKeyId: m`Der Speicher kennt diesen Zugangsschlüssel nicht`,
@@ -32,6 +35,17 @@ const unescape = (text: string) =>
   text.replace(/&(?:amp|lt|gt|quot|apos|#(\d+));/g, (all, code: string | undefined) =>
     code ? String.fromCodePoint(Number(code)) : ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' }[all] ?? "'"),
   )
+
+async function bodyOf(answer: Response, most: number, host: string): Promise<Buffer> {
+  const parts: Uint8Array[] = []
+  let size = 0
+  for await (const part of answer.body ?? []) {
+    size += part.length
+    if (size > most) throw new Refusal(409, m`${host} hat etwas Unlesbares geschickt`)
+    parts.push(part)
+  }
+  return Buffer.concat(parts)
+}
 
 export function signed(input: {
   method: string
@@ -109,13 +123,15 @@ export function openS3({ endpoint, region, bucket, folder, user, secret }: S3Pla
   }
 
   const page = async function* (query: [string, string][]) {
-    for (let token = ''; ;) {
+    let token = ''
+    for (let count = 0; count < MOST_PAGES; count++) {
       const answer = await ask('GET', '', [
         ['list-type', '2'],
         ...query,
         ...(token ? [['continuation-token', token] as [string, string]] : []),
       ])
-      const text = await answer!.text()
+      if (!answer) throw new Refusal(502, m`${base.host} antwortet mit ${404}`)
+      const text = (await bodyOf(answer, MOST_PAGE, base.host)).toString('utf8')
       yield text
       token = /<NextContinuationToken>([^<]+)</.exec(text)?.[1] ?? ''
       if (!/<IsTruncated>true</.test(text) || !token) return
@@ -128,9 +144,9 @@ export function openS3({ endpoint, region, bucket, folder, user, secret }: S3Pla
       const found = new Map<string, number>()
       const start = `${place}${path}/`
       for await (const text of page([['prefix', start]]))
-        for (const [, entry] of text.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
-          const key = unescape(/<Key>([^<]+)</.exec(entry!)?.[1] ?? '')
-          if (key.startsWith(start)) found.set(key.slice(start.length), Number(/<Size>(\d+)</.exec(entry!)?.[1] ?? 0))
+        for (const entry of text.split('<Contents>').slice(1)) {
+          const key = unescape(/<Key>([^<]+)</.exec(entry)?.[1] ?? '')
+          if (key.startsWith(start)) found.set(key.slice(start.length), Number(/<Size>(\d+)</.exec(entry)?.[1] ?? 0))
         }
       return found
     },
@@ -147,7 +163,7 @@ export function openS3({ endpoint, region, bucket, folder, user, secret }: S3Pla
     put: async (path, data) => void (await ask('PUT', place + path, [], data)),
     async get(path) {
       const answer = await ask('GET', place + path)
-      return answer ? Buffer.from(await answer.arrayBuffer()) : null
+      return answer && bodyOf(answer, MOST, base.host)
     },
     remove: async (path) => void (await ask('DELETE', place + path)),
     print: () => null,

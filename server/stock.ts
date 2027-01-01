@@ -1,20 +1,19 @@
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import { SOFTWARE_INFO } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
 import type { StockFind, StockState } from '../shared/stock.ts'
 import type { Job } from '../shared/types.ts'
 import type { Config } from './config.ts'
 import { Refusal } from './errors.ts'
+import { listIn, statIn } from './fence.ts'
 import type { Jobs } from './jobs.ts'
 import type { Live } from './live.ts'
 import type { Players } from './players.ts'
 import type { Pool } from './pool.ts'
-import { readProperties } from './properties.ts'
 import { DRAWN, type Servers } from './servers.ts'
 import { inParallel } from './web.ts'
-import { dimensionsOf, placesOf, type Worlds } from './worlds.ts'
+import { activeWorld, dimensionsOf, placesOf, type Worlds } from './worlds.ts'
 
 const REGION = /^r\.-?\d+\.-?\d+\.mca$/
 const ITEM = /^[a-z0-9_.-]{1,64}(?::[a-z0-9_./-]{1,150})?$/
@@ -70,18 +69,19 @@ export function createStock({
             await worlds.saveNow(server).catch(() => undefined)
           }
           const root = servers.folderOf(server)
-          const world = (await readProperties(root))['level-name'] || 'world'
+          const world = await activeWorld(root)
           const parts = (
             await Promise.all(
               (await dimensionsOf(root, world)).map(async ({ id, folder }) =>
                 (
                   await Promise.all(
                     ['region', 'entities'].map(async (kind) =>
-                      (await readdir(join(folder, kind)).catch(() => [] as string[]))
+                      (await listIn(root, relative(root, join(folder, kind))).catch(() => []))
+                        .map(({ name }) => name)
                         .filter((file) => REGION.test(file))
                         .map((file) => ({
                           id,
-                          path: join(folder, kind, file),
+                          path: relative(root, join(folder, kind, file)),
                           label: `${id.replace(/\W+/g, '_')}.${kind}.${file.slice(0, -4)}`,
                         })),
                     ),
@@ -94,12 +94,13 @@ export function createStock({
           let ready = 0
           await inParallel(parts, pool.width, async ({ id, path, label }) => {
             signal.throwIfAborted()
-            if (existsSync(path)) kept.push(await pool.run('countRegion', path, id, folderOf(server), label))
+            const counted = await pool.run('countRegion', root, path, id, folderOf(server), label)
+            if (counted) kept.push(counted)
             step(m`Kisten werden gezählt`, ++ready / parts.length)
           })
-          const { playerData } = placesOf(root, world)
-          if (existsSync(playerData))
-            kept.push(await pool.run('countPlayers', playerData, [...(await players.names(server))], folderOf(server)))
+          const playerData = relative(root, placesOf(root, world).playerData)
+          if (await statIn(root, playerData).catch(() => null))
+            kept.push(await pool.run('countPlayers', root, playerData, [...(await players.names(server))], folderOf(server)))
           const sums = await pool.run('sumStock', folderOf(server), kept)
           await mkdir(folderOf(server), { recursive: true })
           await writeFile(`${sumOf(server)}.neu`, JSON.stringify({ at, world, ...sums } satisfies StockState))

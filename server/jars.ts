@@ -1,6 +1,6 @@
 import type { ContentKind } from '../shared/software.ts'
 import type { Side } from '../shared/types.ts'
-import { openZip, type Zip } from './zip.ts'
+import { openZipIn, type Zip } from './zip.ts'
 
 export interface JarInfo {
   id: string | null
@@ -26,6 +26,9 @@ const BUILT_IN = new Set([
   'mixinextras',
   'velocity',
 ])
+const MOST_ENTRIES = 200_000
+const MOST_NEEDS = 200
+const MOST_BRINGS = 2000
 const empty = (kind: ContentKind): JarInfo => ({
   id: null,
   name: null,
@@ -87,15 +90,26 @@ function quilt(text: string): JarInfo {
   }
 }
 
-const tomlValue = (block: string, key: string) =>
-  new RegExp(`^\\s*${key}\\s*=\\s*(?:'''([\\s\\S]*?)'''|"""([\\s\\S]*?)"""|"((?:\\\\.|[^"\\\\])*)"|'([^']*)'|(\\S+))`, 'm')
-    .exec(block)
-    ?.slice(1)
-    .find((part) => part !== undefined) ?? null
+function tomlValue(block: string, key: string): string | null {
+  const start = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*`, 'm').exec(block)
+  if (!start) return null
+  const rest = block.slice(start.index + start[0].length)
+  for (const mark of ["'''", '"""'])
+    if (rest.startsWith(mark)) {
+      const end = rest.indexOf(mark, 3)
+      return end < 0 ? null : rest.slice(3, end)
+    }
+  return (
+    /^(?:"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+))/
+      .exec(rest)
+      ?.slice(1)
+      .find((part) => part !== undefined) ?? null
+  )
+}
 
 function forge(text: string, manifest: string): JarInfo {
-  const clean = text.replace(/^\s*#.*$/gm, '')
-  const parts = clean.split(/^\s*\[\[/m)
+  const clean = text.replace(/^[ \t]*#.*$/gm, '')
+  const parts = clean.split(/^[ \t]*\[\[/m)
   const mod = parts.find((part) => part.startsWith('mods]]')) ?? ''
   const id = tomlValue(mod, 'modId')
   const version = tomlValue(mod, 'version')
@@ -118,13 +132,31 @@ function forge(text: string, manifest: string): JarInfo {
   }
 }
 
-const yamlValue = (text: string, key: string) =>
-  /^(['"]?)(.*?)\1\s*(?:#.*)?$/.exec(new RegExp(`^${key}:\\s*(.+?)\\s*$`, 'm').exec(text)?.[1] ?? '')?.[2] || null
+const yamlValue = (text: string, key: string) => {
+  const line = new RegExp(`^${key}:(.*)$`, 'm').exec(text)?.[1]?.trim() ?? ''
+  if (line.startsWith('#')) return null
+  const mark = line[0]
+  const end = mark === '"' || mark === "'" ? line.indexOf(mark, 1) : -1
+  return (end > 0 ? line.slice(1, end) : line.split(/\s#/, 1)[0]!.trimEnd()) || null
+}
 
 export function yamlList(text: string, key: string): string[] {
-  const inline = new RegExp(`^${key}:\\s*\\[([^\\]]*)\\]`, 'm').exec(text)?.[1]
-  const lines = new RegExp(`^${key}:\\s*\\r?\\n((?:\\s*-\\s*.+\\r?\\n?)+)`, 'm').exec(text)?.[1]
-  const found = inline !== undefined ? inline.split(',') : (lines?.split('\n').map((line) => line.replace(/^\s*-\s*/, '')) ?? [])
+  const start = new RegExp(`^${key}:(.*)$`, 'm').exec(text)
+  if (!start) return []
+  const rest = text.slice(start.index + start[0].length)
+  const line = start[1]!.trim()
+  const found: string[] = []
+  if (line.startsWith('[')) {
+    const all = line + rest
+    const end = all.indexOf(']')
+    if (end > 0) found.push(...all.slice(1, end).split(','))
+  } else if (line === '')
+    for (const entry of rest.split(/\r?\n/).slice(1)) {
+      if (!entry.trim()) continue
+      const item = /^\s*-(.*)$/.exec(entry)
+      if (!item) break
+      found.push(item[1]!)
+    }
   return found.map((entry) => entry.trim().replace(/^['"]|['"]$/g, '')).filter(Boolean)
 }
 
@@ -174,10 +206,10 @@ const READERS: [file: string, read: (text: string, manifest: string) => JarInfo]
   ['mcmod.info', legacy],
 ]
 
-export async function readJar(path: string, kind: ContentKind): Promise<JarInfo> {
+export async function readJar(root: string, path: string, kind: ContentKind): Promise<JarInfo> {
   let zip: Zip
   try {
-    zip = await openZip(path)
+    zip = await openZipIn(root, path, MOST_ENTRIES)
   } catch {
     return empty(kind)
   }
@@ -192,7 +224,7 @@ export async function readJar(path: string, kind: ContentKind): Promise<JarInfo>
       if (content === null) continue
       const info = read(content, (await text('META-INF/MANIFEST.MF')) ?? '')
       const nested = zip.entries.filter((entry) => /\.jar$/.test(entry.name)).map((entry) => entry.name.split('/').at(-1)!)
-      return { ...info, brings: [...info.brings, ...nested] }
+      return { ...info, needs: info.needs.slice(0, MOST_NEEDS), brings: [...info.brings, ...nested].slice(0, MOST_BRINGS) }
     }
     return empty(kind)
   } catch {

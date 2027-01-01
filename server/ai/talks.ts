@@ -13,14 +13,16 @@ import { createWorker } from './mend.ts'
 import { factsText, openingText, systemPrompt } from './prompt.ts'
 import type { AiServices, StoredService } from './services.ts'
 import { freshContent, Hint, lookOf, PLAN_TOOL, planFrom, toolsFor, type Hands, type Order } from './tools.ts'
-import { createVeil, namesIn, type Veil } from './veil.ts'
-import type { Call, Result, Turn } from './wires.ts'
+import { createVeil, namesIn, withoutChat, type Veil } from './veil.ts'
+import type { Call, Input, Result, Turn } from './wires.ts'
 
 const ROUNDS = 24
 const FLUSH = 80
 const KEPT = 12 * 60 * 60 * 1000
 const MOST_TALKS = 200
 const MOST_TURNS = 120
+const MOST_RUNS = 3
+const MOST_NAMES = 5000
 const { say } = createSpeech('en')
 
 export type Reach = <T>(who: Who, method: string, path: string, body?: unknown) => Promise<T>
@@ -54,6 +56,10 @@ export interface Wish {
 }
 
 export type Talks = ReturnType<typeof createTalks>
+
+const revealed = (veil: Veil, input: Input): Input =>
+  Object.fromEntries(Object.entries(input).map(([key, value]) => [key, typeof value === 'string' ? veil.show(value) : value]))
+const pointedAt = (veil: Veil, about: string) => (about ? withoutChat(about.split('\n'), veil.knows).join('\n') : '')
 
 export function createTalks({
   auth,
@@ -145,9 +151,11 @@ export function createTalks({
       SOFTWARE_INFO[detail.software].content && may(access, 'content') ? freshContent(hands).catch(() => null) : null,
       may(access, 'settings') ? get<AuditEntry[]>('audit').catch((): AuditEntry[] => []) : [],
     ])
-    const known = (players?.players ?? []).toSorted((one, other) => (other.lastAt ?? 0) - (one.lastAt ?? 0)).slice(0, 500)
+    const known = (players?.players ?? []).toSorted((one, other) => (other.lastAt ?? 0) - (one.lastAt ?? 0)).slice(0, MOST_NAMES)
+    veil.spare((content?.files ?? []).flatMap(({ name, id }) => [name, id ?? name]))
     veil.learn([...detail.online, ...namesIn(report.lines), ...known.map(({ name }) => name)])
-    return veil.hide(openingText({ detail, report, content, audit, now: Date.now() }, question, about, small))
+    const facts = { detail, report, content, audit, now: Date.now(), knows: veil.knows }
+    return veil.hide(openingText(facts, question, pointedAt(veil, about), small))
   }
 
   const carryOut = async (talk: Talk, hands: Hands, call: Call, message: AiMessage): Promise<Result> => {
@@ -155,11 +163,12 @@ export function createTalks({
     if (!call.input) return answer('The arguments were not valid JSON.', true)
     const tool = lookOf(call.name)
     if (!tool) return answer(`There is no tool ${call.name}.`, true)
-    const part: AiPart = { kind: 'look', what: tool.shows(call.input), mark: 'busy' }
+    const input = tool.outside ? call.input : revealed(hands.veil, call.input)
+    const part: AiPart = { kind: 'look', what: tool.shows(input), mark: 'busy' }
     message.parts.push(part)
     touch(talk)
     try {
-      const text = await tool.run(hands, call.input)
+      const text = await tool.run(hands, input)
       part.mark = 'done'
       return answer(text)
     } catch (error) {
@@ -249,8 +258,9 @@ export function createTalks({
         await work(talk, message, signal)
         return services.trouble(talk.service.id, null)
       } catch (error) {
-        if (!(error instanceof Unusable)) throw error
-        services.trouble(talk.service.id, error.text)
+        const silent = error instanceof Refusal && error.status === 502 && !message.parts.some(({ kind }) => kind === 'text')
+        if (error instanceof Unusable) services.trouble(talk.service.id, error.text)
+        else if (!silent) throw error
         const next = talk.turns.some(({ kind }) => kind === 'model') ? null : services.after(talk.service.id)
         if (!next) throw error
         message.parts.push({ kind: 'look', what: m`${talk.service.title} antwortet nicht, ${next.title} übernimmt`, mark: 'done' })
@@ -303,6 +313,8 @@ export function createTalks({
       const old = known ? find(who, known) : null
       if (old && old.shown.server !== server) throw missing(m`Diese Unterhaltung`)
       if (old?.run) throw new Refusal(409, m`Die KI arbeitet noch. Warte auf die Antwort oder halt sie an.`)
+      if ([...talks.values()].filter((talk) => talk.run && talk.who.id === who.id).length >= MOST_RUNS)
+        throw new Refusal(409, m`Die KI arbeitet noch. Warte auf die Antwort oder halt sie an.`)
       const chosen = services.first()
       if (!chosen) throw new Refusal(409, m`Noch ist keine KI verbunden`)
       const kept = old && services.list().find(({ id, model }) => id === old.service.id && model.id === old.service.model.id)
@@ -330,11 +342,11 @@ export function createTalks({
       speak(talk, 'person', [{ kind: 'text', text }, ...(about ? [{ kind: 'quote' as const, text: about }] : [])])
       services.count(who.id, service.id, { asks: 1 })
       run(talk, async (message) => {
-        const lines = about ? talk.veil.hide(about) : ''
         if (talk.pending) {
           const { pending } = talk
           talk.pending = null
           pending.plan.state = 'declined'
+          const lines = pointedAt(talk.veil, about)
           const pointed = lines ? `\n\nThey point at these lines:\n${lines}` : ''
           talk.turns.push(reply(talk, pending, `The person has not accepted this fix. They write: ${text}${pointed}`))
           return
@@ -343,14 +355,17 @@ export function createTalks({
           const part: AiPart = { kind: 'look', what: m`Liest Konsole und Zustand des Servers`, mark: 'busy' }
           message.parts.push(part)
           touch(talk)
-          talk.turns.push({ kind: 'person', text: await gather(talk, text, lines) })
+          talk.turns.push({ kind: 'person', text: await gather(talk, text, about) })
           part.mark = 'done'
           return
         }
         const detail = await handsOf(talk).get<ServerDetail>('')
-        const now = factsText({ detail, report: null, content: null, audit: [], now: Date.now() }, true)
+        const { knows, learn } = talk.veil
+        learn(detail.online)
+        const now = factsText({ detail, report: null, content: null, audit: [], now: Date.now(), knows }, true)
+        const lines = pointedAt(talk.veil, about)
         const asked = talk.veil.hide(
-          [text, ...(about ? [`Lines the person points at:\n${about}`] : []), `<server>\n${now}\n</server>`].join('\n\n'),
+          [text, ...(lines ? [`Lines the person points at:\n${lines}`] : []), `<server>\n${now}\n</server>`].join('\n\n'),
         )
         const last = talk.turns.at(-1)
         if (last?.kind === 'person') last.text += `\n\n${asked}`
@@ -375,14 +390,22 @@ export function createTalks({
         return
       }
       const { server } = talk.shown
+      const { plan: agreed } = pending
+      agreed.state = 'busy'
       run(talk, async (_message, signal) => {
         const { text, failed } = await mend({
           plan: pending.plan,
           orders: pending.orders,
           signal,
+          veil: talk.veil,
           tell: () => touch(talk),
           call: (method, path, body) => reach(who, method, `servers/${server}${path ? `/${path}` : ''}`, body),
           save: (body) => reach(SYSTEM, 'POST', `servers/${server}/backups`, body),
+        }).catch((error: unknown) => {
+          agreed.stage = null
+          agreed.error ??= textOf(error)
+          if (agreed.state === 'busy') agreed.state = 'failed'
+          return { text: `The person accepted the fix, but Headland could not finish or check it: ${say(textOf(error))}`, failed: true }
         })
         talk.turns.push(reply(talk, pending, text, failed))
       })

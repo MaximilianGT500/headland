@@ -1,11 +1,11 @@
-import { readdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { NEAREST, NOT_FOUND } from '../shared/finds.ts'
 import { atLeast } from '../shared/software.ts'
 import { m } from '../shared/speech.ts'
 import type { Border, Found, Place, PlaceInput, PlacesState, Spot } from '../shared/types.ts'
 import type { Database } from './db.ts'
 import { missing, Refusal } from './errors.ts'
+import { listIn } from './fence.ts'
 import type { Live } from './live.ts'
 import { type Compound, dig, numberIn, textIn } from './nbt.ts'
 import { newId, type Servers } from './servers.ts'
@@ -84,15 +84,14 @@ export function createPlaces(tools: { db: Database; live: Live; servers: Servers
         unit.stored.id,
         MOST_PLAYERS,
       )
-      const files = new Set(await readdir(playerData).catch(() => [] as string[]))
+      const root = servers.folderOf(server)
+      const files = new Set((await listIn(root, relative(root, playerData)).catch(() => [])).map(({ name }) => name))
       const spots: Spot[] = []
       await inParallel(
         known.filter(({ uuid }) => files.has(`${uuid}.dat`)),
         8,
         async ({ uuid, name }) => {
-          const file = join(playerData, `${uuid}.dat`)
-          const info = await stat(file).catch(() => null)
-          const data = info && (await readFileNbt(file))
+          const data = await readFileNbt(root, relative(root, join(playerData, `${uuid}.dat`)))
           if (data) spots.push(...spotsIn(data, name, uuid))
         },
       )

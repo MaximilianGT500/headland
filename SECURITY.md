@@ -23,9 +23,9 @@ Sicherheitsupdates gibt es für die neueste Version. Wie du aktualisierst, steht
 
 ## So ist Headland gesichert
 
-- Jeder Minecraft-Server läuft in einem eigenen Container ohne Root, ohne zusätzliche Rechte, mit schreibgeschütztem Dateisystem und fester Speichergrenze. Er sieht nur seinen eigenen Ordner. Ein bösartiges Plugin kommt damit nicht an die Dateien anderer Server, an Headland oder an den Rechner.
+- Jeder Minecraft-Server läuft in einem eigenen Container ohne Root, ohne zusätzliche Rechte, mit schreibgeschütztem Dateisystem und fester Speichergrenze. Er sieht nur seinen eigenen Ordner. Ein bösartiges Plugin kommt damit nicht an die Dateien anderer Server, an Headland oder an den Rechner. Auch Headland selbst folgt beim Lesen und Schreiben keiner Verknüpfung, die aus dem Ordner eines Servers hinausführt.
 - Headland selbst gibt seine Root-Rechte beim Start ab. Den Socket von Docker behält es, sonst könnte es keine Server starten. Deshalb gilt: Wer Headland übernimmt, übernimmt den Rechner.
-- Passwörter liegen als scrypt-Hash in der Datenbank, Sitzungen und API-Schlüssel als SHA-256. Nach fünf falschen Versuchen verlängert sich die Wartezeit mit jedem weiteren.
+- Passwörter liegen als scrypt-Hash in der Datenbank, Sitzungen und API-Schlüssel als SHA-256. Nach fünf falschen Versuchen verlängert sich die Wartezeit mit jedem weiteren, auch wenn viele zugleich kommen.
 - [Passkeys](docs/verwaltung.md#passkeys) gelten nur für die Domain, unter der sie angelegt wurden. Bei der Anmeldung über andere Dienste nutzt Headland OAuth 2.0 mit PKCE und prüft bei OpenID Connect Aussteller, Empfänger, Ablauf und Nonce des Tokens.
 - Rechte gibt es je Server und je Bereich, [Rollen](docs/verwaltung.md#rollen) öffnen Teile der Verwaltung. Niemand vergibt mehr, als er selbst darf. Jede Änderung steht mit Name und Adresse im Protokoll.
 - Logo und Bild der Anmeldung liefert Headland so aus, dass Skripte in einer SVG-Datei nicht laufen. Eigenes CSS kann nichts von fremden Servern laden.

@@ -147,15 +147,16 @@ function AddDialog({ server, gate, onClose }: { server: ServerDetail; gate: Gate
   const save = useSend(async () => {
     const wish = { names, until, note }
     const result = await send<{ done: string[]; failed: { name: string; why: string }[] }>('POST', `${areaOf(server.id)}/guests`, wish)
-    if (everywhere) await Promise.allSettled(others.map(({ id }) => send('POST', `${areaOf(id)}/guests`, wish)))
-    return result
+    const tries = everywhere ? await Promise.allSettled(others.map(({ id }) => send('POST', `${areaOf(id)}/guests`, wish))) : []
+    return { ...result, missed: others.filter((_, index) => tries[index]?.status === 'rejected').map(({ name }) => name) }
   }, [areaOf(server.id), `servers/${server.id}/players`])
   const problems = fieldsOf(save.error)
   const submit = (event: SubmitEvent) => {
     event.preventDefault()
     save.mutate(undefined, {
-      onSuccess: ({ done, failed }) => {
-        notify(t`Steht auf der Whitelist`, few(done, 5))
+      onSuccess: ({ done, failed, missed }) => {
+        if (done.length > 0)
+          notify(t`Steht auf der Whitelist`, missed.length > 0 ? t`${few(done, 5)}, nur nicht auf ${few(missed, 5)}` : few(done, 5))
         if (failed.length > 0)
           notify(
             t`Nicht eingetragen: ${few(
@@ -394,6 +395,7 @@ export function GuestList({ server, gate }: { server: ServerDetail; gate: GateSt
   const change = useSend(({ uuid, ...patch }: { uuid: string; kept: boolean }) => send('PUT', `${area}/guests/${uuid}`, patch), [area])
   const now = Date.now()
   const { rules, guests } = gate
+  const picked = guests.filter(({ uuid }) => chosen.has(uuid))
   const shown = (search.status ?? '') as Shown
   const wanted = (search.q ?? '').toLowerCase()
   const fits: Record<Shown, (guest: GateGuest) => boolean> = {
@@ -487,9 +489,9 @@ export function GuestList({ server, gate }: { server: ServerDetail; gate: GateSt
         <SearchField value={search.q ?? ''} onChange={(q) => setFilters({ q })} placeholder={t`Name`} className="w-full sm:w-60" />
         <Choice label={t`Auswahl`} value={shown} options={SHOWN} onChange={(status) => setFilters({ status })} />
         <div className="ml-auto flex items-center gap-2">
-          {chosen.size > 0 ? (
-            <Button look="danger" onClick={() => setAsked(guests.filter(({ uuid }) => chosen.has(uuid)))}>
-              {t`${chosen.size} streichen`}
+          {picked.length > 0 ? (
+            <Button look="danger" onClick={() => setAsked(picked)}>
+              {t`${picked.length} streichen`}
             </Button>
           ) : (
             gate.on && <Button onClick={() => setOpening(true)}>{t`Offene Tür`}</Button>
@@ -754,7 +756,7 @@ export function RulesForm({ server, gate }: { server: ServerDetail; gate: GateSt
         onSave={() =>
           save.mutate(rules, {
             onSuccess: () => {
-              setDraft(null)
+              setDraft((now) => (now === draft ? null : now))
               notify(t`Regeln gespeichert`)
             },
             onError: complainOutsideFields,

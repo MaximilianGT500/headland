@@ -83,19 +83,25 @@ const userName = z
 const FORBIDDEN_FLAGS = /^(?:-Xm[sxn]|-Xss\d+[gG]|-javaagent|-agent|-cp$|-classpath|-jar$|@)/
 
 const language = z.enum(LANGUAGE_IDS)
-export const setUpInput = z.object({ code: z.string().trim(), name: userName, password, language: language.optional() })
+const code = z.string().trim().max(100)
+export const setUpInput = z.object({ code, name: userName, password, language: language.optional() })
 export const languageInput = z.object({ language: language.nullable() })
 export const signInInput = z.object({
   name: z
     .string()
     .trim()
-    .min(1, m`Trag deinen Namen ein`),
-  password: z.string().min(1, m`Trag dein Passwort ein`),
-  code: z.string().default(''),
+    .min(1, m`Trag deinen Namen ein`)
+    .max(200, m`Höchstens 200 Zeichen`),
+  password: z
+    .string()
+    .min(1, m`Trag dein Passwort ein`)
+    .max(200, m`Höchstens 200 Zeichen`),
+  code: code.default(''),
 })
-export const passwordInput = z.object({ before: z.string(), next: password })
-export const twoFactorInput = z.object({ secret: z.string().regex(/^[A-Z2-7]{32}$/), code: z.string() })
-export const confirmInput = z.object({ password: z.string() })
+const known = z.string().max(200, m`Höchstens 200 Zeichen`)
+export const passwordInput = z.object({ before: known, next: password })
+export const twoFactorInput = z.object({ secret: z.string().regex(/^[A-Z2-7]{32}$/), code })
+export const confirmInput = z.object({ password: known })
 export const keyInput = z.object({ name, level, server: z.string().nullable(), days: z.coerce.number().int().min(0).max(3650) })
 const RSA_2048 = 270
 export const doorKeyInput = z.object({
@@ -274,7 +280,7 @@ export const inviteInput = z.object({
   servers: grants,
   days: z.coerce.number().int().min(1).max(30),
 })
-export const acceptInput = z.object({ code: z.string().trim(), name: userName, password })
+export const acceptInput = z.object({ code, name: userName, password })
 export const everywhereInput = z.object({
   action: z.enum(['ban', 'unban', 'allow', 'disallow', 'banIp', 'unbanIp']),
   name: z
@@ -975,6 +981,7 @@ export const aiQuestionInput = z.object({
 const depotFolder = z
   .string()
   .trim()
+  .max(500)
   .transform((text) => text.replace(/^\.\/|\/+$/g, ''))
   .refine(
     (text) => /^[\w./-]*$/.test(text) && !text.split('/').includes('..'),
@@ -1066,7 +1073,7 @@ export const passkeyInput = z.object({
   name: z.string().trim().max(60).default(''),
 })
 export const passkeyAnswer = z.object({ id: packed, client: packed, authenticator: packed, signature: packed })
-export const ticketInput = z.object({ ticket: packed, code: z.string().default('') })
+export const ticketInput = z.object({ ticket: packed, code: code.default('') })
 export const entryInput = z
   .object({
     kind: z.enum(ENTRY_KINDS),

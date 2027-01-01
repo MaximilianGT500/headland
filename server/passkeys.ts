@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
 import { m } from '../shared/speech.ts'
 import type { Passkey } from '../shared/types.ts'
-import type { Auth } from './auth.ts'
+import { netOf, type Auth } from './auth.ts'
 import type { Database } from './db.ts'
 import { Refusal } from './errors.ts'
 
@@ -11,6 +11,7 @@ const VERIFIED = 0x04
 const ATTESTED = 0x40
 const HEAD = 37
 const ALGORITHMS = [-7, -8, -257]
+const MOST_ASKED = 5000
 
 interface Row {
   id: string
@@ -50,7 +51,10 @@ export function createPasskeys({ db, auth }: { db: Database; auth: Auth }) {
   const ask = (user: string | null) => {
     const now = Date.now()
     for (const [challenge, { until }] of asked) if (until < now) asked.delete(challenge)
-    if (asked.size > 5000) asked.clear()
+    for (const old of asked.keys()) {
+      if (asked.size < MOST_ASKED) break
+      asked.delete(old)
+    }
     const challenge = randomBytes(32).toString('base64url')
     asked.set(challenge, { until: now + MINUTES, user })
     return challenge
@@ -100,10 +104,11 @@ export function createPasskeys({ db, auth }: { db: Database; auth: Auth }) {
     },
     challenge: () => ({ challenge: ask(null) }),
     enter(input: PasskeyAnswer, hosts: string[], ip: string, agent: string) {
-      auth.guard(`passkey:${ip}`)
+      const place = `passkey:${netOf(ip)}`
+      auth.guard(place)
       const row = db.get<Row>('SELECT * FROM passkeys WHERE id = ?', input.id)
       if (!row) {
-        auth.fail(`passkey:${ip}`)
+        auth.fail(place)
         throw new Refusal(401, m`Diesen Passkey kennt Headland nicht`)
       }
       const [client, authenticator] = [Buffer.from(input.client, 'base64url'), Buffer.from(input.authenticator, 'base64url')]
@@ -115,7 +120,7 @@ export function createPasskeys({ db, auth }: { db: Database; auth: Auth }) {
         Buffer.from(input.signature, 'base64url'),
       )
       if (!right || (counter > 0 && counter <= row.counter)) {
-        auth.fail(`passkey:${ip}`)
+        auth.fail(place)
         throw wrong()
       }
       db.run('UPDATE passkeys SET counter = ?, used_at = ? WHERE id = ?', counter, Date.now(), row.id)
@@ -125,6 +130,12 @@ export function createPasskeys({ db, auth }: { db: Database; auth: Auth }) {
       db
         .all<Row>('SELECT * FROM passkeys WHERE user_id = ? ORDER BY created_at DESC', user)
         .map(({ id, name, created_at: createdAt, used_at: usedAt }) => ({ id, name, createdAt, usedAt })),
-    remove: (user: string, id: string) => db.run('DELETE FROM passkeys WHERE user_id = ? AND id = ?', user, id) > 0,
+    remove(user: string, id: string) {
+      const last = !db.get('SELECT id FROM passkeys WHERE user_id = ? AND id <> ?', user, id)
+      const bond = db.get('SELECT entry FROM bonds WHERE user_id = ?', user)
+      if (last && !bond && !auth.me(user)?.password)
+        throw new Refusal(409, m`Leg zuerst ein Passwort oder einen Passkey an. Sonst kommst du nicht mehr hinein.`)
+      return db.run('DELETE FROM passkeys WHERE user_id = ? AND id = ?', user, id) > 0
+    },
   }
 }
